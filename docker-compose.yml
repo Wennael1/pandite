@@ -1,0 +1,19 @@
+# PANDITE sur un serveur : copier .env.example en .env, le remplir, puis : docker compose up -d --build
+services:
+  pandite:
+    build: .
+    image: pandite:latest
+    restart: unless-stopped
+    ports:
+      # Réseau local uniquement : PANDITE_BIND = l'adresse LAN du serveur (ex. 192.168.1.20).
+      # Par défaut 127.0.0.1 : accessible seulement depuis le serveur lui-même.
+      # Ne mettez jamais 0.0.0.0 sur une machine exposée à Internet.
+      - "${PANDITE_BIND:-127.0.0.1}:${PANDITE_PORT:-8765}:8765"
+    environment:
+      PANDITE_PASSWORD: ${PANDITE_PASSWORD:-}
+      PANDITE_HISTORY_DAYS: ${PANDITE_HISTORY_DAYS:-30}
+    volumes:
+      - pandite-data:/data
+
+volumes:
+  pandite-data:

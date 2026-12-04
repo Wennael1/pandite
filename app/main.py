@@ -1,0 +1,334 @@
+"""Application FastAPI : API + page web."""
+from __future__ import annotations
+
+import asyncio
+import base64
+import binascii
+import json
+import secrets
+import logging
+import time
+from datetime import datetime, timezone
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+import httpx
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from app.core import config, ghunt, imint, store
+from app.core.http import install_shared_ssl_context
+from app.core.icons import get_icon
+from app.core.inputs import parse_input
+from app.core.models import InputType, Query, Result
+from app.core.registry import discover, modules_for
+from app.core.investigation import investigate
+from app.core.status import INFO_MODULES, LINK_MODULES
+from app.core.sessions import COOKIE, KEYS, Session, new_sid, set_current, valid_sid
+
+logging.basicConfig(level=logging.INFO)
+install_shared_ssl_context()
+STATIC = Path(__file__).parent / "static"
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # threads : DNS de httpx + modules synchrones (curl_cffi de user-scanner) ; 20 par défaut, affamé sinon
+    executor = ThreadPoolExecutor(max_workers=128, thread_name_prefix="pandite")
+    asyncio.get_running_loop().set_default_executor(executor)
+    discover()
+    store.init()
+    try:
+        async with httpx.AsyncClient(timeout=15, follow_redirects=True) as client:
+            app.state.client = client
+            yield
+    finally:
+        executor.shutdown(wait=False, cancel_futures=True)
+
+
+app = FastAPI(title="PANDITE", lifespan=lifespan)
+app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+
+# en-têtes ajoutés à toutes les réponses :
+# - no-referrer : un clic vers un profil trouvé ne transmet pas l'adresse de la page (qui peut contenir la cible) ;
+# - nosniff / DENY : pas d'interprétation hasardeuse des fichiers, pas d'affichage dans une page tierce.
+SECURITY_HEADERS = {"Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY"}
+
+
+def password_ok(request: Request) -> bool:
+    """Mot de passe d'accès (HTTP Basic, nom d'utilisateur libre) quand PANDITE_PASSWORD est défini."""
+    if not config.ACCESS_PASSWORD:
+        return True
+    scheme, _, value = request.headers.get("authorization", "").partition(" ")
+    if scheme.lower() != "basic":
+        return False
+    try:
+        _, _, given = base64.b64decode(value, validate=True).decode("utf-8").partition(":")
+    except (binascii.Error, UnicodeDecodeError):
+        return False
+    return secrets.compare_digest(given.encode(), config.ACCESS_PASSWORD.encode())
+
+
+@app.middleware("http")
+async def session_cookie(request: Request, call_next):
+    """Mot de passe d'accès éventuel, puis session par navigateur : ses comptes et clés ne servent qu'à lui."""
+    if not password_ok(request):
+        return Response("Mot de passe requis.", status_code=401, media_type="text/plain; charset=utf-8",
+                        headers={"WWW-Authenticate": 'Basic realm="PANDITE", charset="UTF-8"', **SECURITY_HEADERS})
+    sid = request.cookies.get(COOKIE)
+    is_new = not valid_sid(sid)
+    if is_new:
+        sid = new_sid()
+    request.state.session = Session(sid)
+    response = await call_next(request)
+    if is_new:
+        response.set_cookie(COOKIE, sid, max_age=365 * 86400, httponly=True, samesite="lax")
+    # pages et scripts : toujours revalidés, sinon le navigateur garde une ancienne interface après une mise à jour
+    if request.url.path.startswith("/static/") or request.url.path in ("/", "/comptes", "/image", "/mentions-legales"):
+        response.headers["Cache-Control"] = "no-cache"
+    for name, value in SECURITY_HEADERS.items():
+        response.headers.setdefault(name, value)
+    return response
+
+
+class SearchRequest(BaseModel):
+    query: str
+    type: InputType | None = None  # None = détection automatique
+    modules: list[str] | None = None  # None = tous les modules actifs
+
+
+class SearchResponse(BaseModel):
+    query: Query
+    modules: list[str]
+    results: list[Result]
+
+
+def require_terms(request: Request) -> None:
+    """Aucune recherche tant que le visiteur n'a pas accepté les conditions d'utilisation (usage légal)."""
+    if not request.state.session.terms_accepted():
+        raise HTTPException(status_code=403, detail="conditions d'utilisation non acceptées : "
+                                                    "acceptez-les sur la page d'accueil avant toute recherche")
+
+
+def _prepare(req: SearchRequest):
+    try:
+        query = parse_input(req.query, req.type)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    only = set(req.modules) if req.modules else None
+    return query, modules_for(query.type, only), only
+
+
+@app.get("/", include_in_schema=False)
+async def index():
+    return FileResponse(STATIC / "index.html")
+
+
+@app.get("/api/icon/{domain}", include_in_schema=False)
+async def icon(domain: str):
+    got = await get_icon(domain, app.state.client)
+    if not got:
+        raise HTTPException(status_code=404)
+    data, media_type = got
+    return Response(data, media_type=media_type, headers={
+        "Cache-Control": "public, max-age=604800",
+        # un SVG tiers ouvert directement ne doit rien pouvoir exécuter sur notre origine
+        "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+        "X-Content-Type-Options": "nosniff",
+    })
+
+
+@app.get("/api/detect")
+async def detect(q: str, type: InputType | None = None):
+    """Type détecté pour l'aperçu de l'interface (même logique que la recherche)."""
+    try:
+        query = parse_input(q, type)
+    except ValueError as e:
+        return {"type": None, "error": str(e)}
+    return {"type": query.type, "value": query.value, "keyword": query.keyword}
+
+
+@app.get("/api/modules")
+async def list_modules():
+    return [
+        {"name": m.name, "inputs": sorted(i.value for i in m.inputs), "enabled": m.enabled,
+         "timeout": m.timeout, "description": m.description,
+         "category": "link" if m.name in LINK_MODULES else "info" if m.name in INFO_MODULES else "account"}
+        for m in discover().values()
+    ] + [
+        # analyse d'image : traitement à part (POST /api/image), listé ici pour que l'interface l'affiche
+        {"name": name, "inputs": ["image"], "enabled": True, "timeout": 30, "description": desc,
+         "category": "info"}
+        for name, desc in imint.COMPONENTS
+    ]
+
+
+@app.post("/api/search", response_model=SearchResponse)
+async def search(req: SearchRequest, request: Request):
+    require_terms(request)
+    query, specs, only = _prepare(req)
+    set_current(request.state.session)
+    results: list[Result] = []
+    modules = [s.name for s in specs]
+    async for ev in investigate(query, specs, app.state.client, only):
+        if ev.kind == "module":
+            results.extend(ev.payload["results"])
+        elif ev.kind == "confirm":
+            results.extend(ev.payload["late_results"])
+        elif ev.kind == "pivots":
+            modules += ev.payload["modules"]
+    return SearchResponse(query=query, modules=modules, results=results)
+
+
+@app.post("/api/search/stream")
+async def search_stream(req: SearchRequest, request: Request):
+    """NDJSON : `start`, puis `module` (un par module terminé), `pivots` (relances lancées),
+    `confirm` (confirmations finales), et `done`."""
+    require_terms(request)
+    query, specs, only = _prepare(req)
+    session = request.state.session
+
+    async def gen():
+        set_current(session)  # le générateur tourne hors du contexte de la requête
+        yield json.dumps({"type": "start", "query": query.model_dump(mode="json"),
+                          "modules": [s.name for s in specs]}) + "\n"
+        loop = asyncio.get_running_loop()
+        t0, started = loop.time(), time.time()
+        summary: dict[str, int] = {}
+        async for ev in investigate(query, specs, app.state.client, only):
+            if ev.kind == "confirm":
+                for c in ev.payload["confirmations"].values():
+                    summary[c["level"]] = summary.get(c["level"], 0) + 1
+                ev.payload["late_results"] = [r.model_dump(mode="json") for r in ev.payload["late_results"]]
+            if ev.kind == "module":
+                yield json.dumps({"type": "module", "module": ev.payload["module"],
+                                  "elapsed": round(loop.time() - t0, 2),
+                                  "results": [r.model_dump(mode="json") for r in ev.payload["results"]]}) + "\n"
+            else:
+                yield json.dumps({"type": ev.kind, **ev.payload}) + "\n"
+        elapsed = round(loop.time() - t0, 2)
+        yield json.dumps({"type": "done", "elapsed": elapsed}) + "\n"
+        await store.history_add(session.sid, query.value, query.type.value, started, elapsed, summary)
+
+    return StreamingResponse(gen(), media_type="application/x-ndjson")
+
+
+@app.get("/api/history")
+async def history(request: Request):
+    """Recherches passées de CE navigateur seulement."""
+    return await store.history_list(request.state.session.sid)
+
+
+# ---------- Cadre légal : conditions d'utilisation, mentions, effacement des données ----------
+
+@app.get("/mentions-legales", include_in_schema=False)
+async def legal_page():
+    return FileResponse(STATIC / "mentions-legales.html")
+
+
+@app.get("/api/terms")
+async def terms_state(request: Request):
+    return {"accepted": request.state.session.terms_accepted(), "version": config.TERMS_VERSION,
+            "history_days": config.HISTORY_DAYS}
+
+
+@app.post("/api/terms")
+async def accept_terms(request: Request):
+    request.state.session.accept_terms(datetime.now(timezone.utc).isoformat(timespec="seconds"))
+    return {"accepted": True, "version": config.TERMS_VERSION}
+
+
+@app.delete("/api/me")
+async def erase_me(request: Request):
+    """Droit à l'effacement : historique, clés, session Google et accord de CE navigateur."""
+    session: Session = request.state.session
+    await store.history_delete(session.sid)
+    session.erase()
+    response = Response(status_code=204)
+    response.delete_cookie(COOKIE)
+    return response
+
+
+# ---------- « Mes comptes » : comptes et clés du visiteur ----------
+
+@app.get("/comptes", include_in_schema=False)
+async def accounts_page():
+    return FileResponse(STATIC / "comptes.html")
+
+
+@app.get("/api/account")
+async def account(request: Request):
+    """État des connexions du visiteur ; les secrets ne sont jamais renvoyés."""
+    s: Session = request.state.session
+    keys = s.keys()
+    return {
+        "google": s.google(),
+        "ghunt_available": ghunt.available(),
+        "keys": [{"name": n, "label": label, "help_url": url, "set": n in keys} for n, (label, url) in KEYS.items()],
+    }
+
+
+class GoogleLogin(BaseModel):
+    token: str
+
+
+@app.post("/api/account/google")
+async def google_login(body: GoogleLogin, request: Request):
+    if not body.token.strip():
+        raise HTTPException(status_code=422, detail="collez le code GHunt Companion ou le jeton oauth2_4/…")
+    result = await ghunt.login(request.state.session, body.token)
+    if not result.get("ok"):
+        raise HTTPException(status_code=400, detail=result.get("error") or "connexion refusée")
+    return {"email": result.get("email"), "name": result.get("name")}
+
+
+@app.delete("/api/account/google")
+async def google_logout(request: Request):
+    request.state.session.forget_google()
+    return {"ok": True}
+
+
+class KeyValue(BaseModel):
+    value: str
+
+
+@app.put("/api/account/keys/{name}")
+async def set_key(name: str, body: KeyValue, request: Request):
+    if name not in KEYS:
+        raise HTTPException(status_code=404, detail="clé inconnue")
+    request.state.session.set_key(name, body.value.strip() or None)
+    return {"ok": True}
+
+
+@app.delete("/api/account/keys/{name}")
+async def delete_key(name: str, request: Request):
+    if name not in KEYS:
+        raise HTTPException(status_code=404, detail="clé inconnue")
+    request.state.session.set_key(name, None)
+    return {"ok": True}
+
+
+# ---------- IMINT / GEOINT : analyse d'image (rien n'est enregistré) ----------
+
+@app.get("/image", include_in_schema=False)
+async def image_page():
+    return FileResponse(STATIC / "image.html")
+
+
+@app.post("/api/image")
+async def image_analysis(request: Request, file: UploadFile | None = File(None), url: str | None = Form(None)):
+    require_terms(request)
+    try:
+        if file is not None and file.filename:
+            data = await file.read(imint.MAX_BYTES + 1)
+            return await imint.analyze(data, app.state.client)
+        if url and url.startswith(("http://", "https://")):
+            data = await imint.fetch_image(url, app.state.client)
+            return await imint.analyze(data, app.state.client, source_url=url)
+    except (ValueError, httpx.HTTPError) as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    raise HTTPException(status_code=422, detail="envoyez une image ou l'adresse (http…) d'une image")

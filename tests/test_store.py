@@ -1,0 +1,40 @@
+"""Stockage SQLite : cache, quotas, historique par visiteur (hors ligne)."""
+import asyncio
+import time
+
+import pytest
+
+from app.core import store
+
+
+@pytest.fixture()
+def db(tmp_path, monkeypatch):
+    monkeypatch.setattr(store, "DB_PATH", tmp_path / "pandite.db")
+    store.init()
+    return tmp_path / "pandite.db"
+
+
+def test_cache_ttl(db, monkeypatch):
+    asyncio.run(store.cache_set("github", "a@b.c", {"login": "x"}, ttl=60))
+    assert asyncio.run(store.cache_get("github", "a@b.c")) == {"login": "x"}
+    real = time.time
+    monkeypatch.setattr(store.time, "time", lambda: real() + 61)
+    assert asyncio.run(store.cache_get("github", "a@b.c")) is None
+
+
+def test_quota_refuses_eleventh_call(db, monkeypatch):
+    got = [asyncio.run(store.take_quota("github_search", 10, 60)) for _ in range(11)]
+    assert got == [True] * 10 + [False]
+    real = time.time
+    monkeypatch.setattr(store.time, "time", lambda: real() + 61)  # nouvelle fenêtre
+    assert asyncio.run(store.take_quota("github_search", 10, 60)) is True
+
+
+def test_db_survives_restart_and_history_is_per_visitor(db):
+    now = time.time()
+    asyncio.run(store.history_add("sidA", "a@b.c", "email", now, 2.0, {"confirmé": 1}))
+    asyncio.run(store.history_add("sidB", "secret@b.c", "email", now, 2.0, {}))
+    store.init()  # redémarrage : la table existe déjà, rien n'est perdu
+    assert db.exists()
+    mine = asyncio.run(store.history_list("sidA"))
+    assert [h["query"] for h in mine] == ["a@b.c"] and mine[0]["summary"] == {"confirmé": 1}

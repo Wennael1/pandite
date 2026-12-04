@@ -1,0 +1,21 @@
+# Python
+.venv/
+.venv-ghunt/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Données locales (historique, cache, résultats de recherche)
+*.db
+*.sqlite3
+data/
+exports/
+
+# Secrets / config locale
+.env
+
+# IDE / OS
+.vscode/
+.idea/
+Thumbs.db
+.claude/worktrees/

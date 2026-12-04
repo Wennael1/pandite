@@ -1,0 +1,220 @@
+"""Pivots et confirmation croisée (hors ligne)."""
+import asyncio
+
+from app.core import investigation as inv
+from app.core.inputs import parse_input
+from app.core.models import InputType, Pivot, Result
+from app.core.registry import ModuleSpec
+
+
+def R(module, platform, exists=True, domain=None, username=None, _id=None, pivots=(), origin=None,
+      pivot_strong=None, pivot_domain=None, **data):
+    data = {"_id": _id or f"{module}-{platform}-{username}", **data}
+    if username:
+        data["username"] = username
+    if origin:
+        data["_origin"] = origin
+    if origin == "pivot":
+        data.update(_pivot_strong=pivot_strong, _pivot_domain=pivot_domain, _pivot_source="test")
+    return Result(module=module, platform=platform, exists=exists, domain=domain, data=data, pivots=list(pivots))
+
+
+def test_base_domain():
+    assert inv.base_domain("www.github.com") == "github.com"
+    assert inv.base_domain("gist.github.com") == "github.com"
+    assert inv.base_domain("www.bbc.co.uk") == "bbc.co.uk"
+    assert inv.base_domain("twitter.com") == inv.base_domain("x.com") == "x.com"
+    assert inv.base_domain("foo.github.io") != inv.base_domain("bar.github.io")
+
+
+def test_local_part_pivot():
+    assert inv.email_local_pivot(parse_input("jean.dupont42@gmail.com")).value == "jean.dupont42"
+    assert inv.email_local_pivot(parse_input("contact@exemple.fr")) is None  # générique
+    assert inv.email_local_pivot(parse_input("jd@gmail.com")) is None  # trop court
+    p = inv.email_local_pivot(parse_input("jean.dupont+promo@gmail.com"))
+    assert p.value == "jean.dupont" and p.strong is False
+
+
+def test_collect_pivots_strong_first_dedup_cap():
+    q = parse_input("someone.long@example.com")
+    piv = lambda v, strong=True: Pivot(type=InputType.USERNAME, value=v, source="t", strong=strong)
+    results = [R("gravatar", "Gravatar", pivots=[piv("Alpha"), piv("alpha"), piv("beta"), piv("c1"), piv("d1"), piv("e1")]),
+               R("x", "Absent", exists=False, pivots=[piv("ignored")])]
+    got = [p.value for p in inv.collect_pivots(q, results)]
+    assert got == ["Alpha", "beta", "c1", "d1"]  # doublon retiré, pas de pivot d'un résultat absent, 4 max
+    assert "someone.long" not in got  # le début d'adresse (faible) passe après les pivots fiables
+
+
+def lv(results):
+    return {k: v["level"] for k, v in inv.confirm(results).items()}
+
+
+def test_email_source_never_confirms_guessed_username():
+    # faille trouvée par le débat : user_scanner (sans pseudo) « confirmait » n'importe quel pseudo deviné
+    c = lv([R("user_scanner", "GitHub", domain="github.com", origin="email", _id="u"),
+            R("wmn · johnsmith", "GitHub (User)", domain="github.com", username="johnsmith",
+              origin="pivot", pivot_strong=False, _id="w")])
+    assert c["w"] == "possible"
+    c = lv([R("ghunt", "Google", domain="google.com", origin="email", _id="g"),
+            R("wmn · johnsmith", "YouTube", domain="google.com", username="johnsmith",
+              origin="pivot", pivot_strong=False, _id="w")])
+    assert c["g"] == "confirmé" and c["w"] == "possible"
+
+
+def test_gravatar_verified_vs_unverified():
+    c = lv([R("gravatar", "X", domain="x.com", username="beaulebens", origin="email", verified_by_gravatar=True, _id="g"),
+            R("wmn · beaulebens", "X", domain="x.com", username="beaulebens", origin="pivot",
+              pivot_strong=True, pivot_domain="x.com", _id="w"),
+            R("gravatar", "Mastodon", domain="mastodon.social", username="b", origin="email",
+              verified_by_gravatar=False, _id="u")])
+    assert c["g"] == "confirmé" and c["w"] == "confirmé" and c["u"] == "probable"
+
+
+def test_two_email_sources_confirm_each_other():
+    c = lv([R("user_scanner", "Dropbox", domain="dropbox.com", origin="email", _id="u"),
+            R("xposedornot", "Dropbox", domain="dropbox.com", origin="email", _id="x")])
+    assert c["u"] == "confirmé" and c["x"] == "confirmé"
+    assert lv([R("user_scanner", "Adobe", domain="adobe.com", origin="email", _id="a")])["a"] == "possible"
+
+
+def test_same_username_two_modules_is_probable_not_confirmed():
+    c = lv([R("wmn", "GitHub", domain="github.com", username="beau", origin="username", _id="a"),
+            R("maigret", "GitHub", domain="github.com", username="beau", origin="username", _id="b"),
+            R("maigret", "GitHub", domain="github.com", username="other", origin="username", _id="c")])
+    assert c["a"] == "probable" and c["b"] == "probable" and c["c"] == "possible"
+
+
+def test_availability_check_is_never_sole_support():
+    c = lv([R("wmn", "X", domain="x.com", username="beau", origin="username", _availability_only=True, _id="a"),
+            R("maigret", "X", domain="x.com", username="beau", origin="username", _availability_only=True, _id="b")])
+    assert c["a"] == "possible" and c["b"] == "possible"
+
+
+def test_same_account_as_confirmed_anchor():
+    # pivot fort déclaré pour x.com, mais trouvé sur github.com : confirmé seulement si GitHub est aussi déclaré
+    c = lv([R("gravatar", "GitHub", domain="github.com", username="beaulebens", origin="email", _id="g"),
+            R("wmn · beaulebens", "GitHub (User)", domain="github.com", username="beaulebens", origin="pivot",
+              pivot_strong=True, pivot_domain="x.com", _id="w"),
+            R("wmn · beaulebens", "Vimeo", domain="vimeo.com", username="beaulebens", origin="pivot",
+              pivot_strong=True, pivot_domain="x.com", _id="v")])
+    assert c["w"] == "confirmé" and c["v"] == "possible"
+
+
+def test_infra_and_absent_are_not_accounts():
+    c = lv([R("dns_mx", "DNS x", domain="x.com", origin="domain", _id="d"),
+            R("wmn", "Vimeo", exists=False, domain="vimeo.com", _id="n")])
+    assert c == {}
+
+
+def test_investigate_relaunches_pivots():
+    async def email_mod(q, client):
+        return [R("fake_email", "Site", domain="site.com", _id="e",
+                  pivots=[Pivot(type=InputType.USERNAME, value="pseudo1", source="fake")])]
+
+    async def user_mod(q, client):
+        return [Result(module="fake_user", platform="Site", exists=True, domain="site.com")]
+
+    email_spec = ModuleSpec("fake_email", frozenset({InputType.EMAIL}), email_mod)
+    user_spec = ModuleSpec("fake_user", frozenset({InputType.USERNAME}), user_mod)
+
+    async def go():
+        orig = inv.modules_for
+        inv.modules_for = lambda t, only=None: [user_spec] if t is InputType.USERNAME else []
+        try:
+            return [ev async for ev in inv.investigate(parse_input("x1@nowhere.invalid"), [email_spec], None)]
+        finally:
+            inv.modules_for = orig
+
+    events = asyncio.run(go())
+    kinds = [e.kind for e in events]
+    assert kinds[0] == "module" and "pivots" in kinds and kinds[-1] == "confirm"
+    relaunched = [r for e in events if e.kind == "module" for r in e.payload["results"] if r.via]
+    assert relaunched and relaunched[0].via.startswith("pseudo pseudo1")
+    # pivot fort sans plateforme d'origine, seul soutien = une source sans pseudo : (d) -> possible
+    assert relaunched[0].confirmation == "possible"
+
+
+def test_gravatar_slug_is_a_guess_and_short_guesses_are_dropped():
+    from app.modules.gravatar import pivots as gpivots
+    entry = {"preferredUsername": "beau",
+             "accounts": [{"name": "X", "domain": "x.com", "username": "beaulebens", "url": "https://x.com/beaulebens"}]}
+    piv = gpivots(entry)
+    q = parse_input("beau@dentedreality.com.au")
+    got = inv.collect_pivots(q, [R("gravatar", "Gravatar", pivots=piv)])
+    assert [p.value for p in got] == ["beaulebens"]  # « beau » : supposition trop courte, non relancée
+    assert got[0].strong and got[0].domain == "x.com"
+
+
+def _run_with(email_results, user_results):
+    async def email_mod(q, client):
+        return email_results
+
+    async def user_mod(q, client):
+        return [r.model_copy(deep=True) for r in user_results]
+
+    email_spec = ModuleSpec("fake_email", frozenset({InputType.EMAIL}), email_mod)
+    user_spec = ModuleSpec("fake_user", frozenset({InputType.USERNAME}), user_mod)
+
+    async def go():
+        orig = inv.modules_for
+        inv.modules_for = lambda t, only=None: [user_spec] if t is InputType.USERNAME else []
+        try:
+            return [ev async for ev in inv.investigate(parse_input("jean.dupont42@nowhere.invalid"), [email_spec], None)]
+        finally:
+            inv.modules_for = orig
+    return asyncio.run(go())
+
+
+def test_relaunch_only_shows_found_and_counts_the_rest():
+    events = _run_with([], [Result(module="fake_user", platform="A", exists=True, domain="a.com"),
+                            Result(module="fake_user", platform="B", exists=False, domain="b.com"),
+                            Result(module="fake_user", platform="C", exists=None, domain="c.com")])
+    shown = [r for e in events if e.kind == "module" for r in e.payload["results"] if r.via]
+    assert [r.platform for r in shown] == ["A"]
+    pivot = events[-1].payload["pivots"][0]
+    assert pivot["value"] == "jean.dupont42" and pivot["strong"] is False
+    assert pivot["counts"] == {"found": 1, "notfound": 1, "unknown": 1, "total": 3}
+
+
+def test_failed_pivot_producer_marks_investigation_incomplete():
+    events = _run_with([Result(module="gravatar", platform="gravatar", exists=None, error="timeout (20s)")], [])
+    assert events[-1].payload["incomplete"] == ["gravatar"]
+
+
+def test_get_with_retry_retries_once():
+    import httpx
+
+    from app.core.http import get_with_retry
+    calls = []
+
+    def handler(request):
+        calls.append(1)
+        return httpx.Response(503 if len(calls) == 1 else 200, text="ok")
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as c:
+            return await get_with_retry(c, "https://example.test/")
+    assert asyncio.run(go()).status_code == 200 and len(calls) == 2
+
+
+def test_ghunt_only_supports_google_results_and_store_links_are_not_platforms():
+    from app.modules.user_scanner import _host
+    assert _host("https://play.google.com/store/apps/details?id=com.babbel") is None
+    c = lv([R("ghunt", "Google (GHunt)", domain="google.com", origin="email", _id="g"),
+            R("user_scanner", "Babbel", domain="google.com", origin="email", _id="b"),
+            R("user_scanner", "Google", domain="google.com", origin="email", _id="y")])
+    assert c["b"] == "possible" and c["y"] == "confirmé"
+
+
+def test_breach_alone_is_not_an_account_but_corroborated_breach_is():
+    alone = R("xposedornot", "Adobe", domain="adobe.com", origin="email", breach_only=True, _id="x")
+    assert lv([alone])["x"] == "non corroboré"
+    both = [R("xposedornot", "Adobe", domain="adobe.com", origin="email", breach_only=True, _id="x"),
+            R("user_scanner", "Adobe", domain="adobe.com", origin="email", _id="u")]
+    assert lv(both) == {"x": "confirmé", "u": "confirmé"}
+
+
+def test_keybase_proof_confirms_same_account_elsewhere():
+    proof = R("keybase", "GitHub", domain="github.com", username="alice", origin="username", keybase_proof=True, _id="p")
+    other = R("wmn", "GitHub", domain="github.com", username="alice", origin="username", _id="w")
+    assert lv([proof, other]) == {"p": "probable", "w": "confirmé"}

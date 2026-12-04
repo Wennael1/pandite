@@ -1,0 +1,140 @@
+# PANDITE — outil OSINT en français (pseudo, email, téléphone, domaine, image)
+
+**PANDITE is a self-hosted French OSINT tool: enter a username, email, phone number, name, domain, IP or image and it finds linked public accounts, checks them against each other and limits false positives.**
+
+PANDITE est un outil d'**OSINT** (renseignement en sources ouvertes) à héberger soi-même. On lui donne un **pseudo**, une **adresse email**, un **numéro de téléphone**, un **nom**, un **domaine**, une **adresse IP** ou une **image**. Il interroge des dizaines de sources publiques en parallèle, relance les pistes trouvées (pivots) et classe chaque compte en *confirmé*, *probable* ou *possible*, avec la raison.
+
+Le nom vient des types d'entrée : **P**seudo, **A**uto (détection du type), **N**om, **D**omaine, **I**mage, **T**éléphone, **E**mail.
+
+> ⚖️ **Usage légal uniquement** : recherche sur soi-même, sur des personnes qui ont donné leur accord, CTF et TP d'OSINT. Voir [Cadre légal](#cadre-légal).
+
+## Fonctionnalités
+
+- **Pseudo** : recherche sur des centaines de sites (WhatsMyName, Maigret, user-scanner), comptes archivés via la Wayback Machine, lecture des bios (« AKA », emails publiés), comparaison d'avatars.
+- **Email** : Gravatar, GitHub (commits), clés PGP, Keybase, présence dans des fuites connues (noms des fuites seulement, jamais de mot de passe), GHunt pour les comptes Google (optionnel).
+- **Téléphone** : validation, opérateur d'origine, attribution ARCEP, liens de recherche.
+- **Nom** : entreprises et mandats, liens de recherche ciblés.
+- **Domaine / IP** : DNS et MX, RDAP/WHOIS, certificats (crt.sh), sous-domaines, empreinte web, historique du site, contacts (`security.txt`).
+- **Image (IMINT / GEOINT)** : métadonnées EXIF, position GPS → adresse, liens de cartes, recherche inversée (Google Lens, Yandex, Bing, TinEye). Rien n'est enregistré.
+- **Moins de faux positifs** : un compte n'est « confirmé » que s'il est relié par une preuve (même email, preuve signée, lien croisé…). Les règles sont décrites dans [`app/core/investigation.py`](app/core/investigation.py).
+- **Interface web** en français : fiche de la personne, onglets par niveau de confiance, historique, export.
+- **Modulaire** : un module = un fichier dans [`app/modules/`](app/modules/).
+
+## Démarrage rapide
+
+### Windows
+
+1. Installez [Python 3.14](https://www.python.org/downloads/) si ce n'est pas déjà fait.
+2. Double-cliquez sur **`lancer.bat`** à la racine du dossier.
+   - Au premier lancement, il installe tout ce qu'il faut (quelques minutes).
+   - Ensuite, il démarre l'outil et ouvre le navigateur sur <http://127.0.0.1:8765>.
+3. Laissez la fenêtre noire ouverte pendant l'utilisation. Fermez-la pour arrêter l'outil.
+
+### Linux / macOS
+
+```sh
+./lancer.sh
+```
+
+Même fonctionnement : installation au premier lancement, puis ouverture du navigateur. Ctrl+C pour arrêter.
+
+L'outil n'écoute que sur votre machine (`127.0.0.1`) : il n'est pas accessible depuis le réseau.
+
+## Utilisation
+
+1. **Accepter les conditions** : à la première visite, une fenêtre rappelle les usages autorisés. Cochez la case puis « Accepter et continuer ». Rien ne fonctionne avant cette étape.
+2. **Lancer une recherche** : tapez un pseudo, un email, un numéro, un nom (« Jean Dupont »), un domaine ou une IP, puis **Rechercher**. Le type est détecté automatiquement ; les boutons au-dessus du champ (Pseudo, Nom, Email…) permettent de le forcer. Pour une image, glissez-la dans la page ou collez-la (Ctrl+V).
+3. **Lire les résultats** :
+   - **Confirmés** : comptes reliés à la cible par une preuve (même email, lien croisé, même avatar…). La raison est indiquée sur chaque carte.
+   - **Possibles** : un compte existe sous ce nom, mais rien ne prouve qu'il s'agit de la même personne.
+   - **Infos** : DNS, opérateur, fuites connues (noms seulement), etc. **Pistes** : liens de recherche à ouvrir vous-même.
+   - **Non trouvés** et **Sans réponse** : sites qui n'ont pas le compte, ou qui n'ont pas répondu (blocage, délai).
+   - Le **graphe** montre comment la recherche est passée d'une piste à l'autre (pivots).
+4. **Aller plus loin** :
+   - **Mode avancé pour les pseudos** : environ 690 sites au lieu des principaux, plus lent.
+   - **Historique** : réaffiche une recherche précédente de l'analyse en cours. **Nouvelle analyse** repart d'une page blanche.
+   - Cochez des cartes puis **Rapport** : le dossier rassemble tout ce qui est coché, sur toutes vos recherches, et s'imprime en PDF. Le bouton **JSON** télécharge les résultats bruts.
+5. **Mes comptes** (en haut à droite) : facultatif. Connecter un compte Google (de préférence créé pour l'occasion) active GHunt pour les adresses Gmail ; des clés gratuites (GitHub…) enrichissent certains modules. C'est aussi là que se trouve **Effacer toutes mes données**.
+
+## Installation manuelle
+
+Pour installer à la main. Prérequis : Python 3.14 (et Python 3.12 pour GHunt, facultatif).
+
+```powershell
+git clone <adresse-du-depot> pandite
+cd pandite
+py -V:3.14 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m playwright install chromium
+
+# Facultatif : GHunt (comptes Google), dans un environnement séparé
+py -V:3.12 -m venv .venv-ghunt
+.\.venv-ghunt\Scripts\python.exe -m pip install -r requirements-ghunt.txt
+```
+
+Sous Linux ou macOS, remplacez `.\.venv\Scripts\python.exe` par `.venv/bin/python`.
+
+## Lancement
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8765
+```
+
+Puis ouvrez <http://127.0.0.1:8765>. Arrêt : Ctrl+C dans le terminal.
+
+## Sur un serveur (Docker)
+
+Pour un serveur Debian ou toute machine avec Docker, accessible depuis votre réseau local :
+
+```sh
+cp .env.example .env    # puis éditez .env
+docker compose up -d --build
+```
+
+Dans `.env` :
+
+- `PANDITE_BIND` : l'adresse **LAN** du serveur (ex. `192.168.1.20`) pour ouvrir l'outil aux appareils du réseau local. Par défaut `127.0.0.1` (le serveur seulement). N'utilisez pas `0.0.0.0` sur une machine exposée à Internet.
+- `PANDITE_PASSWORD` : mot de passe demandé par le navigateur (le nom d'utilisateur est libre). **Indispensable** dès que l'outil est ouvert au réseau, sinon n'importe quel appareil connecté peut lancer des recherches. Il circule en clair sur le réseau local (HTTP) : ne réutilisez pas un mot de passe important.
+- `PANDITE_HISTORY_DAYS` : durée de conservation de l'historique (30 jours par défaut).
+
+L'image contient Chromium (avis Google Maps) et GHunt dans son propre Python 3.12. Les données (historique, sessions, cache) sont dans le volume Docker `pandite-data`.
+
+## Tests
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m pytest -q          # hors ligne
+.\.venv\Scripts\python.exe -m pytest -q -m live  # contre les vrais sites
+```
+
+## Cadre légal
+
+PANDITE ne lit que des informations **publiques**. Il ne contient aucune base de mots de passe, n'envoie rien à la personne recherchée (pas de réinitialisation de mot de passe ni de code de vérification) et ne contourne aucune connexion.
+
+PANDITE ne fait **aucun scan actif** : pas de scan de ports, de répertoires ni de vulnérabilités. Pour un domaine ou une IP, il ne lit que des sources publiques (DNS, RDAP, certificats, Shodan InternetDB, archives web).
+
+Rechercher une personne reste encadré par la loi (en France : RGPD, loi Informatique et Libertés, articles 226-18, 223-1-1, 226-4-1 et 323-1 du Code pénal…). Vous êtes responsable de l'usage que vous en faites : soi-même, personnes consentantes, CTF, exercices pédagogiques.
+
+Ce que l'application met en place :
+
+- **Accord obligatoire** : aucune recherche (ni analyse d'image) n'est possible avant d'avoir accepté les conditions d'utilisation. C'est le programme PANDITE lui-même (la partie Python qui fait les recherches) qui le vérifie, pas seulement la page web : il ne suffit pas de cacher la fenêtre d'accord. L'accord est redemandé quand les conditions changent (`TERMS_VERSION` dans [`app/core/config.py`](app/core/config.py)).
+- **Page [/mentions-legales](app/static/mentions-legales.html)** : usages autorisés et interdits, textes applicables, données gardées.
+- **Conservation limitée** : l'historique des recherches est supprimé au bout de 30 jours (`PANDITE_HISTORY_DAYS`), le cache expiré est purgé au démarrage.
+- **Droit à l'effacement** : bouton « Effacer toutes mes données » (page Mes comptes et page des conditions). Il supprime l'historique, les clés, la session Google, l'accord et l'analyse gardée dans le navigateur.
+
+## Contribuer
+
+Les signalements de bugs et suggestions (issues) sont bienvenus. Pour une pull request, sachez que le code reste sous la licence ci-dessous. Pour ajouter une source, créez un fichier dans `app/modules/` et respectez les règles de confirmation de `app/core/investigation.py`. Testez sur des comptes fictifs ou publics de démonstration, jamais sur de vraies personnes sans leur accord.
+
+## Licence
+
+PANDITE est sous licence [PolyForm Strict 1.0.0](LICENSE.md). Le code est public, mais ce n'est **pas** une licence open source :
+
+- **Autorisé** : utiliser l'outil gratuitement pour un usage **non commercial** (usage personnel, étude, recherche, enseignement, associations, établissements publics).
+- **Interdit sans accord écrit de l'auteur** : tout usage commercial, la modification du code, la redistribution (copie, publication d'une version dérivée, revente, hébergement comme service).
+
+Pour toute autre utilisation, contactez l'auteur. Les données tierces embarquées gardent leur propre licence : voir [`app/resources/README.md`](app/resources/README.md) (WhatsMyName, CC BY-SA 4.0).
+
+## Mots-clés
+
+OSINT, outil OSINT français, recherche par pseudo, recherche par email, recherche par numéro de téléphone, username search, email lookup, phone lookup, reverse image search, EXIF, GEOINT, IMINT, WHOIS, RDAP, sous-domaines, CTF, cybersécurité, FastAPI, Python.

@@ -1,0 +1,4 @@
+# Environnement GHunt séparé (Python 3.12) : py -V:3.12 -m venv .venv-ghunt
+#   .\.venv-ghunt\Scripts\python.exe -m pip install -r requirements-ghunt.txt
+# Commit GitHub du 2026-04-10 : la version PyPI 2.3.4 plante (KeyError 'container' sur la photo de couverture)
+ghunt @ https://github.com/mxrch/GHunt/archive/5ee893929c51c7a8a665b199bbae04ce85a662b4.zip

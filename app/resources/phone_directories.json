@@ -1,0 +1,70 @@
+{
+  "_comment": "Annuaires inversés et sites de signalement, ouverts par le visiteur (l'outil n'envoie aucune requête). Variables : {national} = 0612345678, {e164} = +33612345678, {digits} = 33612345678. countries : indicatifs concernés (vide = tous). Utilisé par app/modules/phone_links.py.",
+  "directories": [
+    {
+      "category": "Annuaires",
+      "label": "PagesJaunes : annuaire inversé",
+      "url": "https://www.pagesjaunes.fr/annuaireinverse/recherche?quoiqui={national}",
+      "countries": [
+        33,
+        262,
+        508,
+        590,
+        594,
+        596
+      ]
+    },
+    {
+      "category": "Annuaires",
+      "label": "118712 : annuaire inversé",
+      "url": "https://www.118712.fr/recherche/inverse/{national}",
+      "countries": [
+        33,
+        262,
+        508,
+        590,
+        594,
+        596
+      ]
+    },
+    {
+      "category": "Signalements",
+      "label": "Tellows",
+      "url": "https://www.tellows.fr/num/{national}",
+      "countries": [
+        33,
+        262,
+        508,
+        590,
+        594,
+        596
+      ]
+    },
+    {
+      "category": "Signalements",
+      "label": "Dois-je répondre ?",
+      "url": "https://www.doisjerepondre.fr/numero-de-telephone/{national}",
+      "countries": [
+        33,
+        262,
+        508,
+        590,
+        594,
+        596
+      ]
+    },
+    {
+      "category": "Signalements",
+      "label": "Numéro inconnu",
+      "url": "https://www.numeroinconnu.fr/numero/{national}",
+      "countries": [
+        33,
+        262,
+        508,
+        590,
+        594,
+        596
+      ]
+    }
+  ]
+}

@@ -1,0 +1,175 @@
+"""IMINT / GEOINT : analyse d'une image envoyée ou d'une image en ligne. Rien n'est enregistré sur le disque.
+
+- métadonnées EXIF : appareil, objectif, date de prise de vue, logiciel, auteur/copyright, GPS ;
+- GPS -> adresse approximative (Nominatim / OpenStreetMap, 1 requête/s, cache) et liens de carte ;
+- empreinte perceptuelle (dHash 64 bits) pour comparer avec des avatars ;
+- liens de recherche d'image inversée (Google Lens, Yandex, Bing, TinEye) quand l'image a une URL publique.
+Une image republiée par un réseau social a presque toujours perdu son EXIF : c'est signalé, pas une erreur.
+"""
+from __future__ import annotations
+
+import hashlib
+import io
+import warnings
+from urllib.parse import quote, urljoin, urlsplit
+
+import httpx
+from PIL import ExifTags, Image
+
+from app.core import store
+
+MAX_BYTES = 15 * 1024 * 1024
+Image.MAX_IMAGE_PIXELS = 50_000_000  # au-delà : erreur (bombe de décompression)
+# composants affichés dans la liste des modules de l'interface (type d'entrée « image »)
+COMPONENTS = [
+    ("image_exif", "Métadonnées EXIF : appareil, objectif, date de prise de vue, logiciel, auteur, n° de série"),
+    ("image_geoloc", "Position GPS de la photo -> adresse (OpenStreetMap / Nominatim) et liens de cartes, Street View"),
+    ("image_hash", "Empreintes SHA-256 et dHash (comparaison avec d'autres images ou avatars)"),
+    ("image_reverse", "Recherche d'image inversée : Google Lens, Yandex, Bing, TinEye"),
+]
+NOMINATIM = "https://nominatim.openstreetmap.org/reverse"
+UA = {"User-Agent": "pandite (recherche personnelle)"}
+KEEP_TAGS = {"Make", "Model", "LensModel", "Software", "DateTimeOriginal", "DateTime", "Artist", "Copyright",
+             "ImageDescription", "XPAuthor", "XPComment", "BodySerialNumber", "OffsetTimeOriginal"}
+
+
+def dhash(img: Image.Image, size: int = 8) -> str:
+    """Empreinte perceptuelle : deux images proches (recadrage léger, compression) ont peu de bits différents."""
+    g = img.convert("L").resize((size + 1, size), Image.Resampling.LANCZOS)
+    px = list(g.tobytes())  # mode « L » : un octet par pixel (getdata est déprécié dans Pillow 13)
+    bits = "".join("1" if px[r * (size + 1) + c] > px[r * (size + 1) + c + 1] else "0"
+                   for r in range(size) for c in range(size))
+    return f"{int(bits, 2):0{size * size // 4}x}"
+
+
+def hamming(a: str, b: str) -> int:
+    return bin(int(a, 16) ^ int(b, 16)).count("1")
+
+
+def _ratio(v) -> float:
+    return float(v[0]) / float(v[1]) if isinstance(v, tuple) else float(v)
+
+
+def _dms(values, ref) -> float | None:
+    try:
+        d, m, s = (_ratio(x) for x in values)
+    except (TypeError, ValueError, ZeroDivisionError):
+        return None
+    deg = d + m / 60 + s / 3600
+    return -deg if ref in ("S", "W") else deg
+
+
+def read_exif(img: Image.Image) -> tuple[dict, dict | None]:
+    exif = img.getexif()
+    tags: dict = {}
+    for ifd in (exif, exif.get_ifd(ExifTags.IFD.Exif)):
+        for k, v in ifd.items():
+            name = ExifTags.TAGS.get(k, str(k))
+            if name in KEEP_TAGS and v not in (None, b"", ""):
+                if isinstance(v, bytes):
+                    v = v.decode("utf-16-le" if name.startswith("XP") else "utf-8", errors="ignore").strip("\x00 ")
+                tags[name] = str(v).strip()
+    gps = None
+    g = exif.get_ifd(ExifTags.IFD.GPSInfo)
+    if g:
+        lat, lon = _dms(g.get(2), g.get(1)), _dms(g.get(4), g.get(3))
+        if lat is not None and lon is not None and (lat, lon) != (0.0, 0.0):
+            gps = {"lat": round(lat, 6), "lon": round(lon, 6)}
+            if g.get(6) is not None:
+                gps["altitude_m"] = round(_ratio(g.get(6)), 1)
+    return tags, gps
+
+
+def map_links(lat: float, lon: float) -> dict:
+    return {
+        "openstreetmap": f"https://www.openstreetmap.org/?mlat={lat}&mlon={lon}#map=17/{lat}/{lon}",
+        "google_maps": f"https://www.google.com/maps/search/?api=1&query={lat},{lon}",
+        "google_street_view": f"https://www.google.com/maps/@?api=1&map_action=pano&viewpoint={lat},{lon}",
+        "mapillary": f"https://www.mapillary.com/app/?lat={lat}&lng={lon}&z=17",
+    }
+
+
+def reverse_search_links(url: str) -> dict:
+    u = quote(url, safe="")
+    return {
+        "google_lens": f"https://lens.google.com/uploadbyurl?url={u}",
+        "yandex": f"https://yandex.com/images/search?rpt=imageview&url={u}",
+        "bing": f"https://www.bing.com/images/search?view=detailv2&iss=sbi&q=imgurl:{u}",
+        "tineye": f"https://tineye.com/search?url={u}",
+    }
+
+
+async def reverse_geocode(lat: float, lon: float, client: httpx.AsyncClient) -> str | None:
+    key = f"{lat:.5f},{lon:.5f}"
+    cached = await store.cache_get("nominatim", key)
+    if cached is not None:
+        return cached or None
+    if not await store.take_quota("nominatim", 1, 1.1):  # politique d'usage : 1 requête par seconde
+        return None
+    try:
+        r = await client.get(NOMINATIM, params={"lat": lat, "lon": lon, "format": "jsonv2", "accept-language": "fr"},
+                             headers=UA, timeout=10)
+        address = r.json().get("display_name") if r.status_code == 200 else None
+    except (httpx.HTTPError, ValueError):
+        return None
+    await store.cache_set("nominatim", key, address or "", 30 * 24 * 3600)
+    return address
+
+
+async def fetch_image(url: str, client: httpx.AsyncClient) -> bytes:
+    """Téléchargement borné : chaque saut de redirection doit viser une adresse publique (pas 127.0.0.1,
+    192.168.x, métadonnées cloud…), et le flux est coupé au-delà de 15 Mo."""
+    from app.core.icons import _is_public_host
+    for _ in range(5):
+        parts = urlsplit(url)
+        if parts.scheme not in ("http", "https") or not parts.hostname:
+            raise ValueError("adresse invalide (http ou https attendu)")
+        if not await _is_public_host(parts.hostname):
+            raise ValueError("adresse refusée : elle ne pointe pas vers un serveur public")
+        async with client.stream("GET", url, headers=UA, timeout=20, follow_redirects=False) as r:
+            if r.is_redirect and "location" in r.headers:
+                url = urljoin(url, r.headers["location"])
+                continue
+            r.raise_for_status()
+            if not r.headers.get("content-type", "").startswith("image/"):
+                raise ValueError("l'adresse ne renvoie pas une image")
+            buf = bytearray()
+            async for chunk in r.aiter_bytes():
+                buf += chunk
+                if len(buf) > MAX_BYTES:
+                    raise ValueError("image trop lourde (15 Mo max)")
+            return bytes(buf)
+    raise ValueError("trop de redirections")
+
+
+async def analyze(data: bytes, client: httpx.AsyncClient, source_url: str | None = None) -> dict:
+    if len(data) > MAX_BYTES:
+        raise ValueError("image trop lourde (15 Mo max)")
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            img = Image.open(io.BytesIO(data))
+            img.load()
+    except Exception as e:
+        raise ValueError(f"fichier illisible comme image ({type(e).__name__})") from e
+    tags, gps = read_exif(img)
+    out = {
+        "format": img.format, "width": img.width, "height": img.height, "bytes": len(data),
+        "sha256": hashlib.sha256(data).hexdigest(), "dhash": dhash(img),
+        "exif": tags, "gps": gps,
+        "notes": [],
+    }
+    if not tags and not gps:
+        out["notes"].append("Aucune métadonnée EXIF : image probablement republiée par un réseau social "
+                            "(ils les suppriment) ou nettoyée.")
+    if gps:
+        gps["address"] = await reverse_geocode(gps["lat"], gps["lon"], client)
+        gps["maps"] = map_links(gps["lat"], gps["lon"])
+    if source_url:
+        out["reverse_search"] = reverse_search_links(source_url)
+    else:
+        out["notes"].append("Recherche inversée : déposez l'image vous-même sur Google Lens, Yandex, Bing ou "
+                            "TinEye (liens ci-dessous), ou donnez une adresse d'image publique.")
+        out["reverse_search_upload"] = {"google_lens": "https://lens.google.com/", "yandex": "https://yandex.com/images/",
+                                        "bing": "https://www.bing.com/visualsearch", "tineye": "https://tineye.com/"}
+    return out

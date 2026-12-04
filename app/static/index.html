@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PANDITE · OSINT</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='14' cy='14' r='9' fill='none' stroke='%23e0890c' stroke-width='3'/%3E%3Cpath d='M21 21l7 7' stroke='%23e0890c' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/style.css?v=18">
+  <script src="/static/theme.js?v=1"></script>
+</head>
+<body>
+  <div class="bg-glow" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <a class="brand" href="/">
+      <svg viewBox="0 0 32 32" width="22" height="22" aria-hidden="true"><circle cx="14" cy="14" r="9" fill="none" stroke="currentColor" stroke-width="3"/><path d="M21 21l7 7" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
+      <span class="brand-name" title="Pseudo · Auto · Nom · Domaine · Image · Téléphone · Email">PAN<b>DITE</b></span>
+    </a>
+    <nav class="topnav">
+      <button class="pill-muted pill-btn" id="module-count" type="button" title="Voir la liste des modules">…</button>
+      <button class="pill-muted pill-btn" id="history-btn" type="button" disabled title="Historique des recherches de cette analyse">🕘 Historique (<span id="history-count">0</span>)</button>
+      <button class="pill-muted pill-btn" id="new-analysis" type="button" title="Vider le dossier et repartir d'une page blanche">⟲ Nouvelle analyse</button>
+      <a class="pill-muted" href="/comptes" id="accounts-link">Mes comptes</a>
+      <button class="theme-btn" id="theme-btn" type="button" title="Thème clair / sombre" aria-label="Changer de thème">
+        <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+      </button>
+    </nav>
+  </header>
+
+  <div class="banner" id="google-banner" hidden>
+    <span>Connecter un compte Google pour enrichir les recherches d'emails avec GHunt ?</span>
+    <span class="banner-actions">
+      <a class="go small" href="/comptes#google">Oui</a>
+      <button class="ghost small" id="banner-later" type="button">Plus tard</button>
+    </span>
+  </div>
+
+  <main>
+    <section class="hero" id="hero">
+      <h1>Qu'est-ce qui est public<br><span class="grad">à votre sujet ?</span></h1>
+      <p class="sub">Pseudo, nom, domaine / IP, image, téléphone ou email. Usage légal uniquement : soi-même, personnes consentantes, CTF.</p>
+
+      <form class="search" id="search-form" autocomplete="off">
+        <div class="types" role="radiogroup" aria-label="Type d'entrée">
+          <button type="button" class="type" data-type="username"><b class="initial">P</b>seudo</button>
+          <button type="button" class="type active" data-type=""><b class="initial">A</b>uto</button>
+          <button type="button" class="type" data-type="name"><b class="initial">N</b>om</button>
+          <button type="button" class="type" data-type="domain"><b class="initial">D</b>omaine / IP</button>
+          <button type="button" class="type" data-type="image"><b class="initial">I</b>mage</button>
+          <button type="button" class="type" data-type="phone"><b class="initial">T</b>éléphone</button>
+          <button type="button" class="type" data-type="email"><b class="initial">E</b>mail</button>
+        </div>
+        <div class="search-box">
+          <span class="detected" id="detected">—</span>
+          <input id="q" name="q" type="text" placeholder="jane.doe@gmail.com, janedoe, +33 6 12 34 56 78, 8.8.8.8, Jane Doe" spellcheck="false">
+          <input type="file" id="img-file" accept="image/*" hidden>
+          <button class="ghost small attach" id="attach" type="button" hidden title="Choisir une image sur l'ordinateur">📎 Fichier</button>
+          <button class="go" id="go" type="submit">
+            <span>Rechercher</span>
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+        </div>
+        <label class="advanced"><input type="checkbox" id="advanced"> Mode avancé pour les pseudos (≈ 690 sites, plus lent)</label>
+        <p class="error" id="error" hidden></p>
+      </form>
+
+      <div class="type-cards" id="type-cards"></div>
+      <span class="advanced" aria-hidden="true" style="display:block;text-align:center;margin-top:10px">Glissez une image n'importe où, ou Ctrl+V, pour l'analyser. Usage légal : soi-même, personnes consentantes, CTF.</span>
+    </section>
+
+    <section class="results image-results" id="img-result" hidden>
+      <div class="panel img-panel">
+        <div class="img-head">
+          <img id="img-preview" alt="" hidden>
+          <dl class="profile-facts" id="img-facts"></dl>
+        </div>
+        <div id="img-map" hidden></div>
+        <h2 class="img-h">Recherche inversée</h2>
+        <div class="img-links" id="img-links"></div>
+        <ul class="img-notes" id="img-notes"></ul>
+      </div>
+    </section>
+
+    <section class="results" id="results" hidden>
+      <div class="summary">
+        <div class="query-card">
+          <div class="label">Cible</div>
+          <div class="query-value" id="r-query"></div>
+          <div class="query-meta" id="r-type"></div>
+        </div>
+        <div class="stat found"><div class="num" id="s-found">0</div><div class="label" id="s-found-label">Confirmés</div></div>
+        <div class="stat possible"><div class="num" id="s-possible">0</div><div class="label">Possibles</div></div>
+        <div class="stat notfound"><div class="num" id="s-notfound">0</div><div class="label">Non trouvés</div></div>
+        <div class="stat unknown"><div class="num" id="s-unknown">0</div><div class="label">Sans réponse</div></div>
+        <div class="stat time"><div class="num" id="s-time">0s</div><div class="label" id="s-progress">Modules</div></div>
+      </div>
+
+      <div class="progress-row">
+        <div class="progress"><div class="bar" id="bar"></div></div>
+        <button class="ghost small cancel-btn" id="cancel-btn" type="button" hidden title="Arrêter la recherche en cours">■ Annuler</button>
+      </div>
+      <div class="modules-row" id="modules-row"></div>
+      <p class="sr-only" id="aria-progress" aria-live="polite" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)"></p>
+
+      <div class="notice action" id="actions" hidden></div>
+      <div class="notice warn-box" id="incomplete" hidden>
+        <span id="incomplete-text"></span>
+        <button class="ghost small" id="rerun" type="button">Relancer l'enquête</button>
+      </div>
+      <div class="pivots" id="pivots" hidden></div>
+
+      <section class="panel profile" id="profile" hidden>
+        <div class="profile-photo" id="p-photo"></div>
+        <div class="profile-body">
+          <div class="profile-name" id="p-name"></div>
+          <dl class="profile-facts" id="p-facts"></dl>
+        </div>
+      </section>
+
+      <div class="layout">
+        <div class="panel graph-panel">
+          <div class="panel-head">
+            <h2>Graphe</h2>
+            <label class="hint"><input type="checkbox" id="show-possible"> afficher les possibles</label>
+          </div>
+          <svg id="graph" viewBox="0 0 600 600" role="img" aria-label="Graphe en étoile des comptes trouvés"></svg>
+        </div>
+
+        <div class="panel list-panel">
+          <div class="panel-head">
+            <div class="tabs" id="tabs" role="tablist">
+              <button class="tab active" data-filter="confirmed" role="tab" aria-selected="true">Confirmés</button>
+              <button class="tab" data-filter="possible" role="tab" aria-selected="false">Possibles</button>
+              <button class="tab" data-filter="info" role="tab" aria-selected="false">Infos</button>
+              <button class="tab" data-filter="links" role="tab" aria-selected="false">Pistes</button>
+              <button class="tab" data-filter="notfound" role="tab" aria-selected="false">Non trouvés</button>
+              <button class="tab" data-filter="all" role="tab" aria-selected="false">Tous</button>
+            </div>
+            <div class="tools">
+              <input class="filter" id="filter" type="search" placeholder="Filtrer…">
+              <button class="go small" id="report-btn" type="button" disabled title="Dossier d'enquête : rapport avec tout ce qui est coché, toutes recherches confondues">
+                <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M8 4h8a2 2 0 012 2v14l-6-3-6 3V6a2 2 0 012-2z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                Rapport (<span id="report-count">0</span>)
+              </button>
+              <button class="ghost" id="export" type="button" disabled>
+                <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M12 4v11m0 0l-4-4m4 4l4-4M5 19h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                JSON
+              </button>
+            </div>
+          </div>
+          <div class="cards" id="cards"></div>
+          <div class="empty" id="empty" hidden></div>
+          <div class="unknown-groups" id="unknown-groups" hidden></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    PANDITE lit des informations publiques. Usage légal uniquement : vous-même, personnes consentantes, exercices.
+    <a href="/mentions-legales">Conditions d'utilisation et données</a>
+  </footer>
+
+  <dialog class="modules-dialog terms-dialog" id="terms-dialog">
+    <div class="dialog-head"><h2>Avant de commencer</h2></div>
+    <p>PANDITE lit des informations <b>publiques</b>. Même publiques, ce sont des données personnelles :
+      rechercher une personne est encadré par la loi (RGPD, Code pénal).</p>
+    <p><b>Autorisé :</b> vous-même, une personne qui vous a donné son accord, des comptes fictifs d'exercice (TP, CTF),
+      un domaine que vous gérez.</p>
+    <p><b>Interdit :</b> rechercher ou surveiller quelqu'un à son insu, harceler, usurper une identité, divulguer
+      de quoi localiser une personne.</p>
+    <p class="muted">L'historique de vos recherches est gardé <span id="terms-days">30</span> jours sur le serveur,
+      puis supprimé. Vous pouvez l'effacer à tout moment.</p>
+    <label class="terms-check"><input type="checkbox" id="terms-check">
+      J'ai lu les <a href="/mentions-legales" target="_blank">conditions d'utilisation</a> et je m'engage à les respecter.</label>
+    <div class="terms-actions"><button class="go" id="terms-accept" type="button" disabled>Accepter et continuer</button></div>
+  </dialog>
+
+  <dialog class="modules-dialog" id="modules-dialog">
+    <div class="dialog-head">
+      <h2>Modules</h2>
+      <button class="ghost small" id="modules-close" type="button">Fermer</button>
+    </div>
+    <p class="muted">Chaque recherche lance les modules actifs qui acceptent le type d'entrée détecté, puis relance les pseudos et emails découverts.</p>
+    <div id="modules-list"></div>
+  </dialog>
+
+  <dialog class="modules-dialog" id="history-dialog">
+    <div class="dialog-head"><h2>Historique des recherches</h2>
+      <button class="ghost small" id="history-close" type="button">Fermer</button></div>
+    <p class="muted">Les recherches de l'analyse en cours. Cliquez-en une pour la réafficher (sans relancer les modules). Vidé par « Nouvelle analyse ».</p>
+    <div id="history-list" class="history-list"></div>
+  </dialog>
+
+  <dialog class="modules-dialog report-dialog" id="report-dialog">
+    <div class="dialog-head">
+      <h2>Générer un rapport</h2>
+      <button class="ghost small" id="report-close" type="button">Fermer</button>
+    </div>
+    <p class="muted">Le dossier rassemble <b>tout ce que vous cochez, sur toutes vos recherches</b> (pseudo, email, téléphone, domaine, nom, image) — idéal pour corréler plusieurs sections. Ajustez le niveau de fiabilité et la preuve de chaque ligne, remplissez l'en-tête, puis exportez (impression → PDF). Rien n'est envoyé ailleurs.</p>
+
+    <div class="report-meta">
+      <label>Cas / Enquête <input id="rm-case" type="text" placeholder="Investigation — cible"></label>
+      <label>Commanditaire <input id="rm-client" type="text" placeholder="(cours, CTF, recherche sur soi…)"></label>
+      <label>Analyste <input id="rm-analyst" type="text" placeholder="Votre nom"></label>
+      <label>Classification <input id="rm-class" type="text" placeholder="Interne — TLP:AMBER"></label>
+    </div>
+    <label class="report-full">Résumé exécutif
+      <textarea id="rm-summary" rows="3" placeholder="Synthèse en quelques lignes (pré-remplie à partir des éléments cochés)"></textarea></label>
+
+    <div class="report-head-row">
+      <h3>Dossier d'enquête (<span id="report-rows-count">0</span>)</h3>
+      <div class="report-head-actions">
+        <button class="ghost small" id="report-pick-confirmed" type="button">+ Confirmés de cette recherche</button>
+        <button class="ghost small" id="report-clear" type="button">Vider le dossier</button>
+      </div>
+    </div>
+    <div id="report-rows" class="report-rows"></div>
+
+    <label class="report-full">Recommandations
+      <textarea id="rm-reco" rows="3" placeholder="Une recommandation par ligne"></textarea></label>
+
+    <div class="report-actions">
+      <button class="go" id="report-generate" type="button">Aperçu / Exporter (PDF)</button>
+    </div>
+  </dialog>
+
+  <template id="card-tpl">
+    <article class="card">
+      <div class="card-head">
+        <input type="checkbox" class="pick" title="Cocher pour l'ajouter au rapport" aria-label="Ajouter au rapport">
+        <div class="avatar"></div>
+        <div class="titles">
+          <div class="platform"></div>
+          <div class="module"></div>
+        </div>
+        <span class="status"></span>
+      </div>
+      <div class="confirm"></div>
+      <div class="via"></div>
+      <a class="link" target="_blank" rel="noopener noreferrer"></a>
+      <dl class="data"></dl>
+      <div class="err"></div>
+      <a class="go small login-btn" href="/comptes#google" hidden>Se connecter à Google</a>
+    </article>
+  </template>
+
+  <script src="/static/image.js?v=16"></script>
+  <script src="/static/app.js?v=18"></script>
+</body>
+</html>

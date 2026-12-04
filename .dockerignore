@@ -1,0 +1,13 @@
+.git
+.venv
+.venv-ghunt
+**/__pycache__
+.pytest_cache
+data
+exports
+.env
+docs
+tests
+scripts
+*.bat
+*.sh

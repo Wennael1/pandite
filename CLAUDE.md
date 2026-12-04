@@ -1,0 +1,75 @@
+Projet : outil OSINT personnel, usage légal uniquement (recherche sur moi-même, personnes consentantes, CTF).
+
+Périmètre v1 :
+- Entrées : email, pseudo, numéro de téléphone.
+- Moteurs : holehe (email), maigret (pseudo), ignorant (téléphone), utilisés comme bibliothèques Python et enveloppés dans des modules au format de sortie unique (plateforme, existe oui/non, données publiques). Modules maison : Gravatar (API publique) et vérification DNS/MX du domaine de l'email.
+- Avant de coder : vérifie l'état de maintenance de holehe, maigret et ignorant (dernier commit, issues ouvertes) et dis-moi si l'un d'eux est inutilisable.
+- Backend : FastAPI, modules exécutés en parallèle (asyncio) avec timeout par module ; historique des recherches et cache dans SQLite.
+- Front : page HTML servie par FastAPI, tableau des résultats, graphe en étoile (sélecteur au centre, comptes trouvés autour), export JSON.
+- Déploiement : Dockerfile + docker-compose, écoute uniquement en LAN.
+- Architecture modulaire : ajouter un module = ajouter un fichier, sans toucher au cœur.
+
+Entrées et fonctions ajoutées (décidé le 2026-11-30) :
+- Entrées ajoutées : IP / domaine, et nom + prénom (+ mot-clé après une virgule ou un mot non alphabétique). Détection auto : voir app/core/inputs.py ; l'interface interroge /api/detect (une seule logique). Domaine nu deviné seulement pour les extensions de pays et génériques courantes (« jean.dupont » reste un pseudo, .dupont étant une extension de marque) ; « john.dev » est lu comme domaine.
+- ipwho.is n'accepte pas de nom d'hôte (404) : pour un domaine, on résout ses IP puis on les interroge (4 max).
+- IP / domaine : ipwho.is (géoloc, FAI, ASN), reverse DNS (PTR), DNS complet (A, AAAA, MX, NS, TXT, CNAME, SOA, CAA), crt.sh.
+- Nom + prénom : générateur de liens uniquement (moteurs, dorks, réseaux sociaux, annuaires), aucune requête envoyée.
+- Téléphone : infos phonenumbers (opérateur, type de ligne, fuseaux, zone).
+- Email : LastPass (vérification de disponibilité).
+- Pseudo : score de confiance (haute / moyenne / basse selon le nombre de signaux), mode simple (~50 grandes plateformes) / avancé, vérifs dédiées Twitch, X, TikTok, YouTube (à tester avant intégration).
+- Exclus (compte requis ou contraire aux CGU) : tout le volet Google connecté (People, Drive, Calendar, Photos), l'extension de capture de cookies, la géoloc Wi-Fi via une clé API tierce.
+- Ordre : DNS complet, infos téléphone, crt.sh, Gravatar/LastPass, pseudo, puis les nouvelles entrées. Un commit par module testé.
+- Vérifs dédiées par plateforme : inutiles, la version actuelle de WhatsMyName couvre déjà TikTok (oEmbed), GitHub (API), YouTube (@), Twitch et X. fxtwitter est cassé (404 sur @NASA). Le GraphQL interne de Twitch (Client-ID de twitch.tv) est écarté. Pour YouTube, le cookie de consentement est envoyé.
+- WhatsMyName (testé le 2026-11-30, 2 comptes connus + 2 pseudos inventés par site, mode simple) : 20/43 parfaits, 0 faux positif / faux négatif, le reste « inconnu » (anti-bot 403, signatures périmées, ou injoignables depuis le réseau de dev : Steam, lichess, Roblox, Imgur, Chess.com). Instagram retiré du mode simple (faux négatif : la page de connexion contient le texte d'absence). HudsonRock exclu (base de fuites). Mode avancé sur « torvalds » : 690 sites en 65 s, 58 trouvés.
+
+Extension v2 (décidée le 2026-11-30 avec le propriétaire) — objectif : analyse complète et rapide d'une personne, quasi sans faux positif :
+- Remplace l'exclusion « compte requis » ci-dessus : chaque visiteur peut connecter SES comptes (Google pour GHunt, clé GitHub ; VirusTotal / AbuseIPDB / GreyNoise / Telegram seulement quand leur module existera : une clé n'est proposée dans « Mes comptes » que si un module s'en sert). Stockés par session navigateur côté serveur, jamais partagés entre visiteurs ; sans compte, le module renvoie « connexion / clé requise » avec un lien vers la page de connexion.
+- Google : GHunt (AGPL, maintenu, dépendances figées httpx<0.28 / pillow<11) dans un environnement Python 3.12 séparé, appelé en sous-processus (`ghunt email … --json`). Connexion via l'extension GHunt Companion (code base64 collé). Proposée à la 1re visite (bandeau oui / plus tard) et pendant une recherche Gmail sans session. Le jeton maître donne accès à presque tout le compte : recommander un compte dédié.
+- GHunt (testé le 2026-11-30 avec un compte de test) : la version PyPI 2.3.4 plante sur certains profils ; on installe le commit GitHub 5ee8939 (requirements-ghunt.txt). La partie Google Maps de GHunt est cassée (Google ne renvoie plus de JSON) : app/ghunt_bridge.py appelle GHunt partie par partie pour que profil, Play Games et agenda restent disponibles ; seul le lien vers les avis Maps est donné. Extension Companion : Firefox uniquement (Manifest V2) ; un jeton ne sert qu'une fois.
+- Fuites : uniquement le NOM des fuites où apparaît un email (XposedOrNot, sans clé). Jamais de mot de passe ni de base volée ; pas de « version VPN » (un VPN ne rend pas légal l'usage de données volées).
+- Dorks : SearXNG auto-hébergé (Docker) pour les dorks automatiques, résultats gardés seulement si le nom / pseudo apparaît dans le titre ou l'extrait ; plus un onglet « Dorks » avancé (constructeur, modèles, plusieurs moteurs).
+- Sources à ajouter (recherche du 2026-11-30) : maigret (remplace Sherlock), user-scanner (remplace holehe ; un « oui » doit être confirmé par une autre source), socid-extractor (profils trouvés -> identifiants, comptes liés), API GitHub (emails des commits), Bluesky, Mastodon, Keybase, clés PGP (keys.openpgp.org), Wayback CDX, Shodan InternetDB, RDAP, mailcat, Instaloader (profil public sans connexion).
+- Écartés : holehe et ignorant (abandonnés), SpiderFoot (2023), Osintgram / Toutatis (connexion Instagram, risque de bannissement), h8mail (mots de passe), social-analyzer (faux positifs).
+- Fiabilité : pivots automatiques (email -> pseudos -> profils -> nouveaux pseudos / emails) ; un compte est « confirmé » seulement si au moins 2 sources indépendantes concordent (compte lié, même avatar, même nom), sinon « possible ».
+- Pivots et confirmation (app/core/investigation.py, fait le 2026-11-30) : vague 1, puis relance de 4 pseudos max (Gravatar d'abord, début d'adresse email en dernier) sur les modules de pseudo, puis confirmation : « confirmé » = source directe (GHunt, Gravatar, LastPass) ou 2 modules indépendants sur la même plateforme (même pseudo si connu) ; sinon « possible ». Test : beau@dentedreality.com.au -> X, GitHub, Gravatar confirmés par recoupement Gravatar + WhatsMyName.
+- user-scanner (fait) : modules bruyants jamais lancés ; test@gmail.com -> 81 sites, adresse inventée -> 0.
+- Ordre : détection (fait) ; sessions + page « Mes comptes » ; GHunt ; maigret / user-scanner / socid-extractor + pivots + confirmation ; API gratuites ; SearXNG + onglet Dorks ; modules à clé.
+
+- Décisions du propriétaire (2026-11-30) : imitation d'empreinte TLS de Chrome (curl_cffi) autorisée pour LIRE des pages publiques de profil bloquées (9GAG…), jamais pour se connecter ; Playwright + Chromium autorisé pour lire les avis Google Maps publics.
+
+Environnement :
+- Passation (pour reprendre avec une autre IA) : docs/HANDOFF.md, plan complet docs/PLAN_DEBAT.md, fiches de tâches docs/tasks/.
+- Tests : `.\.venv\Scripts\python.exe -m pytest -q` (hors ligne, ~5 s) ; `-m live` pour les tests qui interrogent de vrais sites. Banc de bout en bout (serveur lancé) : `python -m scripts.bench` ; évaluation sur les cas de TP : `python -m scripts.eval_tp` (cas dans data/tp_cases.json, LOCAL et ignoré par git).
+- Plan de finition issu du débat multi-agents du 2026-11-30 (15 tâches) : socle (boucle asyncio, annulation, tests) -> confiance serveur (confirm, pivots, causes) -> interface -> SQLite -> couverture (GitHub, XposedOrNot, Maigret, ancres) -> santé des sites -> réglages/Dockerfile -> export/nom/RDAP.
+- Dev : Windows 11, PowerShell, à la racine du dépôt, venv local `.venv` (Python 3.13). Lancer via `.\.venv\Scripts\python.exe`.
+- Prod : Docker sur serveur Debian (image python slim Debian). Pas de dépendance spécifique Windows.
+
+État des moteurs (vérifié le 2026-11-16, test réel sous Python 3.13) :
+- maigret 0.6.6 : maintenu (commit 2026-11-13). Fonctionne (top 50 sites : 22 trouvés, 12 inconnus).
+- holehe 1.61 : plus de commit depuis 2024-09, 123 issues. 122 modules, seulement ~41 répondent ; ~70 rate-limit/erreur ; des faux positifs sont probables.
+- ignorant 1.2 : plus de commit depuis 2023-12, 3 modules seulement (amazon, instagram, snapchat). instagram renvoie « existe » pour un numéro fictif, donc un faux positif.
+- holehe sur de vraies adresses : distingue bien les cas (les « oui » de test@example.com ne réapparaissent pas ; adresse Gmail inventée : 0 oui). Faux négatifs non vérifiés.
+- ignorant : décision du propriétaire, module activé par défaut malgré sa fiabilité limitée.
+- Conséquence : le résultat « existe » est tri-état (oui / non / inconnu) pour représenter les rate-limits et les erreurs.
+
+Sources gratuites ajoutées au périmètre (sans compte, testées le 2026-11-16) :
+- Domaine de l'email : crt.sh (historique des certificats, JSON), RDAP via rdap.org (whois), DNS SPF/DMARC (dnspython), Shodan InternetDB (internetdb.shodan.io, ports et vulnérabilités connues des IP du domaine, sans clé).
+- Pseudo : Sherlock (maintenu), WhatsMyName (wmn-data.json, 691 sites, dépôt archivé, à embarquer en local).
+- Résultats trouvés : Wayback Machine (API `available`) pour les URLs de profils.
+- Exclus : HIBP, dehashed (fuites, payants), Censys et CriminalIP (compte requis), outils de faux comptes.
+
+Hors périmètre : bases de données de fuites, toute requête nécessitant d'être connecté à un compte.
+
+Conformité légale (décidée le 2026-12-04) :
+- Aucun mode offensif ni scan actif (ports, répertoires, audit HTTP, vérification de takeover) : retirés, à ne pas réintroduire.
+- Accord sur les conditions d'utilisation obligatoire avant toute recherche ou analyse d'image (vérifié par le serveur, `require_terms` dans app/main.py) ; page /mentions-legales.
+- Accès : mot de passe facultatif PANDITE_PASSWORD (HTTP Basic), indispensable dès que l'outil écoute sur le réseau local ; en-têtes Referrer-Policy no-referrer (la cible ne fuit pas vers les sites ouverts), nosniff, X-Frame-Options DENY.
+- Déploiement : Dockerfile + docker-compose.yml (PANDITE_BIND = adresse LAN, 127.0.0.1 par défaut), lanceurs lancer.bat / lancer.sh, CI GitHub (.github/workflows/tests.yml). Le build Docker n'a pas encore été testé (Docker absent du poste de dev).
+- RGPD : historique supprimé après PANDITE_HISTORY_DAYS jours (30 par défaut), cache expiré purgé, bouton « Effacer toutes mes données » (DELETE /api/me).
+- Aucune donnée personnelle dans le dépôt : ni adresses ni comptes du propriétaire, ni comptes de test ou personas de TP. Les cas de TP restent dans data/tp_cases.json (ignoré par git) ; tests et docs n'utilisent que des valeurs inventées.
+
+Méthode :
+1. Crée un CLAUDE.md qui reprend ce périmètre et ces règles.
+2. Propose l'arborescence et le plan d'implémentation, puis attends ma validation avant d'écrire le code.
+3. Avance module par module et teste chacun avant de passer au suivant.
+4. N'invente pas d'API ni de comportement de site : si tu n'es pas sûr, teste ou demande-moi.
