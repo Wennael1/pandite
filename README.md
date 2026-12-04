@@ -8,6 +8,28 @@ Le nom vient des types d'entrée : **P**seudo, **A**uto (détection du type), **
 
 > ⚖️ **Usage légal uniquement** : recherche sur soi-même, sur des personnes qui ont donné leur accord, CTF et TP d'OSINT. Voir [Cadre légal](#cadre-légal).
 
+## Aperçu
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/accueil-sombre.png">
+  <img src="docs/images/accueil-clair.png" alt="Page d'accueil de PANDITE : champ de recherche avec détection automatique du type d'entrée" width="800">
+</picture>
+
+Résultats d'une recherche sur le domaine `example.com` (DNS, certificats, sous-domaines, graphe des pivots) :
+
+<img src="docs/images/resultats.png" alt="Résultats d'une recherche sur example.com" width="800">
+
+<details>
+<summary>Autres écrans : accord sur les conditions, « Mes comptes »</summary>
+
+<br>
+
+<img src="docs/images/accord.png" alt="Fenêtre d'accord sur les conditions d'utilisation, affichée avant toute recherche" width="800">
+
+<img src="docs/images/comptes.png" alt="Page « Mes comptes » : connexion facultative d'un compte Google pour GHunt" width="800">
+
+</details>
+
 ## Fonctionnalités
 
 - **Pseudo** : recherche sur des centaines de sites (WhatsMyName, Maigret, user-scanner), comptes archivés via la Wayback Machine, lecture des bios (« AKA », emails publiés), comparaison d'avatars.
