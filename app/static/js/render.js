@@ -1,0 +1,402 @@
+"use strict";
+
+// ---------- rendu ----------
+// un seul rendu par image affichée : les modules qui finissent ensemble ne redessinent pas la page chacun leur tour
+let renderQueued = false;
+function scheduleRender() {
+  if (renderQueued) return;
+  renderQueued = true;
+  requestAnimationFrame(() => { renderQueued = false; render(); });
+}
+
+function counts() {
+  const c = { confirmed: 0, probable: 0, possible: 0, info: 0, links: 0, notfound: 0, action: 0, unknown: 0 };
+  for (const r of state.shown) {
+    const b = bucket(r);
+    c[b]++;
+    if (b === "confirmed" && r.confirmation === "probable") c.probable++;
+  }
+  return c;
+}
+
+function defaultTab(c) {
+  const t = state.query?.type;
+  if (t === "name") return "links";
+  if (["phone", "domain", "ip"].includes(t) && c.info) return "info";
+  if (c.confirmed) return "confirmed";
+  if (c.possible) return "possible";
+  return state.done ? "all" : "confirmed";
+}
+
+function render() {
+  state.shown = dedupResults(state.results);
+  const c = counts();
+  if (!state.tabChosen) state.tab = defaultTab(c);
+  $("#s-found").textContent = c.confirmed;
+  $("#s-found-label").textContent = c.probable ? `Confirmés · dont ${c.probable} probable${c.probable > 1 ? "s" : ""}` : "Confirmés";
+  $("#s-possible").textContent = c.possible;
+  $("#s-notfound").textContent = c.notfound;
+  $("#s-unknown").textContent = c.unknown; // liens et actions ne sont pas des échecs
+
+  const total = state.modules.length || 1;
+  const finished = state.modules.filter((m) => m.status !== "running").length;
+  $("#bar").style.transform = `scaleX(${finished / total})`;
+  $("#bar").classList.toggle("done", state.done);
+  $("#s-progress").textContent = `Modules ${finished}/${state.modules.length}`;
+
+  renderModules();
+  renderNotices();
+  renderPivots();
+  renderProfile();
+  renderTabs(c);
+  renderCards();
+  renderGraph();
+}
+
+function renderTime() {
+  const s = state.done && state.elapsedFinal != null ? state.elapsedFinal : (performance.now() - state.t0) / 1000;
+  $("#s-time").textContent = fmtSec(s);
+}
+
+function renderModules() {
+  const row = $("#modules-row");
+  row.replaceChildren(...state.modules.map((m) => {
+    const c = el("span", `mod-chip ${m.status}`, m.name);
+    c.append(el("span", "t", m.elapsed != null ? fmtSec(m.elapsed) : "…"));
+    return c;
+  }));
+}
+
+// actions à faire (connexion Google…) et sources clés en échec, au-dessus des résultats
+function renderNotices() {
+  const actions = state.shown.filter((r) => bucket(r) === "action");
+  const box = $("#actions");
+  box.hidden = !actions.length;
+  box.replaceChildren(...actions.map((r) => {
+    const line = el("div", "notice-line");
+    line.append(el("span", null, `${r.platform} : ${r.error || "action requise"}`));
+    const url = r.url && (r.url.startsWith("/") ? r.url : safeUrl(r.url));
+    if (url) { const a = el("a", "btn primary small", "Se connecter"); a.href = url; line.append(a); }
+    return line;
+  }));
+  const inc = $("#incomplete");
+  if (state.cancelled) {
+    inc.hidden = false;
+    $("#incomplete-text").textContent = "Recherche annulée. Résultats partiels affichés — relancez pour une enquête complète.";
+  } else {
+    inc.hidden = !state.incomplete.length;
+    $("#incomplete-text").textContent = state.incomplete.length
+      ? `Sources clés en échec : ${state.incomplete.join(", ")}. Des relances de pseudos ont pu être perdues.` : "";
+  }
+}
+
+function renderPivots() {
+  const box = $("#pivots");
+  box.hidden = !state.pivots.length;
+  if (!state.pivots.length) return;
+  box.replaceChildren(el("span", "pivots-title", "Pseudos relancés :"), ...state.pivots.map((p) => {
+    const chip = el("span", `pivot-chip${p.strong ? "" : " guess"}${p.status === "error" ? " failed" : ""}`);
+    chip.append(el("b", null, p.value));
+    const n = p.counts ? ` · ${p.counts.found} trouvé${p.counts.found > 1 ? "s" : ""} / ${p.counts.total}`
+      : state.done ? "" : " · en cours";
+    chip.append(el("span", null, ` ${p.strong ? "" : "(supposition) "}${p.source}${n}`));
+    if (p.status === "error") chip.title = p.error || "erreur";
+    return chip;
+  }));
+}
+
+// ---------- fiche personne : uniquement ce qui vient de résultats confirmés (probables marqués) ----------
+const NAME_KEYS = ["display_name", "name", "fullname", "full_name"];
+const FACT_KEYS = { location: "Lieu", current_location: "Lieu", company: "Entreprise", job_title: "Fonction",
+  pronouns: "Pronoms", about: "À propos", bio: "Bio" };
+const PHOTO_KEYS = ["avatar", "profile_photo", "image", "photo"];
+const LINK_KEYS = { maps_reviews: "Avis Google Maps", calendar_url: "Agenda public", maps_photos: "Photos Google Maps" };
+
+function buildProfile() {
+  const facts = new Map(); // libellé -> Map(valeur -> {sources, probable})
+  const add = (label, value, r) => {
+    if (value == null || value === "" || typeof value === "object") return;
+    const v = String(value).trim();
+    if (!v) return;
+    if (!facts.has(label)) facts.set(label, new Map());
+    const m = facts.get(label);
+    const cur = m.get(v) || { sources: new Set(), probable: true };
+    cur.sources.add(r.module.split(" ·")[0]);
+    if (r.confirmation === "confirmé") cur.probable = false;
+    m.set(v, cur);
+  };
+  let photo = null;
+  const accounts = [];
+  for (const r of state.shown) {
+    if (!r.exists || levelRank(r) === 0 || r.category !== "account") continue;
+    const d = r.data || {};
+    NAME_KEYS.forEach((k) => add("Nom", d[k], r));
+    Object.entries(FACT_KEYS).forEach(([k, label]) => add(label, d[k], r));
+    Object.entries(LINK_KEYS).forEach(([k, label]) => d[k] && add(label, d[k], r));
+    if (d.username) add("Pseudos", d.username, r);
+    if (!photo && r.confirmation === "confirmé") photo = PHOTO_KEYS.map((k) => d[k]).find((u) => u && safeUrl(u));
+    if (r.url && safeUrl(r.url) && !accounts.some((a) => a.url === r.url)) accounts.push(r); // sans doublon
+  }
+  return { facts, photo, accounts };
+}
+
+function renderProfile() {
+  const box = $("#profile");
+  const { facts, photo, accounts } = buildProfile();
+  const names = facts.get("Nom");
+  const pending = !state.done && ["username", "email"].includes(state.query?.type);
+  if (!facts.size && !accounts.length) {
+    box.hidden = !pending;
+    if (pending) {
+      $("#p-photo").hidden = true;
+      $("#p-name").textContent = state.query.value;
+      $("#p-facts").replaceChildren(el("dd", "pending", "Les informations recoupées par au moins deux sources apparaîtront ici à la fin de la recherche."));
+    }
+    return;
+  }
+  box.hidden = false;
+  const ph = $("#p-photo");
+  ph.replaceChildren();
+  if (photo) { const img = new Image(); img.src = photo; img.alt = ""; img.referrerPolicy = "no-referrer"; ph.append(img); }
+  ph.hidden = !photo;
+  $("#p-name").textContent = names ? [...names.keys()][0] : state.query?.value || "";
+  const dl = $("#p-facts");
+  dl.replaceChildren();
+  for (const [label, values] of facts) {
+    if (label === "Nom" && values.size === 1) continue;
+    dl.append(el("dt", null, label));
+    const dd = el("dd");
+    [...values].forEach(([v, info], i) => {
+      if (i) dd.append(document.createTextNode(" · "));
+      dd.append(valueNode(v));
+      dd.append(el("span", "src", ` (${[...info.sources].join(", ")}${info.probable ? ", à vérifier" : ""})`));
+    });
+    dl.append(dd);
+  }
+  if (accounts.length) {
+    dl.append(el("dt", null, "Comptes"));
+    const dd = el("dd");
+    accounts.forEach((r, i) => {
+      if (i) dd.append(document.createTextNode(" · "));
+      const a = el("a", "link", r.platform);
+      a.href = safeUrl(r.url); a.target = "_blank"; a.rel = "noopener noreferrer";
+      if (r.confirmation === "probable") a.title = "probable : à vérifier";
+      dd.append(a);
+    });
+    dl.append(dd);
+  }
+}
+
+function renderTabs(c) {
+  const n = { confirmed: c.confirmed, possible: c.possible, info: c.info, links: c.links, notfound: c.notfound,
+    all: state.shown.length };
+  for (const b of document.querySelectorAll(".tab")) {
+    const f = b.dataset.filter;
+    b.classList.toggle("active", f === state.tab);
+    b.setAttribute("aria-selected", f === state.tab ? "true" : "false");
+    b.hidden = f !== "all" && f !== state.tab && !n[f]; // onglets vides masqués
+    let s = b.querySelector(".c");
+    if (!s) { s = el("span", "c"); b.append(s); }
+    s.textContent = n[f];
+  }
+}
+
+function matchesText(r) {
+  const t = state.text.toLowerCase();
+  return !t || `${r.platform} ${r.module} ${r.url || ""}`.toLowerCase().includes(t);
+}
+
+function visibleResults() {
+  const order = { action: 0, confirmed: 1, possible: 2, info: 3, links: 4, notfound: 5 };
+  return state.shown
+    .filter((r) => bucket(r) !== "unknown") // les sans-réponse sont regroupés à part
+    .filter((r) => state.tab === "all" ? true : bucket(r) === state.tab)
+    .filter(matchesText)
+    .sort((a, b) => order[bucket(a)] - order[bucket(b)] || levelRank(b) - levelRank(a)
+      || a.platform.localeCompare(b.platform));
+}
+
+// objet -> « clé : valeur · clé : valeur » (champs vides omis) plutôt que du JSON brut
+function fmtValue(v) {
+  if (v === null || typeof v !== "object") return String(v);
+  if (Array.isArray(v)) return v.map(fmtValue).join(", ");
+  return Object.entries(v)
+    .filter(([, x]) => x !== null && x !== "" && !(Array.isArray(x) && !x.length))
+    .map(([k, x]) => `${k} : ${fmtValue(x)}`).join(" · ");
+}
+
+// une adresse web devient un lien cliquable (ouvert dans un nouvel onglet), le reste du texte
+function valueNode(v) {
+  const url = typeof v === "string" && /^https?:\/\//i.test(v) ? safeUrl(v) : null;
+  if (!url) return document.createTextNode(fmtValue(v));
+  const a = el("a", "link", url);
+  a.href = url;
+  a.target = "_blank";
+  a.rel = "noopener noreferrer";
+  return a;
+}
+
+// libellés lisibles des champs ; une clé absente s'affiche telle quelle
+const FIELD_LABEL = {
+  domain: "Domaine", ip: "IP", ports: "Ports ouverts", technologies: "Technologies",
+  vulnerabilites_connues: "Vulnérabilités connues (CVE)", tags: "Étiquettes", anonymisation: "Anonymisation",
+  sites_sur_cette_ip: "Sites sur cette IP", exemples_de_voisins: "Autres sites sur la même IP",
+  noms_d_hote: "Noms d'hôte", domaines_lies: "Domaines liés", exemples_de_domaines_lies: "Exemples de domaines liés",
+  whois: "WHOIS", scan_netlas: "Date du scan Netlas", sources: "Sources", resolved_from: "Résolu depuis",
+  premiere_capture: "Première capture", derniere_capture: "Dernière capture", annees_archivees: "Années archivées",
+  periodes: "Ce qu'était le site", captures: "Captures archivées", note: "À noter", count: "Nombre",
+  subdomains: "Sous-domaines", subdomain_count: "Sous-domaines", total_certs: "Certificats", recent_certs: "Derniers certificats",
+  mx: "MX (courrier)", a: "A (IPv4)", aaaa: "AAAA (IPv6)", ns: "Serveurs DNS", soa: "SOA", txt: "TXT", spf: "SPF", dmarc: "DMARC",
+  caa: "CAA", cname: "CNAME", ptr: "Reverse DNS", country: "Pays", region: "Région", city: "Ville", isp: "FAI",
+  org: "Organisation", asn: "ASN", timezone: "Fuseau",
+  // RDAP / WHOIS
+  registrar: "Registrar", creation: "Création", expiration: "Expiration", modification: "Dernière modification",
+  age: "Âge du domaine", age_jours: "Âge (jours)", alerte: "Alerte", statuts: "Statuts",
+  organisation: "Organisation titulaire", titulaire: "Titulaire", titulaire_masque: "Titulaire masqué",
+  owner_kind: "Type de titulaire", email_titulaire: "Email du titulaire",
+  contact_abuse_registrar: "Abuse du registrar", contact_abuse: "Contact abuse", netname: "Nom du réseau",
+  bloc: "Bloc CIDR", plage: "Plage d'adresses", type_allocation: "Type d'allocation", handle: "Identifiant registre",
+  // téléphone
+  international: "International", national: "National", e164: "E.164", zone: "Zone", line_type: "Type de ligne",
+  timezones: "Fuseaux", is_example: "Numéro d'exemple", operateur_origine: "Opérateur d'origine (avant portabilité)",
+  numero: "Numéro", attribue: "Attribué (ARCEP)", operateur_attributaire: "Attributaire de la tranche (avant portabilité)",
+  code: "Code opérateur", tranche: "Tranche", date_attribution: "Date d'attribution", territoire: "Territoire",
+  type: "Type", virtuel: "Numéro virtuel / d'application", donnees_du: "Données ARCEP du", donnees_perimees: "Données périmées",
+  // recon de domaine
+  actifs: "Sous-domaines actifs", morts: "Sous-domaines morts", sensibles: "Sous-domaines sensibles",
+  non_resolus: "Non résolus", wildcard: "Wildcard DNS",
+  services_tiers: "Services tiers (CNAME)", server: "Serveur", waf_cdn: "WAF / CDN",
+  redirections: "Redirections", title: "Titre", robots: "robots.txt", security_txt: "security.txt", sitemap: "Sitemap",
+  // email / pseudo / nom
+  fingerprint: "Empreinte", created: "Créée le", uids: "Identités de la clé", revoked: "Révoquée",
+  exposed_categories: "Données exposées", timeline: "Fuites par année", sectors: "Secteurs", pastes: "Pastes",
+  breaches: "Fuites", entreprises: "Entreprises", naissance: "Naissance (mois/année)", score: "Score",
+  criteria: "Critères", rang: "Rang", fullname: "Nom complet", bio: "Bio", location: "Localisation",
+  username: "Pseudo", name: "Nom", display_name: "Nom affiché",
+};
+
+function renderData(dl, data) {
+  for (const [k, v] of Object.entries(data || {})) {
+    if (k.startsWith("_")) continue; // champs internes (identifiant de résultat…)
+    if (v == null || v === "" || (Array.isArray(v) && !v.length)) continue;
+    dl.append(el("dt", null, FIELD_LABEL[k] || k));
+    const dd = el("dd");
+    if (Array.isArray(v)) {
+      const ul = el("ul");
+      v.forEach((x) => { const li = el("li"); li.append(valueNode(x)); ul.append(li); });
+      dd.append(ul);
+    } else {
+      dd.append(valueNode(v));
+    }
+    dl.append(dd);
+  }
+}
+
+function cardId(r) { return r.data?._id ? `card-${r.data._id}` : `card-${r.module}-${r.platform}`.replace(/[^\w-]/g, "_"); }
+
+// cartes gardées d'un rendu à l'autre (clé -> nœud) : pas de reconstruction, pas de logos rechargés
+const cardCache = new Map();
+function cardSignature(r) {
+  return [bucket(r), r.platform, r.module, r.url, r.confirmation, r.confirmation_reason, r.via, r.error,
+    Object.keys(r.data || {}).length].join("");
+}
+
+function buildCard(r) {
+  const tpl = $("#card-tpl");
+  const node = tpl.content.firstElementChild.cloneNode(true);
+  const b = bucket(r);
+  node.id = cardId(r);
+  fillAvatar(node.querySelector(".avatar"), r);
+  node.querySelector(".platform").textContent = r.platform;
+  node.querySelector(".module").textContent = r.module;
+  const s = node.querySelector(".status");
+  s.textContent = b === "confirmed" && r.confirmation === "probable" ? "Probable" : STATUS_TEXT[b];
+  s.classList.add(STATUS_CLASS[b]);
+  const url = r.url && safeUrl(r.url);
+  if (url) { const a = node.querySelector(".link"); a.href = url; a.textContent = url; }
+  renderData(node.querySelector(".data"), r.data);
+  node.querySelector(".err").textContent = r.error || "";
+  node.querySelector(".login-btn").hidden = b !== "action";
+  node.querySelector(".via").textContent = r.via ? `via ${r.via}` : "";
+  const cf = node.querySelector(".confirm");
+  cf.textContent = r.exists && r.confirmation && r.category === "account"
+    ? `${r.confirmation}${r.confirmation_reason ? " · " + r.confirmation_reason : ""}` : "";
+  cf.classList.toggle("ok", isConfirmed(r) === 1);
+  cf.classList.toggle("probable", r.confirmation === "probable");
+  const pick = node.querySelector(".pick");
+  pick.addEventListener("click", (e) => e.stopPropagation());
+  pick.addEventListener("change", () => {
+    const key = reportKey(node._result);
+    if (pick.checked) addToReport(node._result); else report.items.delete(key);
+    node.classList.toggle("picked", pick.checked);
+    updateReportBtn(); saveReport();
+  });
+  if (!state.done) {  // arrivée en direct : un court fondu, une seule fois
+    node.classList.add("enter");
+    node.addEventListener("animationend", () => node.classList.remove("enter"), { once: true });
+  }
+  return node;
+}
+
+function renderCards() {
+  const list = visibleResults();
+  const box = $("#cards");
+  const used = new Set();
+  const nodes = list.map((r) => {
+    const key = cardId(r), sig = cardSignature(r);
+    let node = cardCache.get(key);
+    if (!node || node._sig !== sig || used.has(node)) {
+      node = buildCard(r);
+      node._sig = sig;
+      if (!used.has(cardCache.get(key))) cardCache.set(key, node);
+    }
+    used.add(node);
+    node._result = r;
+    const pick = node.querySelector(".pick");
+    pick.checked = report.items.has(reportKey(r));
+    node.classList.toggle("picked", pick.checked);
+    return node;
+  });
+  // ne déplace que ce qui a changé de place
+  nodes.forEach((n, i) => { if (box.children[i] !== n) box.insertBefore(n, box.children[i] || null); });
+  while (box.children.length > nodes.length) box.lastElementChild.remove();
+  renderUnknownGroups();
+
+  const empty = $("#empty");
+  empty.hidden = list.length > 0;
+  if (!list.length) {
+    const left = state.modules.filter((m) => m.status === "running").length;
+    empty.textContent = !state.done ? `Recherche en cours… ${left} module${left > 1 ? "s" : ""} encore en attente.`
+      : state.tab === "confirmed" ? "Aucun compte confirmé. Regardez les onglets « Possibles » et « Tous »."
+      : "Aucun résultat.";
+  }
+}
+
+// sans-réponse : repliés par module et par cause, en bas de « Tous » (ils ne noient plus la liste)
+function renderUnknownGroups() {
+  const box = $("#unknown-groups");
+  const unknown = state.shown.filter((r) => bucket(r) === "unknown" && matchesText(r));
+  box.hidden = state.tab !== "all" || !unknown.length;
+  if (box.hidden) { box.replaceChildren(); return; }
+  const groups = new Map();
+  for (const r of unknown) {
+    const key = `${r.module.split(" ·")[0]}|${r.status_detail || "error"}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(r);
+  }
+  box.replaceChildren(el("h3", null, `Sans réponse (${unknown.length})`), ...[...groups].sort((a, b) => b[1].length - a[1].length)
+    .map(([key, rs]) => {
+      const [mod, cause] = key.split("|");
+      const d = el("details", "ugroup");
+      d.append(el("summary", null, `${mod} · ${CAUSE_LABEL[cause] || cause} · ${rs.length}`));
+      const ul = el("ul");
+      rs.sort((a, b) => a.platform.localeCompare(b.platform)).forEach((r) => {
+        const li = el("li");
+        li.append(el("b", null, r.platform));
+        if (r.error) li.append(el("span", "uerr", ` — ${r.error}`));
+        ul.append(li);
+      });
+      d.append(ul);
+      return d;
+    }));
+}

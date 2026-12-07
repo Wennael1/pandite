@@ -18,7 +18,7 @@ function renderGoogle(acc) {
   const g = acc.google;
   const st = $("#g-status");
   st.textContent = g ? "connecté" : acc.ghunt_available ? "non connecté" : "GHunt non installé sur le serveur";
-  st.className = "acc-status " + (g ? "ok" : "off");
+  st.className = "status " + (g ? "found" : "notfound");
   $("#g-connected").hidden = !g;
   $("#g-form").hidden = !!g;
   if (g) $("#g-who").textContent = [g.name, g.email].filter(Boolean).join(" · ") || "compte Google";

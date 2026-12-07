@@ -1,0 +1,685 @@
+"use strict";
+
+// ---------- export ----------
+function exportJson() {
+  const payload = {
+    query: state.query,
+    generated_at: new Date().toISOString(),
+    modules: state.modules,
+    pivots: state.pivots,
+    incomplete: state.incomplete,
+    results: state.results,
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  const safe = (state.query?.value || "resultats").replace(/[^\w.@+-]/g, "_");
+  a.download = `osint-${safe}-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.json`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+// ---------- dossier d'enquête (côté navigateur) ----------
+const LEVELS = [
+  "1 — Confirmée", "2 — Probablement vraie", "3 — Possiblement vraie",
+  "4 — Douteuse", "Trace / archive", "Info",
+];
+const LEVEL_CLASS = (lv) => lv.startsWith("1") ? "lv1" : lv.startsWith("2") ? "lv2" : lv.startsWith("3") ? "lv3"
+  : lv.startsWith("4") ? "lv4" : lv === "Info" ? "lvi" : "lvx";
+// niveau de confiance de chaque ligne, dans le vocabulaire des normes d'analyse (élevée / moyenne / faible)
+const CONFIDENCE = { lv1: "Élevée", lv2: "Moyenne", lv3: "Faible", lv4: "Très faible", lvx: "Trace", lvi: "Fait technique" };
+const LEVEL_MEANING = {
+  lv1: "Rattaché à la cible par une source directe ou par au moins deux sources indépendantes qui concordent.",
+  lv2: "Un indice fort (même pseudo, même nom ou même avatar) sans second recoupement indépendant.",
+  lv3: "Trouvé par une seule source, sans lien explicite avec la cible : hypothèse à confirmer.",
+  lv4: "Des éléments contredisent le rattachement : non retenu sauf élément nouveau.",
+  lvx: "Absence constatée ou ancienne trace (archive) : utile pour la chronologie, pas pour l'identité.",
+  lvi: "Donnée publiée par une source de référence (DNS, registre, annuaire), sans interprétation.",
+};
+
+function defaultLevel(r) {
+  if (r.category === "info") return "Info";
+  const b = bucket(r);
+  if (b === "confirmed") return r.confirmation === "probable" ? "2 — Probablement vraie" : "1 — Confirmée";
+  if (b === "notfound") return "Trace / archive";
+  return "3 — Possiblement vraie";
+}
+function defaultEvidence(r) {
+  return r.confirmation_reason || (r.via ? "via " + r.via : "") || "";
+}
+function addToReport(r) {
+  const q = state.query ? { value: state.query.value, type: state.query.type } : null;
+  // date de collecte : celle de la recherche qui a produit le résultat (traçabilité)
+  report.items.set(reportKey(r), { result: r, query: q, at: state.collectedAt || new Date().toISOString() });
+}
+function reportEntries() {
+  return [...report.items.values()];
+}
+// deux accès au même dossier : la barre du haut (toujours là) et la liste des résultats
+function updateReportBtn() {
+  const n = report.items.size;
+  for (const id of ["#report-count", "#report-nav-count"]) { const c = $(id); if (c) c.textContent = n; }
+  for (const id of ["#report-btn", "#report-nav"]) { const b = $(id); if (b) b.disabled = n === 0; }
+  const nav = $("#report-nav");
+  if (nav) nav.title = n ? `Rapport sur le dossier d'enquête : ${n} élément${n > 1 ? "s" : ""} coché${n > 1 ? "s" : ""}, toutes recherches confondues`
+    : "Cochez des résultats pour constituer le dossier du rapport";
+}
+const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) =>
+  ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+// data d'un résultat -> [[libellé, texte], …] (réutilise les libellés et le formatage de l'app)
+function dataPairs(r) {
+  const out = [];
+  for (const [k, v] of Object.entries(r.data || {})) {
+    if (k.startsWith("_")) continue;
+    if (v == null || v === "" || (Array.isArray(v) && !v.length)) continue;
+    out.push([FIELD_LABEL[k] || k, fmtValue(v)]);
+  }
+  return out;
+}
+
+// cibles distinctes (points d'entrée) de tout le dossier
+function reportTargets() {
+  const seen = new Map();
+  for (const it of reportEntries()) {
+    const v = it.query?.value;
+    if (v && !seen.has(v)) seen.set(v, it.query.type || "");
+  }
+  return [...seen.entries()].map(([value, type]) => ({ value, type }));
+}
+
+// brouillon de synthèse exécutive : l'essentiel d'abord, avec le niveau de confiance
+function draftSummary(entries, targets) {
+  const cls = (e) => LEVEL_CLASS(defaultLevel(e.result));
+  const acc = entries.filter((e) => e.result.category === "account");
+  const high = acc.filter((e) => cls(e) === "lv1"), mid = acc.filter((e) => cls(e) === "lv2");
+  const low = entries.filter((e) => ["lv3", "lv4"].includes(cls(e)));
+  const names = (xs) => xs.slice(0, 6).map((e) => e.result.platform).join(", ") + (xs.length > 6 ? "…" : "");
+  const pivots = new Set(entries.map((e) => e.result.via).filter(Boolean));
+  return [
+    `Point(s) d'entrée : ${targets.map((t) => `${(TYPE_LABEL[t.type] || "cible").toLowerCase()} « ${t.value} »`).join(", ")}.`,
+    high.length ? `${high.length} compte(s) rattaché(s) avec une confiance élevée : ${names(high)}.`
+      : "Aucun compte n'est rattaché avec une confiance élevée.",
+    mid.length ? `${mid.length} compte(s) avec une confiance moyenne : ${names(mid)}.` : "",
+    pivots.size ? `L'enquête a rebondi sur ${pivots.size} identifiant(s) découvert(s) en cours de route (voir l'analyse des liens).` : "",
+    low.length ? `${low.length} piste(s) restent des hypothèses à confirmer.` : "",
+    high.length + mid.length >= 2 ? "Reliés entre eux, ces comptes suffisent à reconstituer une partie de l'identité en ligne de la cible." : "",
+  ].filter(Boolean).join(" ");
+}
+
+function openReport() {
+  if (!report.items.size) return;
+  let meta = {};
+  try { meta = JSON.parse(localStorage.getItem("pandite-report-meta") || "{}"); } catch {}
+  const targets = reportTargets();
+  const main = targets.map((t) => t.value).join(", ") || state.query?.value || "";
+  $("#rm-case").value = meta.case || (main ? "Investigation — " + main : "Investigation OSINT");
+  $("#rm-question").value = meta.question || (main ? `Quelles informations publiques permettent de relier « ${main} » à une personne ?` : "");
+  $("#rm-client").value = meta.client || "";
+  $("#rm-analyst").value = meta.analyst || "";
+  $("#rm-class").value = meta.class || "Interne — TLP:AMBER";
+  $("#rm-summary").value = draftSummary(reportEntries(), targets);
+  $("#rm-analysis").value = meta.analysis || "";
+  $("#rm-reco").value = meta.reco || [
+    "Restreindre la visibilité des informations personnelles exposées.",
+    "Dissocier les pseudonymes entre plateformes pour casser la chaîne de pivots.",
+    "Sensibiliser la personne au risque d'ingénierie sociale lié à l'exposition croisée.",
+  ].join("\n");
+  $("#report-note").hidden = true;
+  $("#report-pick-confirmed").hidden = !state.shown.some((r) => bucket(r) === "confirmed");
+  renderReportRows();
+  $("#report-dialog").showModal();
+}
+
+function renderReportRows() {
+  const box = $("#report-rows");
+  const entries = reportEntries();
+  $("#report-rows-count").textContent = entries.length;
+  if (!entries.length) {
+    box.replaceChildren(el("p", "muted", "Aucun élément dans le dossier. Fermez, lancez des recherches et cochez les résultats qui concernent la personne : ils s'accumulent ici."));
+    return;
+  }
+  // regroupe par point d'entrée (recherche) pour montrer la corrélation entre sections
+  const order = { confirmed: 0, possible: 1, info: 2, notfound: 3 };
+  const groups = new Map();
+  for (const it of entries) {
+    const g = it.query?.value || "Sans recherche associée";
+    if (!groups.has(g)) groups.set(g, { type: it.query?.type, items: [] });
+    groups.get(g).items.push(it);
+  }
+  const frag = [];
+  for (const [gval, g] of groups) {
+    g.items.sort((a, b) => (order[bucket(a.result)] ?? 9) - (order[bucket(b.result)] ?? 9)
+      || a.result.platform.localeCompare(b.result.platform));
+    frag.push(el("div", "report-group-label",
+      `${TYPE_LABEL[g.type] || g.type || "Recherche"} · ${gval} (${g.items.length})`));
+    for (const it of g.items) frag.push(reportRowNode(it));
+  }
+  box.replaceChildren(...frag);
+}
+
+function reportRowNode(it) {
+  const r = it.result;
+  const key = reportKey(r);
+  const row = el("div", "report-row");
+  row.dataset.key = key;
+  const head = el("div", "report-row-head");
+  head.append(el("strong", null, r.platform));
+  if (r.url && safeUrl(r.url)) {
+    const a = el("a", "report-row-url", r.url); a.href = safeUrl(r.url);
+    a.target = "_blank"; a.rel = "noopener noreferrer";
+    head.append(a);
+  }
+  const rm = el("button", "report-row-rm");
+  rm.innerHTML = ICON_X;
+  rm.type = "button"; rm.title = "Retirer du dossier"; rm.setAttribute("aria-label", rm.title);
+  rm.addEventListener("click", () => {
+    report.items.delete(key); updateReportBtn(); saveReport(); renderReportRows(); renderCards();
+  });
+  head.append(rm);
+  const ctrls = el("div", "report-row-ctrls");
+  const sel = el("select", "report-row-level");
+  const def = defaultLevel(r);
+  LEVELS.forEach((lv) => { const o = el("option", null, lv); o.value = lv; if (lv === def) o.selected = true; sel.append(o); });
+  const ev = el("input", "report-row-ev");
+  ev.type = "text"; ev.placeholder = "Preuve du lien (ex. même avatar, lien dans la bio)"; ev.value = defaultEvidence(r);
+  ctrls.append(sel, ev);
+  row.append(head, ctrls);
+  return row;
+}
+
+function reportModel() {
+  const meta = {
+    case: $("#rm-case").value.trim(),
+    question: $("#rm-question").value.trim(),
+    client: $("#rm-client").value.trim(),
+    analyst: $("#rm-analyst").value.trim(),
+    class: $("#rm-class").value.trim(),
+    summary: $("#rm-summary").value.trim(),
+    analysis: $("#rm-analysis").value.trim(),
+    reco: $("#rm-reco").value.trim(),
+  };
+  try { localStorage.setItem("pandite-report-meta", JSON.stringify(meta)); } catch {}
+  const rows = [...$("#report-rows").querySelectorAll(".report-row")].map((row) => {
+    const it = report.items.get(row.dataset.key);
+    return it && {
+      result: it.result,
+      query: it.query,
+      at: it.at || null,
+      level: row.querySelector(".report-row-level").value,
+      evidence: row.querySelector(".report-row-ev").value.trim(),
+    };
+  }).filter(Boolean);
+  return { meta, rows };
+}
+
+// ---------- contenu du rapport : un seul modèle, deux rendus (HTML / PDF et Markdown) ----------
+// Texte enrichi : chaîne, tableau, ou { t, href, mono, small, mark, logo, ref, br }.
+// Blocs : { h3 }, { p }, { ul }, { kv }, { table: { head, rows } }, { figures }, { graph }, { photo }, { note }.
+
+const fmtWhen = (iso) => iso ? new Date(iso).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" }) : "date non notée";
+const fmtDay = (iso) => iso ? new Date(iso).toLocaleDateString("fr-FR", { dateStyle: "long" }) : "";
+const DATE_RE = /^(\d{4})-(\d{2})(?:-(\d{2}))?/;
+const CHRONO_SKIP = new Set(["naissance"]); // minimisation : pas de date personnelle dans la chronologie
+
+function blobToDataUrl(blob) {
+  return new Promise((res, rej) => {
+    const fr = new FileReader();
+    fr.onload = () => res(fr.result); fr.onerror = rej;
+    fr.readAsDataURL(blob);
+  });
+}
+async function fetchDataUrl(url, opts) {
+  const r = await fetch(url, opts);
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  const b = await r.blob();
+  if (!b.type.startsWith("image/") || b.size > 512 * 1024) throw new Error("pas une image");
+  return blobToDataUrl(b);
+}
+// logos en data: URL, lus sur ce serveur (/api/icon), gardés pour la session
+const iconDataCache = new Map();
+function iconData(d) {
+  if (!iconDataCache.has(d)) iconDataCache.set(d, fetchDataUrl(iconUrl(d)).catch(() => null));
+  return iconDataCache.get(d);
+}
+
+// ce que le dossier dit de la personne : seulement les comptes de confiance élevée ou moyenne
+function reportProfile(items) {
+  const facts = new Map(); // libellé -> Map(valeur -> Set(références))
+  const add = (label, value, sid) => {
+    if (value == null || value === "" || typeof value === "object") return;
+    const v = String(value).trim();
+    if (!v) return;
+    if (!facts.has(label)) facts.set(label, new Map());
+    const m = facts.get(label);
+    (m.get(v) || m.set(v, new Set()).get(v)).add(sid);
+  };
+  let photo = null;
+  for (const x of items) {
+    const d = x.result.data || {};
+    NAME_KEYS.forEach((k) => add("Nom", d[k], x.sid));
+    if (d.username) add("Pseudos", d.username, x.sid);
+    if (d.email) add("Emails", d.email, x.sid);
+    Object.entries(FACT_KEYS).forEach(([k, label]) => add(label, d[k], x.sid));
+    if (!photo) photo = PHOTO_KEYS.map((k) => d[k]).find((u) => u && safeUrl(u)) || null;
+  }
+  return { facts, photo };
+}
+
+// graphe des liens (confiance élevée à faible), en SVG autonome
+function reportGraphSvg(items, label, icons) {
+  const kept = items.filter((x) => x.result.category === "account" && x.result.exists && ["lv1", "lv2", "lv3"].includes(x.cls));
+  if (!kept.length) return "";
+  const clsOf = new Map(kept.map((x) => [x.result, x.cls]));
+  const g = document.createElementNS(SVG_NS, "svg");
+  g.setAttribute("xmlns", SVG_NS);
+  g.setAttribute("viewBox", "0 0 1000 560");
+  drawGraph(g, kept.map((x) => x.result), label, {
+    icon: (d) => icons.get(d) || null,
+    maybe: (r) => clsOf.get(r) === "lv3",
+  });
+  return new XMLSerializer().serializeToString(g);
+}
+
+// « pseudo c-quarante (Gravatar) » -> { kind, value, source }
+function parseVia(via) {
+  const m = /^\s*(\w+)\s+(.*?)\s*(?:\(([^)]*)\))?\s*$/.exec(via || "");
+  return m ? { kind: m[1], value: m[2], source: m[3] || "" } : { kind: "", value: via, source: "" };
+}
+
+function reportContent({ meta, rows }, { icons = new Map(), photo = null } = {}) {
+  const items = rows.map((x, i) => ({ ...x, cls: LEVEL_CLASS(x.level), sid: `S${i + 1}` }));
+  const targets = [], seenT = new Set();
+  for (const { query } of items) {
+    if (query?.value && !seenT.has(query.value)) { seenT.add(query.value); targets.push(query); }
+  }
+  const subject = targets.map((t) => t.value).join(", ") || "—";
+  const isAcc = (x) => x.result.category === "account";
+  const facts = items.filter((x) => isAcc(x) && ["lv1", "lv2"].includes(x.cls));
+  const hypotheses = items.filter((x) => ["lv3", "lv4"].includes(x.cls));
+  const others = items.filter((x) => !facts.includes(x) && !hypotheses.includes(x));
+  const conf = (x) => [{ mark: x.cls }, { t: CONFIDENCE[x.cls] }];
+  const ref = (x) => ({ ref: x.sid });
+  const plat = (x) => [{ logo: x.result }, { t: x.result.platform }];
+  const account = (x) => [
+    x.result.data?.username ? [{ t: x.result.data.username, mono: true }, { br: true }] : "",
+    x.result.url && safeUrl(x.result.url) ? { t: x.result.url, href: x.result.url, small: true } : { t: "—" },
+  ];
+  const dates = items.map((x) => x.at).filter(Boolean).sort();
+  const sections = [];
+
+  // 1. synthèse exécutive
+  sections.push({ title: "Synthèse exécutive", blocks: [
+    { figures: [
+      [facts.filter((x) => x.cls === "lv1").length, "Confiance élevée", "lv1"],
+      [facts.filter((x) => x.cls === "lv2").length, "Confiance moyenne", "lv2"],
+      [hypotheses.length, "Hypothèses", "lv3"],
+      [others.length, "Autres éléments", "lvi"],
+      [items.length, "Sources citées", ""],
+    ] },
+    meta.summary ? { p: meta.summary } : null,
+  ] });
+
+  // 2. périmètre et méthode
+  const modules = [...new Set(items.flatMap((x) => x.result.module.split(/,\s*/).map((m) => m.split(" ·")[0].trim())))].sort();
+  sections.push({ title: "Périmètre et méthode", blocks: [
+    { kv: [
+      meta.question ? ["Question de départ", meta.question] : null,
+      ["Points d'entrée", targets.map((t, i) => [i ? ", " : "", { t: `${TYPE_LABEL[t.type] || "Cible"} ` }, { t: t.value, mono: true }])],
+      ["Période de collecte", dates.length ? (fmtWhen(dates[0]) === fmtWhen(dates[dates.length - 1])
+        ? fmtWhen(dates[0]) : `du ${fmtWhen(dates[0])} au ${fmtWhen(dates[dates.length - 1])}`) : "non notée"],
+      meta.client ? ["Commanditaire", meta.client] : null,
+      ["Outil", ["PANDITE, modules ", { t: modules.join(", "), mono: true }]],
+    ].filter(Boolean) },
+    { h3: "Méthode" },
+    { ul: [
+      "Sources ouvertes uniquement : profils publics, DNS, certificats, archives web, annuaires. Aucune base de données volée, aucune connexion à un compte qui n'appartient pas à l'analyste.",
+      "Recoupement : un compte n'est retenu avec une confiance élevée que si une source directe le rattache à la cible (Gravatar, GHunt, LastPass) ou si deux modules indépendants le trouvent sur la même plateforme. Une seule source ne suffit jamais à une conclusion.",
+      "Pivots : chaque identifiant découvert (pseudo, email) est relancé sur les autres sources ; la chaîne des pivots est détaillée dans l'analyse.",
+      "Chaque ligne a été relue par l'analyste, qui en a fixé le niveau de confiance (échelle en annexe B) et la preuve du lien.",
+    ] },
+    { h3: "Limites" },
+    { ul: [
+      "Un compte non trouvé ne prouve pas son absence : des sites bloquent les requêtes automatiques ou ne répondent pas à temps.",
+      "Les pages citées sont vivantes et peuvent changer : l'annexe A donne pour chacune la date de consultation et un lien vers ses archives web.",
+      "Minimisation : seules les données utiles à la question figurent dans ce rapport.",
+    ] },
+  ] });
+
+  // 3. faits établis
+  const prof = reportProfile(facts);
+  const factBlocks = [];
+  if (prof.facts.size) {
+    const order = ["Nom", "Pseudos", "Emails", ...new Set(Object.values(FACT_KEYS))];
+    const labels = [...prof.facts.keys()].sort((a, b) => order.indexOf(a) - order.indexOf(b));
+    factBlocks.push({ h3: "Identité" }, photo ? { photo } : null, { kv: labels.map((label) => [label,
+      [...prof.facts.get(label)].map(([v, sids], i) => [i ? { br: true } : "", { t: v },
+        ...[...sids].flatMap((s) => [" ", { ref: s }])])]) });
+  }
+  if (facts.length) {
+    const sorted = [...facts].sort((a, b) => a.cls.localeCompare(b.cls) || a.result.platform.localeCompare(b.result.platform));
+    factBlocks.push({ h3: "Comptes rattachés" }, { table: {
+      head: ["Plateforme", "Compte", "Confiance", "Preuve du lien", "Source"],
+      rows: sorted.map((x) => [plat(x), account(x), conf(x), x.evidence || "—", ref(x)]),
+    } });
+  }
+  if (others.length) {
+    factBlocks.push({ h3: "Autres éléments" }, { table: {
+      head: ["Élément", "Données", "Nature", "Source"],
+      rows: others.map((x) => [plat(x),
+        dataPairs(x.result).slice(0, 8).map(([k, v], i) => [i ? { br: true } : "", { t: `${k} : `, small: true },
+          v.length > 160 ? v.slice(0, 159) + "…" : v]),
+        conf(x), ref(x)]),
+    } });
+  }
+  const events = [];
+  for (const x of [...facts, ...others]) {
+    for (const [k, v] of Object.entries(x.result.data || {})) {
+      if (k.startsWith("_") || CHRONO_SKIP.has(k) || typeof v !== "string" || !DATE_RE.test(v)) continue;
+      events.push({ date: v.slice(0, 10), what: `${FIELD_LABEL[k] || k} · ${x.result.platform}`, sid: x.sid });
+    }
+  }
+  for (const d of new Set(dates.map((x) => x.slice(0, 10)))) events.push({ date: d, what: "Collecte des sources pour ce rapport" });
+  if (events.length > 1) {
+    events.sort((a, b) => a.date.localeCompare(b.date));
+    factBlocks.push({ h3: "Chronologie" }, { table: {
+      head: ["Date", "Événement", "Source"],
+      rows: events.slice(0, 40).map((e) => [{ t: e.date, mono: true }, e.what, e.sid ? { ref: e.sid } : "—"]),
+    } });
+  }
+  if (!factBlocks.length) factBlocks.push({ p: "Aucun élément n'atteint une confiance moyenne : voir les hypothèses." });
+  sections.push({ title: "Faits établis", blocks: factBlocks });
+
+  // 4. analyse et hypothèses
+  const graph = reportGraphSvg(items, subject, icons);
+  const hubs = new Map();
+  for (const x of items) {
+    if (isAcc(x) && x.result.via) (hubs.get(x.result.via) || hubs.set(x.result.via, []).get(x.result.via)).push(x);
+  }
+  const analysis = [];
+  if (graph || hubs.size) {
+    analysis.push({ h3: "Liens entre les comptes" });
+    if (graph) analysis.push({ graph });
+    if (hubs.size) {
+      analysis.push({ ul: [...hubs].map(([via, xs]) => {
+        const v = parseVia(via);
+        return [{ t: v.value, mono: true }, ` (${v.kind}${v.source ? `, découvert par ${v.source}` : ""}) → `,
+          ...xs.flatMap((x, i) => [i ? ", " : "", x.result.platform, " ", { ref: x.sid }])];
+      }) });
+    }
+  }
+  if (hypotheses.length) {
+    analysis.push({ h3: "Hypothèses à confirmer" }, { table: {
+      head: ["Plateforme", "Compte", "Confiance", "Ce qui la fonde", "Pour confirmer", "Source"],
+      rows: hypotheses.map((x) => [plat(x), account(x), conf(x),
+        x.evidence || x.result.confirmation_reason || "Une seule source",
+        x.cls === "lv4" ? "Non retenu sauf élément nouveau."
+          : "Chercher un lien explicite avec un compte établi : lien dans la bio, même avatar, même nom affiché.",
+        ref(x)]),
+    } });
+  }
+  if (meta.analysis) {
+    analysis.push({ h3: "Analyse" }, ...meta.analysis.split(/\n{2,}/).map((p) => ({ p: p.trim() })));
+  }
+  if (analysis.length) sections.push({ title: "Analyse et hypothèses", blocks: analysis });
+
+  // 5. recommandations
+  if (meta.reco) sections.push({ title: "Recommandations", blocks: [{ ul: meta.reco.split("\n").map((l) => l.trim()).filter(Boolean) }] });
+
+  // annexes
+  const annexes = [
+    { title: "A. Journal des sources", blocks: [{ table: {
+      head: ["Réf.", "Élément", "Adresse exacte", "Module", "Consulté le", "Archives"],
+      rows: items.map((x) => {
+        const u = x.result.url && safeUrl(x.result.url);
+        return [{ t: x.sid, anchor: x.sid, mono: true }, x.result.platform,
+          u ? { t: x.result.url, href: u, small: true } : "—", { t: x.result.module, mono: true },
+          fmtWhen(x.at), u ? { t: "Wayback", href: `https://web.archive.org/web/*/${u}`, small: true } : "—"];
+      }),
+    } }] },
+    { title: "B. Échelle de confiance", blocks: [{ table: {
+      head: ["Niveau", "Confiance", "Signification"],
+      rows: LEVELS.map((lv) => { const c = LEVEL_CLASS(lv); return [lv, [{ mark: c }, { t: CONFIDENCE[c] }], LEVEL_MEANING[c]]; }),
+    } }] },
+    { title: "C. Lexique", blocks: [{ kv: [
+      ["OSINT", "Renseignement en sources ouvertes : informations publiques, accessibles sans autorisation particulière."],
+      ["Pivot", "Identifiant découvert pendant l'enquête (pseudo, email) puis recherché à son tour."],
+      ["Recoupement", "Confirmation d'un fait par une seconde source indépendante de la première."],
+      ["Wayback Machine", "Archives du web (archive.org) : versions passées d'une page, datées."],
+      ["TLP", "Traffic Light Protocol : règle de diffusion du document (CLEAR, GREEN, AMBER, RED)."],
+    ] }] },
+  ];
+
+  return { meta, subject, targets, sections, annexes, date: new Date().toLocaleString("fr-FR", { dateStyle: "long", timeStyle: "short" }) };
+}
+
+// ---------- rendu HTML (aperçu et PDF) ----------
+function inlineHtml(x, logo) {
+  if (x == null || x === "") return "";
+  if (Array.isArray(x)) return x.map((y) => inlineHtml(y, logo)).join("");
+  if (typeof x !== "object") return esc(x);
+  if (x.br) return "<br>";
+  if (x.ref) return `<a class="ref" href="#${esc(x.ref)}">${esc(x.ref)}</a>`;
+  let s = esc(x.t ?? "");
+  if (x.mono) s = `<span class="mono">${s}</span>`;
+  const u = x.href && safeUrl(x.href);
+  if (u) s = `<a href="${esc(u)}">${s}</a>`;
+  if (x.small) s = `<span class="src">${s}</span>`;
+  if (x.anchor) s = `<span id="${esc(x.anchor)}">${s}</span>`;
+  if (x.mark) s = `<i class="mark ${x.mark}"></i>${s}`;
+  if (x.logo) s = logo(x.logo) + s;
+  return s;
+}
+function blocksHtml(blocks, logo) {
+  const I = (x) => inlineHtml(x, logo);
+  return blocks.filter(Boolean).map((b) => {
+    if (b.h3) return `<h3>${esc(b.h3)}</h3>`;
+    if (b.p) return `<p>${I(b.p)}</p>`;
+    if (b.ul) return `<ul>${b.ul.map((li) => `<li>${I(li)}</li>`).join("")}</ul>`;
+    if (b.kv) return `<table class="kv"><tbody>${b.kv.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${I(v)}</td></tr>`).join("")}</tbody></table>`;
+    if (b.table) return `<table><thead><tr>${b.table.head.map((h) => `<th>${esc(h)}</th>`).join("")}</tr></thead>
+      <tbody>${b.table.rows.map((r) => `<tr>${r.map((c) => `<td>${I(c)}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+    if (b.figures) return `<div class="figures">${b.figures.map(([n, label, cls]) =>
+      `<div><span>${cls ? `<i class="mark ${cls}"></i>` : ""}${esc(label)}</span><b>${n}</b></div>`).join("")}</div>`;
+    if (b.graph) return `<figure class="graph">${b.graph}<figcaption><span><i class="mark lv1"></i>Confiance élevée ou moyenne</span>
+      <span><i class="mark lv3"></i>Hypothèse</span><span><i class="hub"></i>Identifiant relancé</span></figcaption></figure>`;
+    if (b.photo) return `<img class="photo" src="${esc(b.photo)}" alt="" referrerpolicy="no-referrer">`;
+    return "";
+  }).join("\n");
+}
+
+function reportHtml(c, icons) {
+  const logo = (r) => {
+    const d = domainOf(r), src = d && icons.get(d);
+    return src ? `<img class="logo" src="${esc(src)}" alt="">`
+      : `<span class="logo ph">${esc(r.platform.replace(/^(www\.|dns )/i, "").charAt(0).toUpperCase())}</span>`;
+  };
+  const metaRows = [["Cas", c.meta.case], ["Commanditaire", c.meta.client], ["Analyste", c.meta.analyst], ["Date", c.date]]
+    .filter(([, v]) => v);
+  return `<!doctype html><html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rapport OSINT — ${esc(c.subject)}</title>
+<style>${REPORT_CSS}</style></head><body>
+  <header class="cover">
+    <div class="topline"><span><b>PANDITE</b> · Rapport d'investigation OSINT</span>${c.meta.class ? `<span class="tlp">${esc(c.meta.class)}</span>` : ""}</div>
+    <div class="kind">${c.targets.length > 1 ? "Points d'entrée" : esc(TYPE_LABEL[c.targets[0]?.type] || "Cible")}</div>
+    <h1>${esc(c.subject)}</h1>
+    <dl class="meta">${metaRows.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>
+  </header>
+  ${c.sections.map((s, i) => `<section><h2><span class="no">${i + 1}</span>${esc(s.title)}</h2>${blocksHtml(s.blocks, logo)}</section>`).join("")}
+  <section class="annexes"><h2><span class="no">—</span>Annexes</h2>
+  ${c.annexes.map((s) => `<h3 class="annex">${esc(s.title)}</h3>${blocksHtml(s.blocks, logo)}`).join("")}</section>
+  <footer>Généré par PANDITE le ${esc(c.date)} · sources ouvertes · usage légal : soi-même, personnes consentantes, missions autorisées, CTF.</footer>
+</body></html>`;
+}
+
+// ---------- rendu Markdown ----------
+const mdEsc = (s) => String(s ?? "").replace(/\s*\n\s*/g, " ").replace(/([\\`*_[\]|<>#])/g, "\\$1");
+const mdUrl = (u) => u.replace(/[()\s<>]/g, (c) => encodeURIComponent(c));
+function inlineMd(x) {
+  if (x == null || x === "") return "";
+  if (Array.isArray(x)) return x.map(inlineMd).join("");
+  if (typeof x !== "object") return mdEsc(x);
+  if (x.br) return "<br>";
+  if (x.ref) return x.ref;
+  if (x.mark && x.t == null) return "";
+  let s = x.mono ? "`" + String(x.t ?? "").replace(/`/g, "'") + "`" : mdEsc(x.t);
+  const u = x.href && safeUrl(x.href);
+  if (u) s = `[${s}](${mdUrl(u)})`;
+  return s;
+}
+function blocksMd(blocks) {
+  return blocks.filter(Boolean).map((b) => {
+    if (b.h3) return `### ${b.h3}`;
+    if (b.p) return inlineMd(b.p);
+    if (b.ul) return b.ul.map((li) => `- ${inlineMd(li)}`).join("\n");
+    if (b.kv) return `| | |\n|---|---|\n${b.kv.map(([k, v]) => `| **${mdEsc(k)}** | ${inlineMd(v)} |`).join("\n")}`;
+    if (b.table) return `| ${b.table.head.map(mdEsc).join(" | ")} |\n|${b.table.head.map(() => "---").join("|")}|\n`
+      + b.table.rows.map((r) => `| ${r.map(inlineMd).join(" | ")} |`).join("\n");
+    if (b.figures) return `| ${b.figures.map(([, l]) => mdEsc(l)).join(" | ")} |\n|${b.figures.map(() => "---:").join("|")}|\n| ${b.figures.map(([n]) => n).join(" | ")} |`;
+    if (b.graph) return "_Le graphe des liens figure dans la version PDF ; la chaîne des pivots est détaillée ci-dessous._";
+    return "";
+  }).filter(Boolean).join("\n\n");
+}
+function reportMarkdown(c) {
+  const meta = [["Classification", c.meta.class], ["Cas", c.meta.case], ["Commanditaire", c.meta.client],
+    ["Analyste", c.meta.analyst], ["Date", c.date]].filter(([, v]) => v);
+  return [
+    `# Rapport d'investigation OSINT — ${mdEsc(c.subject)}`,
+    `| | |\n|---|---|\n${meta.map(([k, v]) => `| **${k}** | ${mdEsc(v)} |`).join("\n")}`,
+    ...c.sections.map((s, i) => `## ${i + 1}. ${s.title}\n\n${blocksMd(s.blocks)}`),
+    "## Annexes",
+    ...c.annexes.map((s) => `### ${s.title}\n\n${blocksMd(s.blocks)}`),
+    `---\n\n_Généré par PANDITE le ${mdEsc(c.date)} · sources ouvertes · usage légal : soi-même, personnes consentantes, missions autorisées, CTF._`,
+  ].join("\n\n") + "\n";
+}
+
+// logos et photo intégrés : le rapport tient en un seul fichier, le PDF se fabrique sans réseau
+async function buildReport(model, { forPdf }) {
+  const domains = [...new Set(model.rows.map((x) => domainOf(x.result)).filter(Boolean))];
+  const icons = new Map(await Promise.all(domains.map(async (d) => [d, await iconData(d)])));
+  const photoUrl = reportProfile(model.rows.filter((x) => x.result.category === "account" && /^[12]/.test(x.level))).photo;
+  let photo = null;
+  if (photoUrl) {
+    photo = await fetchDataUrl(photoUrl, { mode: "cors", referrerPolicy: "no-referrer" })
+      .catch(() => (forPdf ? null : photoUrl));
+  }
+  return reportHtml(reportContent(model, { icons, photo }), icons);
+}
+
+const REPORT_CSS = `
+  @page { size: A4; margin: 16mm 14mm 18mm; }
+  :root { --text:#18181b; --text-2:#52525b; --text-3:#71717a; --line:#e4e4e7; --raised:#f4f4f5;
+    --accent:#a35f00; --ok:#15803d; --maybe:#2f5fb3; --danger:#b42318; }
+  * { box-sizing: border-box; }
+  html { background: #e9e9e7; }
+  body { max-width: 210mm; margin: 32px auto; padding: 18mm 16mm; background: #fff; color: var(--text);
+    font: 13px/1.55 ui-sans-serif, system-ui, "Segoe UI", Roboto, Arial, sans-serif; box-shadow: 0 8px 32px rgba(0,0,0,.12); }
+  @media print { html { background: none; } body { margin: 0; padding: 0; max-width: none; box-shadow: none; } }
+  .mono, .g-hub text, .g-center text { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; }
+  a { color: var(--text); text-decoration-color: #a1a1aa; text-underline-offset: 2px; word-break: break-all; }
+  a.ref { font-family: ui-monospace, Consolas, monospace; font-size: 10px; color: var(--accent); text-decoration: none;
+    border: 1px solid #ecd9bd; border-radius: 3px; padding: 0 3px; word-break: normal; white-space: nowrap; }
+  .cover { border-bottom: 2px solid var(--text); padding-bottom: 16px; margin-bottom: 8px; }
+  .topline { display: flex; justify-content: space-between; align-items: center; font-size: 11px; color: var(--text-3); }
+  .topline b { color: var(--accent); letter-spacing: .08em; }
+  .tlp { border: 1px solid var(--accent); color: var(--accent); border-radius: 4px; padding: 1px 6px; }
+  .kind { margin-top: 24px; font-size: 12px; color: var(--text-3); }
+  h1 { margin: 2px 0 0; font: 500 26px/1.2 ui-monospace, "Cascadia Mono", Consolas, monospace; word-break: break-all; }
+  dl.meta { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px 24px; margin: 16px 0 0; }
+  dl.meta dt { font-size: 11px; color: var(--text-3); } dl.meta dd { margin: 0; }
+  h2 { display: flex; gap: 10px; align-items: baseline; margin: 28px 0 12px; font-size: 16px; font-weight: 600; break-after: avoid; }
+  h2 .no { color: var(--accent); font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
+  h3 { margin: 18px 0 6px; font-size: 13px; font-weight: 600; break-after: avoid; }
+  .annexes { font-size: 12px; } h3.annex { font-size: 13px; margin-top: 20px; }
+  p { margin: 8px 0; } ul { margin: 6px 0; padding-left: 18px; } li { margin: 3px 0; }
+  .figures { display: grid; grid-template-columns: repeat(5, 1fr); margin-bottom: 12px; border: 1px solid var(--line); border-radius: 8px; break-inside: avoid; }
+  .figures div { padding: 10px 12px; } .figures div + div { border-left: 1px solid var(--line); }
+  .figures span { display: flex; align-items: center; font-size: 11px; color: var(--text-2); }
+  .figures b { display: block; margin-top: 2px; font-size: 22px; font-weight: 500; font-variant-numeric: tabular-nums; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; margin: 4px 0 8px; }
+  th, td { text-align: left; vertical-align: top; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  thead th { font-size: 11px; font-weight: 500; color: var(--text-3); border-bottom: 1px solid var(--text); white-space: nowrap; }
+  table.kv th { width: 28%; font-weight: 400; color: var(--text-3); }
+  tr, figure { break-inside: avoid; }
+  .logo { display: inline-block; width: 16px; height: 16px; margin-right: 6px; vertical-align: -3px; border-radius: 3px; object-fit: contain; }
+  .logo.ph { display: inline-flex; align-items: center; justify-content: center; background: var(--raised); color: var(--text-2); font-size: 10px; }
+  .src { font-size: 11px; color: var(--text-3); }
+  .mark { display: inline-block; width: 9px; height: 9px; margin-right: 6px; border-radius: 50%; vertical-align: 0; }
+  .lv1 { background: var(--ok); } .lv2 { background: #86c79e; }
+  .lv3 { border: 1.5px solid var(--maybe); background: linear-gradient(90deg, var(--maybe) 50%, transparent 50%); }
+  .lv4 { border: 1.5px solid var(--danger); } .lvx { border: 1.5px solid var(--text-3); }
+  .lvi { width: 8px; height: 8px; border-radius: 2px; background: var(--text-3); }
+  .hub { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--accent); }
+  .photo { float: right; width: 72px; height: 72px; margin: 0 0 8px 16px; border-radius: 8px; object-fit: cover; }
+  figure.graph { margin: 0 0 8px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; }
+  figure svg { display: block; width: 100%; height: auto; }
+  figcaption { display: flex; gap: 20px; padding: 4px 8px; font-size: 11px; color: var(--text-2); }
+  .g-edge { stroke: #d4d4d8; stroke-width: 1.5; } .g-edge.pivot { stroke: var(--accent); stroke-dasharray: 5 4; }
+  .g-ring { fill: none; stroke: var(--ok); stroke-width: 2.5; } .g-node.maybe .g-ring { stroke: var(--maybe); stroke-dasharray: 4 3; }
+  .g-dot { fill: #fafafa; stroke: var(--line); } .g-initial { fill: var(--text-2); font-size: 18px; font-weight: 500; }
+  .g-label { fill: var(--text-2); font-size: 16px; }
+  .g-hub circle { fill: var(--accent); } .g-hub text { fill: var(--text); font-size: 15px; font-weight: 500; }
+  .g-center circle { fill: var(--raised); stroke: var(--accent); stroke-width: 2; }
+  .g-center text { fill: var(--text); font-size: 17px; font-weight: 500; }
+  footer { margin-top: 32px; padding-top: 8px; border-top: 1px solid var(--line); font-size: 11px; color: var(--text-3); }
+`;
+
+// ---------- sorties : aperçu, Markdown, PDF ----------
+function saveBlob(blob, name) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+function reportFileName() {
+  const t = reportTargets()[0]?.value || "dossier";
+  return `rapport-osint-${t.replace(/[^\w.@+-]/g, "_")}-${new Date().toISOString().slice(0, 10)}`;
+}
+
+async function previewReport() {
+  const model = reportModel();
+  if (!model.rows.length) return;
+  const w = window.open("", "_blank"); // ouvert tout de suite, sinon le bloqueur de fenêtres l'arrête
+  if (!w) { alert("Autorisez les fenêtres surgissantes pour afficher l'aperçu."); return; }
+  w.document.write('<p style="font:14px system-ui;padding:24px">Préparation du rapport…</p>');
+  const html = await buildReport(model, { forPdf: false });
+  w.document.open();
+  w.document.write(html);
+  w.document.close();
+}
+
+function downloadMarkdown() {
+  const model = reportModel();
+  if (!model.rows.length) return;
+  saveBlob(new Blob([reportMarkdown(reportContent(model))], { type: "text/markdown;charset=utf-8" }), reportFileName() + ".md");
+}
+
+async function downloadReport() {
+  const model = reportModel();
+  if (!model.rows.length) return;
+  const btn = $("#report-pdf"), note = $("#report-note");
+  const label = btn.textContent;
+  btn.disabled = true; btn.textContent = "Préparation du PDF…"; note.hidden = true;
+  try {
+    const html = await buildReport(model, { forPdf: true });
+    const r = await fetch("/api/report/pdf", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ html, title: model.meta.case || "Rapport OSINT", classification: model.meta.class }),
+    });
+    if (!r.ok) {
+      let msg = `erreur ${r.status}`;
+      try { const j = await r.json(); if (typeof j.detail === "string") msg = j.detail; } catch {}
+      throw new Error(msg);
+    }
+    saveBlob(await r.blob(), reportFileName() + ".pdf");
+  } catch (e) {
+    // repli : le même rapport en HTML, à ouvrir puis imprimer en PDF depuis le navigateur
+    saveBlob(new Blob([await buildReport(model, { forPdf: false })], { type: "text/html" }), reportFileName() + ".html");
+    note.textContent = `PDF indisponible (${e.message}) : le rapport a été téléchargé en HTML, à ouvrir puis imprimer en PDF.`;
+    note.hidden = false;
+  } finally {
+    btn.disabled = false; btn.textContent = label;
+  }
+}

@@ -1,7 +1,7 @@
 "use strict";
 
 // Analyse d'image (IMINT / GEOINT), partagée par la barre de recherche (index.html) et la page /image.
-// Isolé dans une fonction : app.js définit aussi `$` et `el`.
+// Isolé dans une fonction : js/core.js définit aussi `$` et `el`.
 window.imint = (() => {
   const $ = (s) => document.querySelector(s);
   const LABELS = {

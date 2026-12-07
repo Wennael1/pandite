@@ -1,0 +1,206 @@
+"use strict";
+// Socle : état, détection du type, classement des résultats, fusion des doublons, petits outils.
+// Scripts classiques chargés dans l'ordre (core, search, render, graph, report, main) : ils partagent la portée globale.
+
+const $ = (s) => document.querySelector(s);
+const SVG_NS = "http://www.w3.org/2000/svg";
+const TYPE_LABEL = { email: "Email", username: "Pseudo", phone: "Téléphone", ip: "IP", domain: "Domaine", name: "Nom", image: "Image" };
+const CAUSE_LABEL = {
+  timeout: "délai dépassé", blocked: "bloqué par le site (anti-robot)", network: "site injoignable",
+  quota: "limite de requêtes", error: "erreur du site", action_required: "action requise",
+};
+
+const state = {
+  forcedType: "",
+  query: null,
+  modules: [],
+  results: [],
+  pivots: [],
+  incomplete: [],
+  tab: "confirmed",
+  tabChosen: false, // l'utilisateur a cliqué un onglet : on ne le change plus automatiquement
+  showPossible: false,
+  text: "",
+  t0: 0,
+  timer: null,
+  done: false,
+  cancelled: false,
+  abort: null,
+  shown: [], // résultats dédupliqués pour l'affichage (Twitter/X fusionnés, etc.)
+  history: [], // recherches de l'analyse en cours (persistées, vidées par « Nouvelle analyse »)
+  activeId: "", // id de la recherche actuellement affichée
+};
+
+// dossier d'enquête : éléments cochés accumulés à travers TOUTES les recherches
+// (pseudo, email, téléphone, domaine, nom, image) pour un rapport corrélé.
+// Chaque entrée : clé -> { result, query:{value,type} }. Persisté dans ce navigateur.
+const report = { items: new Map() };
+function reportKey(r) {
+  return r.data?._id ? "id:" + r.data._id : r.url ? "u:" + r.url : "m:" + r.module + "|" + r.platform;
+}
+function saveReport() {
+  try {
+    const arr = [...report.items.entries()].map(([k, v]) => [k, v]);
+    localStorage.setItem("pandite-report-items", JSON.stringify(arr));
+  } catch {}
+}
+(function loadReport() {
+  try {
+    const arr = JSON.parse(localStorage.getItem("pandite-report-items") || "[]");
+    for (const [k, v] of arr) if (v && v.result) report.items.set(k, v);
+  } catch {}
+})();
+
+// ---------- détection du type : demandée au serveur (une seule logique, app/core/inputs.py) ----------
+let detectTimer = null;
+let detectSeq = 0;
+function refreshDetected() {
+  clearTimeout(detectTimer);
+  const v = $("#q").value.trim();
+  const out = $("#detected");
+  if (state.forcedType === "image") { // pas de détection : fichier ou adresse d'image
+    out.textContent = "Image"; out.title = state.imgFile ? state.imgFile.name : "";
+    return;
+  }
+  if (!v) { out.textContent = state.forcedType ? TYPE_LABEL[state.forcedType] : "—"; out.title = ""; return; }
+  detectTimer = setTimeout(async () => {
+    const seq = ++detectSeq;
+    const p = new URLSearchParams({ q: v });
+    if (state.forcedType) p.set("type", state.forcedType);
+    try {
+      const d = await (await fetch(`/api/detect?${p}`)).json();
+      if (seq !== detectSeq) return; // réponse périmée : l'utilisateur a continué à taper
+      out.textContent = d.type ? TYPE_LABEL[d.type] : "?";
+      out.title = d.type ? `${d.value}${d.keyword ? " + " + d.keyword : ""}` : d.error || "";
+    } catch { /* serveur injoignable : on garde l'affichage précédent */ }
+  }, 150);
+}
+
+// ---------- classement (le serveur fournit category, status_detail et confirmation) ----------
+const isConfirmed = (r) => (r.confirmation === "confirmé" ? 1 : 0);
+const levelRank = (r) => ({ "confirmé": 2, probable: 1 }[r.confirmation] || 0);
+const isLink = (r) => r.category === "link" || r.data?.kind === "search_link";
+
+// une seule case par résultat : confirmed | possible | info | links | notfound | action | unknown
+function bucket(r) {
+  if (isLink(r)) return "links";
+  if (r.exists === null) return r.status_detail === "action_required" ? "action" : "unknown";
+  if (r.exists === false) return "notfound";
+  if (r.category === "info") return "info";
+  return levelRank(r) > 0 ? "confirmed" : "possible";
+}
+const STATUS_TEXT = {
+  confirmed: "Trouvé", possible: "Possible", info: "Info", links: "Lien", notfound: "Non trouvé",
+  action: "Action requise", unknown: "Sans réponse",
+};
+const STATUS_CLASS = {
+  confirmed: "found", possible: "possible", info: "info", links: "info", notfound: "notfound",
+  action: "unknown", unknown: "unknown",
+};
+
+// --- fusion des doublons (Twitter = X, etc.) ---
+// mêmes plateformes sous des domaines différents
+const DOMAIN_ALIASES = {
+  "twitter.com": "x.com", "fb.com": "facebook.com", "youtu.be": "youtube.com",
+  "bsky.social": "bsky.app", "twitchtracker.com": "twitch.tv",
+};
+// nom d'affichage préféré pour une plateforme (sinon on garde celui du résultat)
+const PLATFORM_NAME = { "x.com": "X (Twitter)" };
+function canonDomain(r) {
+  const d = domainOf(r); // minuscule + sans www.
+  if (!d) return null;
+  return DOMAIN_ALIASES[d] || d;
+}
+function usernameOf(r) {
+  const u = r.data?.username;
+  if (u) return String(u).toLowerCase();
+  if (r.url) {
+    try {
+      const seg = new URL(r.url).pathname.replace(/\/+$/, "").split("/").filter(Boolean).pop();
+      if (seg) return seg.replace(/^@/, "").toLowerCase();
+    } catch {}
+  }
+  return "";
+}
+// fusionne plusieurs résultats de compte (même plateforme + même pseudo) en une seule carte
+function mergeAccounts(rs, dom) {
+  const fields = (r) => Object.keys(r.data || {}).filter((k) => !k.startsWith("_")).length;
+  const sorted = [...rs].sort((a, b) => levelRank(b) - levelRank(a) || fields(b) - fields(a));
+  const rep = sorted[0];
+  const data = {};
+  for (const r of sorted) for (const [k, v] of Object.entries(r.data || {})) {
+    if (!k.startsWith("_") && (data[k] == null || data[k] === "")) data[k] = v;
+  }
+  const modules = [...new Set(rs.map((r) => r.module.split(" ·")[0].split("(")[0].trim()))];
+  const best = sorted.find((r) => r.confirmation) || rep;
+  return {
+    ...rep,
+    platform: PLATFORM_NAME[dom] || rep.platform,
+    module: modules.join(", "),
+    confirmation: best.confirmation,
+    confirmation_reason: best.confirmation_reason,
+    data: { ...data, _id: "merge:" + dom + "|" + usernameOf(rep), _sources: modules, _merged: rs.length },
+  };
+}
+// renvoie les résultats avec les comptes en double fusionnés ; le reste intact
+function dedupResults(results) {
+  const groups = new Map(), others = [];
+  for (const r of results) {
+    if (r.category !== "account" || !r.exists || bucket(r) === "unknown") { others.push(r); continue; }
+    const dom = canonDomain(r), user = usernameOf(r);
+    if (!dom || !user) { others.push(r); continue; }
+    const key = dom + "|" + user;
+    (groups.get(key) || groups.set(key, []).get(key)).push(r);
+  }
+  const haveDom = new Set([...groups.keys()].map((k) => k.split("|")[0]));
+  // retire les cartes « racine » (x.com/ sans pseudo) quand le vrai compte existe déjà
+  const cleaned = others.filter((r) => {
+    if (r.category !== "account" || !r.exists) return true;
+    const dom = canonDomain(r);
+    return !(dom && !usernameOf(r) && haveDom.has(dom));
+  });
+  const merged = [...groups].map(([key, rs]) => rs.length === 1 ? rs[0] : mergeAccounts(rs, key.split("|")[0]));
+  return [...cleaned, ...merged];
+}
+
+// durée en secondes, à la française : 4,2 s
+const fmtSec = (s) => `${s.toFixed(1).replace(".", ",")} s`;
+// icône « fermer » (même jeu de traits que le reste de l'interface)
+const ICON_X = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>';
+function safeUrl(u) {
+  try {
+    const p = new URL(u);
+    return p.protocol === "http:" || p.protocol === "https:" ? p.href : null;
+  } catch { return null; }
+}
+// ---------- logos ----------
+const iconState = {}; // domaine -> "ok" | "fail"
+function domainOf(r) {
+  let d = r.domain;
+  if (!d && r.url) { try { d = new URL(r.url).hostname; } catch {} }
+  return d ? d.toLowerCase().replace(/^www\./, "") : null;
+}
+const iconUrl = (d) => `/api/icon/${encodeURIComponent(d)}`;
+
+function fillAvatar(av, r) {
+  av.textContent = r.platform.replace(/^(www\.|dns )/i, "").charAt(0);
+  // logos seulement pour ce qui est trouvé : inutile de télécharger ceux des sites absents
+  if (!["confirmed", "possible", "info", "links"].includes(bucket(r))) return;
+  const d = domainOf(r);
+  if (!d || iconState[d] === "fail") return;
+  const img = new Image();
+  img.alt = "";
+  img.decoding = "async";
+  const show = () => { av.textContent = ""; av.classList.add("has-img"); av.append(img); };
+  img.onload = () => { iconState[d] = "ok"; show(); };
+  img.onerror = () => { iconState[d] = "fail"; };
+  img.src = iconUrl(d);
+  if (iconState[d] === "ok") show(); // déjà en cache navigateur : pas de clignotement
+}
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+}

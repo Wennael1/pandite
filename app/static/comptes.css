@@ -1,51 +1,54 @@
-/* Pages « Mes comptes » et « Conditions d'utilisation » : chargées APRÈS style.css.
-   Même fond, mêmes couleurs et même thème clair / sombre que la page principale ;
-   ce fichier n'ajoute que ce qui est propre à ces pages, avec les variables de style.css. */
+/* Pages « Mes comptes », « Image » et « Conditions » : chargées après style.css, avec ses variables. */
 
-a.pill-muted { text-decoration: none; }
-a.pill-muted:hover { color: var(--text); border-color: var(--accent); }
+.accounts { max-width: 760px; margin: 0 auto; padding: 32px 24px 80px; }
+.acc-title { font-size: 32px; letter-spacing: -.02em; margin: 16px 0 8px; }
+.acc-title .muted { color: var(--text-3); }
+.accounts > .sub { color: var(--text-2); font-size: 15px; line-height: 1.6; margin: 0 0 32px; }
 
-.accounts { max-width: 760px; margin: 0 auto; padding: 24px 20px 80px; }
-.acc-title { font-size: clamp(28px, 5vw, 38px); font-weight: 600; letter-spacing: -0.02em; margin: 12px 0 8px; }
-.accounts > .sub { color: var(--text-2); margin: 0 0 28px; }
-
-.acc-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg);
-  padding: 20px; margin-bottom: 18px; box-shadow: var(--shadow); }
+.acc-card { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 24px; margin-bottom: 16px; }
+.acc-card > p { line-height: 1.6; }
 .acc-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.acc-head h2 { margin: 0; font-size: 19px; }
-.acc-status { font-size: 12px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border-strong); color: var(--text-2); }
-.acc-status.ok { color: var(--ok); border-color: var(--ok); background: var(--ok-soft); }
+.acc-head h2 { margin: 0; font-size: 18px; }
+.acc-head h2 .muted { color: var(--text-3); }
 
-.warn { background: var(--accent-soft); border: 1px solid var(--accent); color: var(--text);
-  border-radius: var(--radius); padding: 10px 12px; font-size: 13.5px; }
-.error { color: var(--danger); margin: 12px 0 0; font-size: 14px; }
+.warn { display: flex; gap: 8px; align-items: flex-start; margin: 16px 0; padding: 12px 16px;
+  background: var(--raised); border: 1px solid var(--line); border-radius: 10px; font-size: 13px; line-height: 1.6; }
+.warn svg { flex: none; margin-top: 2px; color: var(--accent); }
 
-.acc-tabs { display: inline-flex; flex-wrap: wrap; margin: 6px 0 4px; }
-.steps { padding-left: 22px; margin: 14px 0; }
-.steps li { margin-bottom: 9px; }
-.accounts code { font-family: var(--mono); font-size: 12.5px; background: var(--surface-2); padding: 1px 5px; border-radius: 5px; }
-.btn-link { color: var(--accent); font-weight: 600; }
+.acc-tabs { display: inline-flex; margin: 4px 0; }
+.steps { padding-left: 24px; margin: 16px 0; line-height: 1.6; }
+.steps li { margin-bottom: 8px; }
+.accounts code { font-family: var(--mono); font-size: 12px; background: var(--raised); padding: 1px 6px; border-radius: 4px; }
+.btn-link { font-weight: 500; }
 
-.acc-form { display: flex; gap: 10px; align-items: stretch; flex-wrap: wrap; }
-.acc-form textarea, .key-input input {
-  min-width: 0; background: var(--surface-2); border: 1px solid var(--border-strong); border-radius: var(--radius);
-  color: var(--text); font-family: var(--mono); font-size: 12.5px;
+.acc-form { display: flex; gap: 12px; align-items: stretch; flex-wrap: wrap; }
+.acc-form textarea {
+  flex: 1 1 280px; min-width: 0; padding: 8px 12px; resize: vertical; background: var(--surface);
+  border: 1px solid var(--line-strong); border-radius: 8px; color: var(--text); font-family: var(--mono); font-size: 12px;
 }
-.acc-form textarea { flex: 1 1 280px; padding: 10px; resize: vertical; }
-.acc-form textarea:focus, .key-input input:focus { outline: none; border-color: var(--accent); }
+.acc-form .btn.primary { height: auto; min-height: 36px; }
+.acc-form textarea:focus, .field:focus { outline: none; border-color: var(--accent); }
 
-.key-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;
-  padding: 12px 0; border-top: 1px solid var(--border); }
-.key-label a { font-size: 12.5px; color: var(--accent); margin-left: 6px; }
-.key-input { display: flex; gap: 8px; flex: 1 1 300px; justify-content: flex-end; }
-.key-input input { flex: 1; padding: 7px 10px; }
+.key-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 16px 0 0; margin-top: 16px; border-top: 1px solid var(--line); }
+.key-label a { font-size: 13px; color: var(--text-2); margin-left: 8px; }
+.key-input { display: flex; gap: 8px; flex: 1 1 320px; justify-content: flex-end; }
+.key-input .field { flex: 1; min-width: 0; font-family: var(--mono); font-size: 13px; }
+
+/* page Image */
+.drop { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 160px;
+  margin-bottom: 16px; padding: 24px; border: 1px dashed var(--line-strong); border-radius: 12px; background: var(--raised);
+  color: var(--text-2); text-align: center; cursor: pointer; transition: border-color .15s var(--ease); }
+.drop:hover, .drop.over { border-color: var(--accent); }
+.drop svg { color: var(--text-3); }
+.url-input { flex: 1 1 280px; min-width: 0; }
 
 /* page des conditions d'utilisation */
-.legal .acc-card h2 { margin: 0 0 10px; font-size: 18px; }
+.legal .acc-card h2 { margin: 0 0 12px; font-size: 18px; }
 .legal .acc-card ul { margin: 8px 0; padding-left: 20px; line-height: 1.6; }
-.legal .acc-card p { line-height: 1.6; }
 
-@media (max-width: 560px) {
-  .topbar { flex-wrap: wrap; gap: 8px; }
+@media (max-width: 640px) {
+  .accounts { padding: 24px 16px 64px; }
+  .acc-title { font-size: 28px; }
   .key-input { flex-wrap: wrap; }
 }
