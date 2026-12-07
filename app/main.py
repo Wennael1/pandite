@@ -17,9 +17,9 @@ import httpx
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-from app.core import config, ghunt, imint, store
+from app.core import config, ghunt, imint, report_pdf, store
 from app.core.http import install_shared_ssl_context
 from app.core.icons import get_icon
 from app.core.inputs import parse_input
@@ -232,6 +232,27 @@ async def search_stream(req: SearchRequest, request: Request):
 async def history(request: Request):
     """Recherches passées de CE navigateur seulement."""
     return await store.history_list(request.state.session.sid)
+
+
+class ReportPdfRequest(BaseModel):
+    html: str = Field(max_length=report_pdf.MAX_HTML)
+    title: str = Field("", max_length=200)
+    classification: str = Field("", max_length=100)
+
+
+@app.post("/api/report/pdf")
+async def report_to_pdf(req: ReportPdfRequest, request: Request):
+    """Rapport (HTML fabriqué par l'interface) -> PDF A4, rendu hors ligne par Chromium."""
+    require_terms(request)
+    if not report_pdf.available():
+        raise HTTPException(status_code=503, detail="Chromium n'est pas installé sur le serveur")
+    try:
+        pdf = await asyncio.wait_for(report_pdf.html_to_pdf(req.html, req.title, req.classification), 60)
+    except Exception as e:
+        logging.getLogger(__name__).exception("échec du rapport PDF")
+        raise HTTPException(status_code=502, detail=f"génération du PDF impossible ({type(e).__name__})")
+    return Response(pdf, media_type="application/pdf",
+                    headers={"Content-Disposition": 'attachment; filename="rapport-osint.pdf"'})
 
 
 # ---------- Cadre légal : conditions d'utilisation, mentions, effacement des données ----------
