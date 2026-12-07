@@ -167,20 +167,32 @@ async def list_modules():
     ]
 
 
+def _count_levels(summary: dict[str, int], confirmations: dict) -> None:
+    """Résumé gardé dans l'historique : nombre de comptes par niveau de confirmation."""
+    for c in confirmations.values():
+        summary[c["level"]] = summary.get(c["level"], 0) + 1
+
+
 @app.post("/api/search", response_model=SearchResponse)
 async def search(req: SearchRequest, request: Request):
     require_terms(request)
     query, specs, only = _prepare(req)
-    set_current(request.state.session)
+    session = request.state.session
+    set_current(session)
     results: list[Result] = []
     modules = [s.name for s in specs]
+    summary: dict[str, int] = {}
+    started, t0 = time.time(), time.monotonic()
     async for ev in investigate(query, specs, app.state.client, only):
         if ev.kind == "module":
             results.extend(ev.payload["results"])
         elif ev.kind == "confirm":
             results.extend(ev.payload["late_results"])
+            _count_levels(summary, ev.payload["confirmations"])
         elif ev.kind == "pivots":
             modules += ev.payload["modules"]
+    elapsed = round(time.monotonic() - t0, 2)
+    await store.history_add(session.sid, query.value, query.type.value, started, elapsed, summary)
     return SearchResponse(query=query, modules=modules, results=results)
 
 
@@ -201,8 +213,7 @@ async def search_stream(req: SearchRequest, request: Request):
         summary: dict[str, int] = {}
         async for ev in investigate(query, specs, app.state.client, only):
             if ev.kind == "confirm":
-                for c in ev.payload["confirmations"].values():
-                    summary[c["level"]] = summary.get(c["level"], 0) + 1
+                _count_levels(summary, ev.payload["confirmations"])
                 ev.payload["late_results"] = [r.model_dump(mode="json") for r in ev.payload["late_results"]]
             if ev.kind == "module":
                 yield json.dumps({"type": "module", "module": ev.payload["module"],

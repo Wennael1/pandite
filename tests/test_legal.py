@@ -28,6 +28,14 @@ def test_search_refused_until_terms_accepted(client):
     assert client.post("/api/search", json={"query": "!!", "type": "username"}).status_code == 422
 
 
+def test_plain_search_is_recorded_in_history(client):
+    """POST /api/search enregistre l'historique comme /api/search/stream (aucun module lancé ici)."""
+    client.post("/api/terms")
+    r = client.post("/api/search", json={"query": "jdupont", "type": "username", "modules": ["aucun"]})
+    assert r.status_code == 200
+    assert [h["query"] for h in client.get("/api/history").json()] == ["jdupont"]
+
+
 def test_new_terms_version_asks_again(client, monkeypatch):
     client.post("/api/terms")
     monkeypatch.setattr("app.core.sessions.TERMS_VERSION", "nouvelle-version")
