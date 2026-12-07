@@ -81,7 +81,8 @@ def test_resolve_host_alive_and_dead():
     assert run("www.ex.com") == {"host": "www.ex.com", "status": "actif", "ips": ["1.2.3.4"], "cname": None}
     assert run("blog.ex.com")["cname"] == "ex.github.io"
     assert run("dead.ex.com")["status"] == "mort"
-    assert run("old.ex.com")["status"] == "mort"
+    old = run("old.ex.com")
+    assert old["status"] == "mort" and old["cname"] == "gone.herokuapp.com" and "dangling" not in old
 
 
 def test_wildcard_detection():
@@ -116,6 +117,8 @@ def test_run_merges_sources(monkeypatch):
     assert d["sensibles"] == ["dev.ex.com [dev] actif", "old.ex.com [old] mort"]
     assert any("HackerTarget" in e for e in d["sources_en_echec"])
     assert "takeover_candidats" not in d  # aucune vérification de takeover (CLAUDE.md)
+    assert "old.ex.com (CNAME gone.herokuapp.com)" in d["morts"]
+    assert d["services_tiers"] == ["old.ex.com → gone.herokuapp.com"]
 
 
 def test_run_all_sources_down_is_unknown(monkeypatch):

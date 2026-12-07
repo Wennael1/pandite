@@ -32,7 +32,8 @@ def test_header_cookie_body_detection():
     assert wf.cookie_tech(["SESS0123456789abcdef0123456789abcdef", "session"]) == ["Drupal"]
     body = wf.body_tech(PAGE)
     assert "WordPress" in body and "jQuery 3.6.0" in body and "Google Analytics" in body
-    assert wf.generator(PAGE) == "WordPress 6.4.2" and wf.title(PAGE) == "Ma Boutique & Co"
+    assert wf.generator(PAGE) == "WordPress 6.4.2" and wf.page_title(PAGE, 150) == "Ma Boutique & Co"
+    assert len(wf.page_title(f"<title>{'x' * 200}</title>", 150)) == 150
     assert wf.tracking_ids(PAGE) == ["G-ABC123XYZ", "UA-1234567-2"]
 
 

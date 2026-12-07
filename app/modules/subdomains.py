@@ -196,6 +196,12 @@ async def resolve_host(host: str, resolver) -> dict:
             out["cname"] = canon
         out["status"] = "actif"
         return out
+    # sans adresse : le CNAME éventuel, pour information seulement (aucun test de takeover)
+    try:
+        ans = await resolver.resolve(host, "CNAME")
+        out["cname"] = ans[0].target.to_text().rstrip(".").lower()
+    except (dns.resolver.NXDOMAIN, dns.resolver.NoAnswer, dns.resolver.NoNameservers, dns.exception.Timeout):
+        pass
     return out
 
 
@@ -220,7 +226,7 @@ async def resolve_all(hosts: list[str], resolver) -> list[dict]:
 
 def summarize(domain: str, sources: dict[str, set[str]], resolved: list[dict], wildcard: list[str]) -> dict:
     every = set().union(*sources.values()) if sources else set()
-    alive, dead, unknown, sensitive = [], [], [], []
+    alive, dead, unknown, sensitive, services = [], [], [], [], []
     for r in resolved:
         h, cname = r["host"], r["cname"]
         tags = sensitive_tags(h, domain)
@@ -229,11 +235,13 @@ def summarize(domain: str, sources: dict[str, set[str]], resolved: list[dict], w
             label = f"{h} → {', '.join(r['ips'][:3])}" + (f" (CNAME {cname})" if cname else "")
             alive.append(label + (" [wildcard]" if wild else ""))
         elif r["status"] == "mort":
-            dead.append(h)
+            dead.append(h + (f" (CNAME {cname})" if cname else ""))
         else:
             unknown.append(h)
         if tags:
             sensitive.append(f"{h} [{', '.join(tags)}] {r['status']}")
+        if cname and cname != domain and not cname.endswith("." + domain):  # hébergé chez un tiers
+            services.append(f"{h} → {cname}")
     data: dict = {
         "domain": domain,
         "count": len(every),
@@ -256,6 +264,8 @@ def summarize(domain: str, sources: dict[str, set[str]], resolved: list[dict], w
                                  "« actif » vers ces IP ne prouve pas qu'un service existe")
     if sensitive:
         data["sensibles"] = sensitive[:MAX_LIST]
+    if services:
+        data["services_tiers"] = services[:MAX_LIST]
     return data
 
 

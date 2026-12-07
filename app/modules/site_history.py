@@ -34,12 +34,12 @@ def sample(rows: list[tuple[str, str]], n: int = MAX_SAMPLES) -> list[tuple[str,
     return [rows[i] for i in idx]
 
 
-def page_title(page: str | None) -> str | None:
+def page_title(page: str | None, limit: int = 120) -> str | None:
     m = TITLE_RE.search(page or "")
     if not m:
         return None
     title = " ".join(htmllib.unescape(m.group(1)).split())
-    return title[:120] or None
+    return title[:limit] or None
 
 
 def periods(titled: list[tuple[str, str | None]]) -> list[str]:

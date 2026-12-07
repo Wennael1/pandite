@@ -16,6 +16,9 @@ from app.modules import wayback
     ("toot @persona@instance.example", []),          # identifiant fédivers, pas un email
     ("abuse@x.fr ok@domain-contact.org", []),         # adresse de rôle, relais whois
     ("Check my code at github.com/foo", []),          # « at » en toutes lettres : de la prose
+    ("contact@persona-exemple.fr", ["contact@persona-exemple.fr"]),  # adresse générique, domaine perso : gardée
+    ("contact@gmail.com info@ovh.net admin@monsite.wordpress.com", []),  # messagerie, hébergeur : écartées
+    ("support@persona-exemple.fr", []),               # adresse de service : toujours écartée
 ])
 def test_extract_emails(text, emails):
     assert extract_emails(text) == emails

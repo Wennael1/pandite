@@ -23,7 +23,7 @@ from app.core import store
 from app.core.icons import UA, _is_public_host
 from app.core.models import InputType, Query, Result
 from app.core.registry import module
-from app.modules.site_history import page_title as title
+from app.modules.site_history import page_title
 
 TTL = 12 * 3600
 MAX_PAGE = 600_000
@@ -250,8 +250,8 @@ def analyze_page(chain: list[str], r: httpx.Response, raw: bytes) -> dict:
     data: dict = {"url_finale": final, "http_status": r.status_code}
     if len(chain) > 1:
         data["redirections"] = chain
-    if title(page):
-        data["titre"] = title(page)
+    if page_title(page, 150):
+        data["titre"] = page_title(page, 150)
     if server_info(r.headers):
         data["serveur"] = server_info(r.headers)
     if gen:
