@@ -135,8 +135,7 @@ def name_match(query: str, prenoms: str | None, nom: str | None) -> str:
     return best
 
 
-def score_candidate(match: str, *, keyword_hit: bool | None = None, sources: int = 1,
-                    compose_prenom: bool = False, account_age_days: float | None = None) -> tuple[int, list[str]]:
+def score_candidate(match: str, *, keyword_hit: bool | None = None, sources: int = 1) -> tuple[int, list[str]]:
     """Barème N4 -> (score, critères lisibles). keyword_hit : True concorde, False lieu différent, None inconnu."""
     score, criteria = 0, []
     if match == EXACT:
@@ -154,12 +153,6 @@ def score_candidate(match: str, *, keyword_hit: bool | None = None, sources: int
     if sources >= 2:
         score += 3
         criteria.append("deux sources")
-    if compose_prenom:
-        score -= 2
-        criteria.append("prénom composé")
-    if account_age_days is not None and account_age_days < 30:
-        score -= 2
-        criteria.append("compte récent")
     return score, criteria
 
 

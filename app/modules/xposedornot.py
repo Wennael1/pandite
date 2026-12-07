@@ -24,12 +24,13 @@ from collections import Counter
 
 import httpx
 
+from app.core.http import PANDITE_UA
 from app.core import breach_catalog, store
 from app.core.models import InputType, Query, Result
 from app.core.registry import module
 
 ANALYTICS = "https://api.xposedornot.com/v1/breach-analytics"
-HEADERS = {"Accept": "application/json", "User-Agent": "pandite (recherche personnelle)"}
+HEADERS = {"Accept": "application/json", "User-Agent": PANDITE_UA}
 TTL = 24 * 3600
 QUOTAS = (("xposedornot_h", 25, 3600), ("xposedornot_d", 100, 86400))
 # catégories de données jamais reprises (mots de passe, indices, hachages, secrets d'authentification)

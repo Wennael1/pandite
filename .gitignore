@@ -18,4 +18,7 @@ exports/
 .vscode/
 .idea/
 Thumbs.db
-.claude/worktrees/
+.claude/
+
+# Notes de travail internes (plans, fiches de tâches, passation) : locales, hors dépôt
+notes-internes/

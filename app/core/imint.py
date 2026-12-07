@@ -17,6 +17,7 @@ import httpx
 from PIL import ExifTags, Image
 
 from app.core import store
+from app.core.http import PANDITE_UA
 
 MAX_BYTES = 15 * 1024 * 1024
 Image.MAX_IMAGE_PIXELS = 50_000_000  # au-delà : erreur (bombe de décompression)
@@ -28,7 +29,7 @@ COMPONENTS = [
     ("image_reverse", "Recherche d'image inversée : Google Lens, Yandex, Bing, TinEye"),
 ]
 NOMINATIM = "https://nominatim.openstreetmap.org/reverse"
-UA = {"User-Agent": "pandite (recherche personnelle)"}
+UA = {"User-Agent": PANDITE_UA}
 KEEP_TAGS = {"Make", "Model", "LensModel", "Software", "DateTimeOriginal", "DateTime", "Artist", "Copyright",
              "ImageDescription", "XPAuthor", "XPComment", "BodySerialNumber", "OffsetTimeOriginal"}
 
@@ -40,10 +41,6 @@ def dhash(img: Image.Image, size: int = 8) -> str:
     bits = "".join("1" if px[r * (size + 1) + c] > px[r * (size + 1) + c + 1] else "0"
                    for r in range(size) for c in range(size))
     return f"{int(bits, 2):0{size * size // 4}x}"
-
-
-def hamming(a: str, b: str) -> int:
-    return bin(int(a, 16) ^ int(b, 16)).count("1")
 
 
 def _ratio(v) -> float:

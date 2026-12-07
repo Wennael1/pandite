@@ -18,17 +18,7 @@ DEFAULT_TARGETS = [f"zq.{secrets.token_hex(5)}@gmail.com", "beau@dentedreality.c
 
 
 def cause(r: dict) -> str:
-    if r.get("status_detail"):
-        return r["status_detail"]
-    e = (r.get("error") or "").lower()
-    if not e:
-        return "sans détail"
-    for key, label in (("temps", "timeout"), ("timed out", "timeout"), ("timeout", "timeout"), ("403", "blocked"),
-                       ("waf", "blocked"), ("ambigu", "blocked"), ("connect", "network"), ("curl", "network"),
-                       ("connexion", "action_required")):
-        if key in e:
-            return label
-    return "error"
+    return r.get("status_detail") or "sans détail"  # rempli par le serveur (app/core/status.py)
 
 
 def run(base: str, target: str) -> dict:

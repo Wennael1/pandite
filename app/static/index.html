@@ -18,7 +18,7 @@
     </a>
     <nav class="topnav">
       <button class="pill-muted pill-btn" id="module-count" type="button" title="Voir la liste des modules">…</button>
-      <button class="pill-muted pill-btn" id="history-btn" type="button" disabled title="Historique des recherches de cette analyse">🕘 Historique (<span id="history-count">0</span>)</button>
+      <button class="pill-muted pill-btn" id="history-btn" type="button" disabled title="Historique des recherches de cette analyse">Historique (<span id="history-count">0</span>)</button>
       <button class="pill-muted pill-btn" id="new-analysis" type="button" title="Vider le dossier et repartir d'une page blanche">⟲ Nouvelle analyse</button>
       <a class="pill-muted" href="/comptes" id="accounts-link">Mes comptes</a>
       <button class="theme-btn" id="theme-btn" type="button" title="Thème clair / sombre" aria-label="Changer de thème">
@@ -65,7 +65,7 @@
       </form>
 
       <div class="type-cards" id="type-cards"></div>
-      <span class="advanced" aria-hidden="true" style="display:block;text-align:center;margin-top:10px">Glissez une image n'importe où, ou Ctrl+V, pour l'analyser. Usage légal : soi-même, personnes consentantes, CTF.</span>
+      <span class="advanced" aria-hidden="true" style="display:block;text-align:center;margin-top:10px">Glissez une image n'importe où, ou Ctrl+V, pour l'analyser.</span>
     </section>
 
     <section class="results image-results" id="img-result" hidden>
@@ -140,7 +140,7 @@
               <input class="filter" id="filter" type="search" placeholder="Filtrer…">
               <button class="go small" id="report-btn" type="button" disabled title="Dossier d'enquête : rapport avec tout ce qui est coché, toutes recherches confondues">
                 <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M8 4h8a2 2 0 012 2v14l-6-3-6 3V6a2 2 0 012-2z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                Rapport (<span id="report-count">0</span>)
+                <span>Rapport (<span id="report-count">0</span>)</span>
               </button>
               <button class="ghost" id="export" type="button" disabled>
                 <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M12 4v11m0 0l-4-4m4 4l4-4M5 19h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>

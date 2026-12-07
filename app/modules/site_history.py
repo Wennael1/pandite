@@ -34,12 +34,12 @@ def sample(rows: list[tuple[str, str]], n: int = MAX_SAMPLES) -> list[tuple[str,
     return [rows[i] for i in idx]
 
 
-def page_title(page: str | None) -> str | None:
+def page_title(page: str | None, limit: int = 120) -> str | None:
     m = TITLE_RE.search(page or "")
     if not m:
         return None
     title = " ".join(htmllib.unescape(m.group(1)).split())
-    return title[:120] or None
+    return title[:limit] or None
 
 
 def periods(titled: list[tuple[str, str | None]]) -> list[str]:
@@ -54,6 +54,9 @@ def periods(titled: list[tuple[str, str | None]]) -> list[str]:
     return [f"{a} : {t}" if a == b else f"{a} → {b} : {t}" for a, b, t in out]
 
 
+HOST_IP_SEP = " → "  # « hôte → ip » : format affiché et mis en cache, relu par subdomains
+
+
 def parse_hostsearch(text: str, domain: str) -> list[str] | None:
     """« sous.domaine,ip » par ligne ; None si quota ou erreur de l'API."""
     if not text.strip() or "API count exceeded" in text or text.startswith("error"):
@@ -63,7 +66,7 @@ def parse_hostsearch(text: str, domain: str) -> list[str] | None:
         host, _, ip = line.partition(",")
         host = host.strip().lower()
         if host == domain or host.endswith("." + domain):
-            out.append(f"{host} → {ip.strip()}" if ip.strip() else host)
+            out.append(f"{host}{HOST_IP_SEP}{ip.strip()}" if ip.strip() else host)
     return out
 
 
@@ -175,7 +178,7 @@ async def run(query: Query, client: httpx.AsyncClient) -> list[Result]:
         out.append(Result(**base, exists=True, data=data))
 
     sub_base = dict(module="site_history", platform=f"Sous-domaines actifs {domain}", domain="hackertarget.com",
-                    category="info", url=f"https://hackertarget.com/find-dns-host-records/")
+                    category="info", url="https://hackertarget.com/find-dns-host-records/")
     if subs is None:
         out.append(Result(**sub_base, exists=None, error="HackerTarget : quota du jour atteint ou injoignable"))
     else:

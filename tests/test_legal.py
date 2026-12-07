@@ -28,6 +28,14 @@ def test_search_refused_until_terms_accepted(client):
     assert client.post("/api/search", json={"query": "!!", "type": "username"}).status_code == 422
 
 
+def test_plain_search_is_recorded_in_history(client):
+    """POST /api/search enregistre l'historique comme /api/search/stream (aucun module lancé ici)."""
+    client.post("/api/terms")
+    r = client.post("/api/search", json={"query": "jdupont", "type": "username", "modules": ["aucun"]})
+    assert r.status_code == 200
+    assert [h["query"] for h in client.get("/api/history").json()] == ["jdupont"]
+
+
 def test_new_terms_version_asks_again(client, monkeypatch):
     client.post("/api/terms")
     monkeypatch.setattr("app.core.sessions.TERMS_VERSION", "nouvelle-version")
@@ -56,7 +64,7 @@ def test_old_history_and_expired_cache_are_purged(tmp_path, monkeypatch):
     asyncio.run(store.cache_set("m", "k", {"v": 1}, ttl=-1))
     store.purge()
     assert [h["query"] for h in asyncio.run(store.history_list("s"))] == ["recente"]
-    with store.connect() as con:
+    with store._connect() as con:
         assert con.execute("SELECT COUNT(*) FROM cache").fetchone()[0] == 0
 
 

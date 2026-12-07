@@ -13,8 +13,12 @@ from app.modules import wayback
 @pytest.mark.parametrize("text,emails", [
     ("Business inquiries : persona.exemple1987[at]gmail.com", ["persona.exemple1987@gmail.com"]),
     ("mail: jo (at) gmail [dot] com", ["jo@gmail.com"]),
-    ("toot @sebsauvage@framapiaf.org", []),          # identifiant fédivers, pas un email
+    ("toot @persona@instance.example", []),          # identifiant fédivers, pas un email
     ("abuse@x.fr ok@domain-contact.org", []),         # adresse de rôle, relais whois
+    ("Check my code at github.com/foo", []),          # « at » en toutes lettres : de la prose
+    ("contact@persona-exemple.fr", ["contact@persona-exemple.fr"]),  # adresse générique, domaine perso : gardée
+    ("contact@gmail.com info@ovh.net admin@monsite.wordpress.com", []),  # messagerie, hébergeur : écartées
+    ("support@persona-exemple.fr", []),               # adresse de service : toujours écartée
 ])
 def test_extract_emails(text, emails):
     assert extract_emails(text) == emails
@@ -22,6 +26,8 @@ def test_extract_emails(text, emails):
 
 def test_extract_aka():
     assert extract_aka("AKA Xx_EXEMPLE99_xX on reddit") == ["Xx_EXEMPLE99_xX"]
+    assert extract_aka("a.k.a. persona42, alias: @nick_99") == ["persona42", "nick_99"]
+    assert extract_aka("Powered by Akamai, fix aliasing bug") == []
 
 
 def test_prefix_rows_keep_exact_username_only():
@@ -65,7 +71,7 @@ def test_direct_source_on_published_email_is_probable_not_confirmed():
 def test_two_hop_chain_and_9gag_parsing():
     from app.core.registry import ModuleSpec
     from app.modules.ninegag import parse_profile
-    page = 'x={\\"data\\":{\\"profile\\":{\\"userId\\":\\"1\\",\\"username\\":\\"nickc99\\",\\"fullName\\":\\"s\\",\\"about\\":\\"AKA Xx_EXEMPLE99_xX\\",\\"avatarUrl\\":\\"https:\/\/a\/default-avatar\/1.jpg\\"},'
+    page = 'x={\\"data\\":{\\"profile\\":{\\"userId\\":\\"1\\",\\"username\\":\\"nickc99\\",\\"fullName\\":\\"s\\",\\"about\\":\\"AKA Xx_EXEMPLE99_xX\\",\\"avatarUrl\\":\\"https:\\/\\/a\\/default-avatar\\/1.jpg\\"},'
     assert parse_profile(page)["about"] == "AKA Xx_EXEMPLE99_xX"
 
     async def user_mod(q, client):  # hop 1 : AKA ; hop 2 : email publié

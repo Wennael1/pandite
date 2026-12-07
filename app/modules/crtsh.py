@@ -1,15 +1,13 @@
 """Historique des certificats du domaine (crt.sh, Certificate Transparency) : sous-domaines et derniers certificats."""
 from __future__ import annotations
 
-import re
-
 import httpx
 
 from app.core.domains import is_webmail
 from app.core.models import InputType, Query, Result
 from app.core.registry import module
+from app.modules.subdomains import CRTSH, CRTSH_TIMEOUT, _cached_json, crtsh_hosts
 
-HOST_RE = re.compile(r"^(?:\*\.)?([a-z0-9-]+\.)+[a-z0-9-]+$")
 MAX_SUBDOMAINS = 300
 MAX_CERTS = 15
 
@@ -23,15 +21,7 @@ def _issuer_cn(issuer: str | None) -> str | None:
 
 
 def parse(rows: list[dict], domain: str) -> dict:
-    subs: set[str] = set()
-    for row in rows:
-        for name in (row.get("name_value") or "").lower().split("\n"):
-            name = name.strip()
-            # name_value contient aussi des emails (certificats S/MIME) : on ne garde que les hôtes du domaine
-            if HOST_RE.match(name):
-                name = name.removeprefix("*.")
-                if name == domain or name.endswith("." + domain):
-                    subs.add(name)
+    subs = {h for h in crtsh_hosts(rows) if h == domain or h.endswith("." + domain)}
     certs = sorted(rows, key=lambda r: r.get("not_before") or "", reverse=True)
     return {
         "domain": domain,
@@ -54,12 +44,9 @@ async def run(query: Query, client: httpx.AsyncClient) -> list[Result]:
         return []  # Gmail, Outlook… : décrit le fournisseur, pas la personne
     base = dict(module="crtsh", platform=f"crt.sh {domain}", domain="crt.sh",
                 url=f"https://crt.sh/?q=%25.{domain}")
-    r = await client.get("https://crt.sh/", params={"q": f"%.{domain}", "output": "json"}, timeout=65)
-    if r.status_code != 200:
-        return [Result(**base, exists=None, error=f"HTTP {r.status_code}")]
-    try:
-        rows = r.json()
-    except ValueError:  # crt.sh renvoie une page HTML quand il est surchargé
-        return [Result(**base, exists=None, error="réponse non JSON (crt.sh surchargé ?)")]
-    data = parse(rows, domain)
-    return [Result(**base, exists=bool(rows), data=data)]
+    # même requête (et même cache) que le module subdomains : crt.sh limite les appels simultanés
+    rows, error = await _cached_json(client, "crtsh", CRTSH, {"q": f"%.{domain}", "output": "json"}, CRTSH_TIMEOUT,
+                                     retry=False)
+    if error or not isinstance(rows, list):
+        return [Result(**base, exists=None, error=error or "réponse inattendue de crt.sh")]
+    return [Result(**base, exists=bool(rows), data=parse(rows, domain))]

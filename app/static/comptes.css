@@ -6,7 +6,7 @@ a.pill-muted { text-decoration: none; }
 a.pill-muted:hover { color: var(--text); border-color: var(--accent); }
 
 .accounts { max-width: 760px; margin: 0 auto; padding: 24px 20px 80px; }
-.acc-title { font-size: clamp(28px, 5vw, 38px); font-weight: 700; letter-spacing: -0.02em; margin: 12px 0 8px; }
+.acc-title { font-size: clamp(28px, 5vw, 38px); font-weight: 600; letter-spacing: -0.02em; margin: 12px 0 8px; }
 .accounts > .sub { color: var(--text-2); margin: 0 0 28px; }
 
 .acc-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg);

@@ -158,6 +158,7 @@ def test_age_and_young_domain_alert():
     assert young["age_jours"] == 11 and "moins de 30 jours" in young["alerte"]
     assert "alerte" not in age_fields("2026-10-01", NOW)
     assert age_fields(None) == {}
+    assert age_fields("2027-12-05", NOW) == {}  # date future (mal lue) : pas d'âge négatif
 
 
 def test_bootstrap_lookup_and_afnic():
@@ -268,7 +269,12 @@ def _go(q, routes, seen):
     return asyncio.run(go())
 
 
-def test_run_domain_two_hops_and_subdomain(db):
+async def _public_unless_loopback(host):
+    return not host.startswith("127.")
+
+
+def test_run_domain_two_hops_and_subdomain(db, monkeypatch):
+    monkeypatch.setattr(rdap, "_is_public_host", _public_unless_loopback)
     routes = {"https://data.iana.org/rdap/dns.json": {"services": DNS_SERVICES},
               "https://rdap.publicinterestregistry.org/rdap/domain/python.org": PIR,
               "https://rdap.gandi.net/domain/python.org": GANDI}
@@ -282,6 +288,27 @@ def test_run_domain_two_hops_and_subdomain(db):
     seen.clear()
     _go("python.org", routes, seen)
     assert not any("data.iana.org" in u for u in seen)
+
+
+def test_registrar_hop_cannot_redirect_to_local_network(db, monkeypatch):
+    """Le 2e saut vient d'une réponse tierce : une redirection vers le réseau local est refusée."""
+    monkeypatch.setattr(rdap, "_is_public_host", _public_unless_loopback)
+    seen: list = []
+
+    def handler(request: httpx.Request):
+        seen.append(str(request.url))
+        if request.url.host == "rdap.gandi.net":
+            return httpx.Response(302, headers={"location": "http://127.0.0.1/admin"})
+        body = {"https://data.iana.org/rdap/dns.json": {"services": DNS_SERVICES},
+                "https://rdap.publicinterestregistry.org/rdap/domain/python.org": PIR}.get(str(request.url))
+        return httpx.Response(200, json=body) if body else httpx.Response(404, json={})
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as c:
+            return await run(parse_input("python.org"), c)
+    r = asyncio.run(go())[0]
+    assert r.exists is True and r.data["sources"] == ["rdap.publicinterestregistry.org"]
+    assert not any("127.0.0.1" in u for u in seen)
 
 
 def test_run_domain_not_registered(db):

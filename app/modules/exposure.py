@@ -13,18 +13,17 @@ import asyncio
 import ipaddress
 
 import dns.asyncresolver
-import dns.exception
-import dns.resolver
 import httpx
 
 from app.core import store
-from app.core.http import get_with_retry
+from app.core.http import PANDITE_UA, get_with_retry
 from app.core.models import InputType, Query, Result
 from app.core.registry import module
+from app.modules.ip_info import _resolve as resolve_ips
 
 NETLAS = "https://app.netlas.io/api/host/{q}/"
 INTERNETDB = "https://internetdb.shodan.io/{ip}"
-HEADERS = {"Accept": "application/json", "User-Agent": "pandite (recherche personnelle)"}
+HEADERS = {"Accept": "application/json", "User-Agent": PANDITE_UA}
 TTL = 24 * 3600
 MAX_IPS = 2
 SHARED_HOSTING = 50  # au-delà, l'IP est un CDN / un hébergement mutualisé : la liste ne dit rien du titulaire
@@ -114,18 +113,6 @@ def merge_ports(netlas: list[str], shodan: list[int]) -> list[str]:
     return netlas + [f"{p}/tcp" for p in sorted(set(shodan)) if p not in known]
 
 
-async def _resolve(domain: str) -> list[str]:
-    resolver = dns.asyncresolver.Resolver()
-    resolver.lifetime = 6
-    ips: list[str] = []
-    for rtype in ("A", "AAAA"):
-        try:
-            ips += [r.to_text() for r in await resolver.resolve(domain, rtype)]
-        except (dns.resolver.NoAnswer, dns.resolver.NoNameservers, dns.resolver.NXDOMAIN, dns.exception.Timeout):
-            pass
-    return ips
-
-
 async def _server(ip: str, client: httpx.AsyncClient, source: str | None) -> Result:
     base = dict(module="exposure", platform=f"Serveur {ip}", domain="netlas.io", category="info",
                 url=f"https://app.netlas.io/host/{ip}/")
@@ -174,7 +161,9 @@ async def run(query: Query, client: httpx.AsyncClient) -> list[Result]:
         return [await _server(query.value, client, None)]
 
     domain = query.value
-    ips = (await _resolve(domain))[:MAX_IPS]
+    resolver = dns.asyncresolver.Resolver()
+    resolver.lifetime = 6
+    ips = (await resolve_ips(resolver, domain))[:MAX_IPS]
     nl, *servers = await asyncio.gather(_json(client, "netlas", NETLAS.format(q=domain)),
                                         *(_server(ip, client, domain) for ip in ips))
     out: list[Result] = []
@@ -193,7 +182,10 @@ async def run(query: Query, client: httpx.AsyncClient) -> list[Result]:
             data["scan_netlas"] = scan_date(nl)
         out.append(Result(module="exposure", platform=f"Exposition {domain}", domain="netlas.io", category="info",
                           url=f"https://app.netlas.io/host/{domain}/", exists=True, data=data))
-    elif not servers:
+    elif not servers and nl is None:
         out.append(Result(module="exposure", platform=f"Exposition {domain}", category="info", exists=None,
                           error="Netlas injoignable et aucune adresse A/AAAA"))
+    elif not servers:  # nl == {} : Netlas a répondu, rien d'indexé
+        out.append(Result(module="exposure", platform=f"Exposition {domain}", category="info", exists=False,
+                          data={"domain": domain, "note": "rien d'indexé par Netlas et aucune adresse A/AAAA"}))
     return out + list(servers)

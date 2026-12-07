@@ -31,6 +31,7 @@ import httpx
 import phonenumbers
 
 from app.core.config import DATA_DIR
+from app.core.http import PANDITE_UA
 from app.core.models import InputType, Query, Result
 from app.core.registry import module
 from app.modules.phone_info import FR_PLAN_CODES, national_fr
@@ -39,7 +40,7 @@ BASE = "https://extranet.arcep.fr/uploads/"
 FILES = {"majnum": "MAJNUM.csv", "ident": "identifiants_CE.csv"}
 MAX_AGE = 7 * 24 * 3600
 RETRY_AFTER = 3600  # après un échec de téléchargement, l'ancienne copie sert 1 h avant un nouvel essai
-HEADERS = {"User-Agent": "pandite (recherche personnelle)"}
+HEADERS = {"User-Agent": PANDITE_UA}
 LABEL = "attributaire de la tranche, avant portabilité"
 
 # Opérateurs de numéros d'application / cloud (numéro virtuel, souvent jetable) : liste tenue à la main

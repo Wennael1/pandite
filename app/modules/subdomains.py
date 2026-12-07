@@ -7,10 +7,8 @@ Sources (gratuites, sans clé) :
 Ensuite, uniquement des requêtes DNS ordinaires (aucune connexion aux serveurs de la cible) :
 - résolution de MAX_RESOLVE sous-domaines au plus (sémaphore de 20) : actif (A / AAAA) ou mort ;
 - wildcard : un nom aléatoire qui résout = le domaine répond à tout, « actif » ne prouve alors rien ;
-- étiquette « sensible » (dev, staging, admin, vpn, jenkins…) d'après le nom seul ;
-- CNAME vers un service tiers connu (GitHub Pages, Heroku, S3, Azure, Netlify, Shopify…) ; si la cible
-  du CNAME n'existe plus (NXDOMAIN), le sous-domaine est un CANDIDAT au subdomain takeover. Aucune requête
-  HTTP de test n'est envoyée : c'est une piste à vérifier, pas une preuve.
+- étiquette « sensible » (dev, staging, admin, vpn, jenkins…) d'après le nom seul.
+Pas de recherche de takeover (CLAUDE.md : aucune vérification de takeover).
 """
 from __future__ import annotations
 
@@ -25,15 +23,16 @@ import dns.resolver
 import httpx
 
 from app.core import store
-from app.core.http import get_with_retry
+from app.core.http import PANDITE_UA, get_with_retry
 from app.core.models import InputType, Query, Result
 from app.core.registry import module
-from app.modules.crtsh import HOST_RE
-from app.modules.site_history import subdomains as hostsearch_subdomains
+from app.modules.site_history import HOST_IP_SEP, subdomains as hostsearch_subdomains
 
 CRTSH = "https://crt.sh/"
+CRTSH_TIMEOUT = 65  # crt.sh est lent ; requête partagée avec le module crtsh
+HOST_RE = re.compile(r"^(?:\*\.)?([a-z0-9-]+\.)+[a-z0-9-]+$")
 CERTSPOTTER = "https://api.certspotter.com/v1/issuances"
-HEADERS = {"Accept": "application/json", "User-Agent": "pandite (recherche personnelle)"}
+HEADERS = {"Accept": "application/json", "User-Agent": PANDITE_UA}
 TTL = 24 * 3600
 MAX_RESOLVE = 80
 CONCURRENCY = 20
@@ -53,26 +52,6 @@ SENSITIVE = {
     "plesk", "webdisk", "panel", "console", "dashboard", "secure", "files", "upload", "cdn-origin", "origin",
 }
 
-# (suffixe du CNAME, service) : hébergeurs où un CNAME orphelin peut être réclamé par un tiers
-TAKEOVER_SERVICES = [
-    (".github.io", "GitHub Pages"), (".herokuapp.com", "Heroku"), (".herokudns.com", "Heroku"),
-    (".s3.amazonaws.com", "Amazon S3"), (".s3-website", "Amazon S3"), ("amazonaws.com", "AWS"),
-    (".cloudfront.net", "CloudFront"), (".elasticbeanstalk.com", "AWS Elastic Beanstalk"),
-    (".azurewebsites.net", "Azure App Service"), (".cloudapp.net", "Azure Cloud Services"),
-    (".cloudapp.azure.com", "Azure"), (".trafficmanager.net", "Azure Traffic Manager"),
-    (".blob.core.windows.net", "Azure Blob"), (".azureedge.net", "Azure CDN"), (".azure-api.net", "Azure API"),
-    (".netlify.app", "Netlify"), (".netlify.com", "Netlify"), (".myshopify.com", "Shopify"),
-    ("shops.myshopify.com", "Shopify"), (".vercel.app", "Vercel"), (".now.sh", "Vercel"),
-    (".pantheonsite.io", "Pantheon"), (".ghost.io", "Ghost"), (".surge.sh", "Surge"),
-    (".bitbucket.io", "Bitbucket"), (".zendesk.com", "Zendesk"), (".freshdesk.com", "Freshdesk"),
-    (".helpscoutdocs.com", "Help Scout"), (".readme.io", "ReadMe"), (".wordpress.com", "WordPress.com"),
-    (".tumblr.com", "Tumblr"), (".wpengine.com", "WP Engine"), (".fly.dev", "Fly.io"),
-    (".unbouncepages.com", "Unbounce"), (".webflow.io", "Webflow"), (".strikinglydns.com", "Strikingly"),
-    (".cargocollective.com", "Cargo"), (".launchrock.com", "LaunchRock"), (".teamwork.com", "Teamwork"),
-    (".uservoice.com", "UserVoice"), (".firebaseapp.com", "Firebase"), (".web.app", "Firebase"),
-    (".gitlab.io", "GitLab Pages"), (".agilecrm.com", "Agile CRM"), (".statuspage.io", "Statuspage"),
-]
-
 
 def sensitive_tags(host: str, domain: str) -> list[str]:
     """Mots sensibles dans la partie propre au sous-domaine (« dev-api.ex.com » -> ['dev', 'api'])."""
@@ -81,24 +60,19 @@ def sensitive_tags(host: str, domain: str) -> list[str]:
     return list(dict.fromkeys(t for t in tokens if t in SENSITIVE))
 
 
-def third_party(cname: str | None) -> str | None:
-    if not cname:
-        return None
-    c = cname.lower().rstrip(".")
-    for suffix, name in TAKEOVER_SERVICES:
-        if suffix in c:
-            return name
-    return None
-
-
-def parse_crtsh(rows: list[dict], domain: str) -> set[str]:
+def crtsh_hosts(rows: list[dict]) -> set[str]:
+    """Noms d'hôtes des certificats crt.sh, sans « *. » (aussi utilisé par le module crtsh)."""
     out: set[str] = set()
-    for row in rows:
+    for row in rows if isinstance(rows, list) else []:
         for name in (row.get("name_value") or "").lower().split("\n"):
             name = name.strip()
             if HOST_RE.match(name):  # écarte les emails des certificats S/MIME
                 out.add(name.removeprefix("*."))
-    return {h for h in out if h.endswith("." + domain)}
+    return out
+
+
+def parse_crtsh(rows: list[dict], domain: str) -> set[str]:
+    return {h for h in crtsh_hosts(rows) if h.endswith("." + domain)}
 
 
 def parse_certspotter(rows: list[dict], domain: str) -> set[str]:
@@ -113,7 +87,7 @@ def parse_certspotter(rows: list[dict], domain: str) -> set[str]:
 
 def parse_hostsearch_lines(lines: list[str], domain: str) -> set[str]:
     """Lignes « hôte → ip » de site_history.subdomains -> hôtes."""
-    return {h for h in (x.split(" → ")[0].strip() for x in lines) if h.endswith("." + domain)}
+    return {h for h in (x.split(HOST_IP_SEP)[0].strip() for x in lines) if h.endswith("." + domain)}
 
 
 def pick(sources: dict[str, set[str]], domain: str, n: int = MAX_RESOLVE) -> list[str]:
@@ -125,13 +99,30 @@ def pick(sources: dict[str, set[str]], domain: str, n: int = MAX_RESOLVE) -> lis
     return sorted(seen, key=lambda h: (not sensitive_tags(h, domain), -seen[h], h.count("."), len(h), h))[:n]
 
 
+_inflight: dict[str, asyncio.Future] = {}
+
+
 async def _cached_json(client: httpx.AsyncClient, source: str, url: str, params: dict, timeout: float,
-                       retry: bool = True):
-    """JSON en cache 24 h. Rend (données, erreur). Sans `retry` : une seule tentative (crt.sh lent)."""
+                       retry: bool = True, wait: float | None = None):
+    """JSON en cache 24 h. Rend (données, erreur). Sans `retry` : une seule tentative (crt.sh lent).
+    Deux appels simultanés à la même adresse (modules crtsh et subdomains) partagent une seule requête ;
+    `wait` : attente maximale de CET appelant (la requête continue pour l'autre et remplit le cache)."""
     key = url + "?" + "&".join(f"{k}={v}" for k, v in params.items())
     cached = await store.cache_get(source, key)
     if cached is not None:
         return cached, None
+    task = _inflight.get(key)
+    if task is None:
+        task = _inflight[key] = asyncio.ensure_future(_fetch_json(client, source, key, url, params, timeout, retry))
+        task.add_done_callback(lambda _: _inflight.pop(key, None))
+    try:  # shield : un appelant annulé ou pressé n'annule pas la requête de l'autre
+        return await asyncio.wait_for(asyncio.shield(task), wait or timeout)
+    except asyncio.TimeoutError:
+        return None, f"{source} : délai dépassé"
+
+
+async def _fetch_json(client: httpx.AsyncClient, source: str, key: str, url: str, params: dict, timeout: float,
+                      retry: bool):
     try:
         if retry:
             r = await get_with_retry(client, url, timeout=timeout, params=params, headers=HEADERS)
@@ -155,7 +146,9 @@ async def _cached_json(client: httpx.AsyncClient, source: str, url: str, params:
 
 async def gather_sources(client: httpx.AsyncClient, domain: str) -> tuple[dict[str, set[str]], list[str]]:
     crt, cs, hs = await asyncio.gather(
-        _cached_json(client, "crtsh", CRTSH, {"q": f"%.{domain}", "output": "json"}, 40, retry=False),
+        # même requête que le module crtsh (délai 65 s), mais on n'attend que 40 s : le reste sert au DNS
+        _cached_json(client, "crtsh", CRTSH, {"q": f"%.{domain}", "output": "json"}, CRTSH_TIMEOUT,
+                     retry=False, wait=40),
         _cached_json(client, "certspotter", CERTSPOTTER,
                      {"domain": domain, "include_subdomains": "true", "expand": "dns_names"}, 20),
         hostsearch_subdomains(client, domain),
@@ -184,14 +177,13 @@ def _resolver() -> dns.asyncresolver.Resolver:
 
 
 async def resolve_host(host: str, resolver) -> dict:
-    """{host, status: actif|mort|inconnu, ips, cname, dangling} — requêtes DNS uniquement."""
-    out: dict = {"host": host, "status": "mort", "ips": [], "cname": None, "dangling": False}
-    nxdomain = False
+    """{host, status: actif|mort|inconnu, ips, cname} — requêtes DNS uniquement."""
+    out: dict = {"host": host, "status": "mort", "ips": [], "cname": None}
     for rtype in ("A", "AAAA"):
         try:
             ans = await resolver.resolve(host, rtype)
         except dns.resolver.NXDOMAIN:
-            nxdomain = True
+            out["status"] = "mort"
             break
         except dns.resolver.NoAnswer:
             continue
@@ -204,13 +196,10 @@ async def resolve_host(host: str, resolver) -> dict:
             out["cname"] = canon
         out["status"] = "actif"
         return out
-    # pas d'adresse : un CNAME existe-t-il encore vers une cible disparue ?
-    if nxdomain:
-        out["status"] = "mort"
+    # sans adresse : le CNAME éventuel, pour information seulement (aucun test de takeover)
     try:
         ans = await resolver.resolve(host, "CNAME")
         out["cname"] = ans[0].target.to_text().rstrip(".").lower()
-        out["dangling"] = nxdomain  # le nom existe (CNAME) mais sa cible, non
     except (dns.resolver.NXDOMAIN, dns.resolver.NoAnswer, dns.resolver.NoNameservers, dns.exception.Timeout):
         pass
     return out
@@ -237,25 +226,22 @@ async def resolve_all(hosts: list[str], resolver) -> list[dict]:
 
 def summarize(domain: str, sources: dict[str, set[str]], resolved: list[dict], wildcard: list[str]) -> dict:
     every = set().union(*sources.values()) if sources else set()
-    alive, dead, unknown, sensitive, services, takeover = [], [], [], [], [], []
+    alive, dead, unknown, sensitive, services = [], [], [], [], []
     for r in resolved:
         h, cname = r["host"], r["cname"]
-        svc = third_party(cname)
         tags = sensitive_tags(h, domain)
         if r["status"] == "actif":
             wild = bool(wildcard) and r["ips"] == wildcard and not cname
             label = f"{h} → {', '.join(r['ips'][:3])}" + (f" (CNAME {cname})" if cname else "")
             alive.append(label + (" [wildcard]" if wild else ""))
         elif r["status"] == "mort":
-            dead.append(h + (f" (CNAME orphelin → {cname})" if r["dangling"] else f" (CNAME {cname})" if cname else ""))
+            dead.append(h + (f" (CNAME {cname})" if cname else ""))
         else:
             unknown.append(h)
         if tags:
             sensitive.append(f"{h} [{', '.join(tags)}] {r['status']}")
-        if svc:
-            services.append(f"{h} → {cname} ({svc})")
-            if r["dangling"]:
-                takeover.append(f"{h} → {cname} ({svc}) : la cible du CNAME n'existe plus")
+        if cname and cname != domain and not cname.endswith("." + domain):  # hébergé chez un tiers
+            services.append(f"{h} → {cname}")
     data: dict = {
         "domain": domain,
         "count": len(every),
@@ -280,13 +266,11 @@ def summarize(domain: str, sources: dict[str, set[str]], resolved: list[dict], w
         data["sensibles"] = sensitive[:MAX_LIST]
     if services:
         data["services_tiers"] = services[:MAX_LIST]
-    if takeover:
-        data["takeover_candidats"] = takeover
     return data
 
 
 @module(name="subdomains", inputs={InputType.DOMAIN}, timeout=90,
-        description="Sous-domaines (crt.sh, Cert Spotter, HackerTarget) résolus : actifs/morts, wildcard, sensibles, takeover")
+        description="Sous-domaines (crt.sh, Cert Spotter, HackerTarget) résolus : actifs/morts, wildcard, sensibles")
 async def run(query: Query, client: httpx.AsyncClient) -> list[Result]:
     domain = query.value
     base = dict(module="subdomains", platform=f"Sous-domaines {domain}", category="info", domain="crt.sh",
@@ -300,12 +284,4 @@ async def run(query: Query, client: httpx.AsyncClient) -> list[Result]:
     data = summarize(domain, sources, list(resolved), wildcard)
     if errors:
         data["sources_en_echec"] = errors
-    out = [Result(**base, exists=bool(data["count"]), data=data)]
-    if data.get("takeover_candidats"):
-        out.append(Result(module="subdomains", platform=f"Subdomain takeover possible {domain}", category="info",
-                          exists=True, data={
-                              "domain": domain, "candidats": data["takeover_candidats"],
-                              "note": "CNAME vers un service tiers dont la cible n'existe plus (NXDOMAIN) : "
-                                      "un tiers pourrait peut-être la réclamer. Vérification DNS seulement, "
-                                      "aucun test HTTP : à confirmer à la main."}))
-    return out
+    return [Result(**base, exists=bool(data["count"]), data=data)]

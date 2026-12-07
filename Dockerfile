@@ -21,7 +21,7 @@ RUN pip install -r requirements.txt \
  && python -m playwright install --with-deps chromium
 
 # 2. GHunt (facultatif côté utilisateur, mais installé ici) dans un Python 3.12 géré par uv
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.13.13 /uv /usr/local/bin/uv
 COPY requirements-ghunt.txt ./
 RUN uv venv --python 3.12 /opt/ghunt \
  && uv pip install --python /opt/ghunt/bin/python -r requirements-ghunt.txt

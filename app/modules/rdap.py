@@ -22,19 +22,22 @@ import ipaddress
 import re
 from datetime import datetime, timezone
 from typing import Any
+from urllib.parse import urljoin
 
 import httpx
 
 from app.core import store
-from app.core.http import get_with_retry
+from app.core.http import PANDITE_UA, get_with_retry
+from app.core.icons import _is_public_host
 from app.core.models import InputType, Pivot, Query, Result
+from app.core.profile_text import RELAY_DOMAINS, ROLE_LOCALS
 from app.core.registry import module
 
 BOOTSTRAP = "https://data.iana.org/rdap/{kind}.json"
 FALLBACK_RDAP = "https://rdap.org/"
 AFNIC = "https://rdap.nic.fr/"
 AFNIC_TLDS = {"fr", "re", "pm", "tf", "wf", "yt"}
-HEADERS = {"Accept": "application/rdap+json, application/json", "User-Agent": "pandite (recherche personnelle)"}
+HEADERS = {"Accept": "application/rdap+json, application/json", "User-Agent": PANDITE_UA}
 BOOTSTRAP_TTL = 7 * 86400
 RECORD_TTL = 24 * 3600
 HOP_TIMEOUT = 12
@@ -47,11 +50,6 @@ MAX_NS = 13
 MASK_RE = re.compile(r"redacted|privacy|not disclosed|withheld|non-public|data protected|gdpr masked|"
                      r"statutory masking|private (person|registrant|registration)|whoisguard|domains by proxy|"
                      r"contact privacy|perfect privacy|identity protect|on behalf of", re.I)
-RELAY_DOMAINS = ("contact.gandi.net", "domain-contact.org", "whoisprivacy", "withheldforprivacy", "privacyguardian",
-                 "domainsbyproxy", "contactprivacy", "proxy.dreamhost", "anonymised.email", "identity-protect",
-                 "whoisproxy", "protecteddomainservices", "privacy")
-ROLE_LOCALS = {"abuse", "noc", "hostmaster", "postmaster", "privacy", "noreply", "no-reply", "webmaster",
-               "support", "domains", "domain", "dns", "admin", "tech", "registrar", "legal", "info", "contact"}
 ORG_RE = re.compile(r"\b(inc|llc|ltd|limited|gmbh|ag|sa|sas|sarl|sasu|eurl|sci|s\.a\.|corp|corporation|company|co\.|"
                     r"foundation|fondation|association|assoc|university|université|universite|institut|institute|"
                     r"ministère|ministere|ministry|government|gouvernement|bv|b\.v\.|nv|n\.v\.|plc|kg|oy|srl|"
@@ -91,7 +89,7 @@ def domain_age(created: str | None, now: datetime | None = None) -> int | None:
 def age_fields(created: str | None, now: datetime | None = None) -> dict:
     """age_jours, âge lisible et alerte « moins de 30 jours » (signal fréquent d'hameçonnage)."""
     days = domain_age(created, now)
-    if days is None:
+    if days is None or days < 0:  # date de création dans le futur : mal lue, pas d'âge
         return {}
     out: dict[str, Any] = {"age_jours": days}
     if days >= 365:
@@ -171,13 +169,24 @@ def _pick_https(urls: list[str]) -> str:
 
 
 # --- RDAP ---
-async def _rdap_get(client: httpx.AsyncClient, url: str) -> tuple[int, dict | None]:
-    """(statut, JSON) en cache 24 h ; statut 0 = injoignable."""
+async def _rdap_get(client: httpx.AsyncClient, url: str, untrusted: bool = False) -> tuple[int, dict | None]:
+    """(statut, JSON) en cache 24 h ; statut 0 = injoignable.
+    `untrusted` : adresse donnée par une réponse tierce (registrar) : chaque saut doit viser un hôte public."""
     cached = await store.cache_get("rdap", url)
     if cached is not None:
         return cached["status"], cached["data"]
+    target = url
     try:
-        r = await get_with_retry(client, url, timeout=HOP_TIMEOUT, headers=HEADERS, follow_redirects=True)
+        for _ in range(5):
+            if untrusted and not await _is_public_host(httpx.URL(target).host):
+                return 0, None
+            r = await get_with_retry(client, target, timeout=HOP_TIMEOUT, headers=HEADERS,
+                                     follow_redirects=not untrusted)
+            if not (untrusted and r.is_redirect and "location" in r.headers):
+                break
+            target = urljoin(target, r.headers["location"])
+        else:
+            return 0, None
     except httpx.HTTPError:
         return 0, None
     data = None
@@ -199,7 +208,7 @@ def vcard(entity: dict) -> dict:
     for p in props:
         if not isinstance(p, list) or len(p) < 4:
             continue
-        name, params, _type, value = p[0], p[1] or {}, p[2], p[3]
+        name, params, value = p[0], p[1] or {}, p[3]
         if name in ("fn", "org", "kind"):
             v = value[0] if isinstance(value, list) and value else value
             if isinstance(v, str) and v.strip():
@@ -578,7 +587,7 @@ async def _domain(domain: str, client: httpx.AsyncClient) -> Result:
             if status == 200 and registry:
                 registrar = None
                 if hop := related_registrar_url(registry, cand):
-                    st2, registrar = await _rdap_get(client, hop)
+                    st2, registrar = await _rdap_get(client, hop, untrusted=True)
                     registrar = registrar if st2 == 200 else None
                 registry.setdefault("ldhName", cand)
                 data, pivots = parse_domain(registry, registrar)

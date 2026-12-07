@@ -4,10 +4,9 @@ import asyncio
 import httpx
 import pytest
 
-from app.core import names, store
+from app.core import store
 from app.core.inputs import parse_input
 from app.core.names import COMPOSE, EXACT, NON, PARTIEL, classify_keyword, name_match, normalize, score_candidate, split_name
-from app.modules import name_companies
 from app.modules.name_companies import extract, run
 
 
@@ -43,7 +42,7 @@ def test_score_candidate():
     assert score_candidate(EXACT) == (3, ["nom exact"])
     s, c = score_candidate(EXACT, keyword_hit=True, sources=2)
     assert s == 8 and "deux sources" in c
-    assert score_candidate(EXACT, keyword_hit=False, compose_prenom=True, account_age_days=3)[0] == -2
+    assert score_candidate(EXACT, keyword_hit=False) == (2, ["nom exact", "lieu différent"])
 
 
 def test_classify_keyword():
@@ -165,6 +164,20 @@ def test_run_zero(tmp_db):
                "Zorbak Quilmendre")
     assert res[0].exists is False and res[0].data["candidates"] == 0
     assert not [r for r in res if r.data.get("kind") == "name_candidate"]
+
+
+def test_run_single_word_is_unknown_not_zero(tmp_db):
+    """Un seul mot : aucune recherche n'est faite, donc « inconnu » et pas « aucun dirigeant »."""
+    from app.core.models import InputType
+    seen = []
+
+    async def go():
+        transport = httpx.MockTransport(lambda req: seen.append(req.url) or httpx.Response(404))
+        async with httpx.AsyncClient(transport=transport) as c:
+            return await run(parse_input("Quilmendre", InputType.NAME), c)
+    res = asyncio.run(go())
+    assert res[0].exists is None and "prénom + nom" in res[0].error
+    assert not [u for u in seen if u.host == "recherche-entreprises.api.gouv.fr"]
 
 
 @pytest.mark.live

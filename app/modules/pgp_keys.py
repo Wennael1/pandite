@@ -19,14 +19,14 @@ from urllib.parse import quote
 import httpx
 
 from app.core import pgp, store
-from app.core.http import get_with_retry
+from app.core.http import PANDITE_UA, get_with_retry
 from app.core.models import InputType, Pivot, Query, Result
 from app.core.registry import module
 from app.modules import keybase
 
 VKS = "https://keys.openpgp.org/vks/v1/by-email/{email}"
 SEARCH = "https://keys.openpgp.org/search?q={email}"
-HEADERS = {"Accept": "application/pgp-keys", "User-Agent": "pandite (recherche personnelle)"}
+HEADERS = {"Accept": "application/pgp-keys", "User-Agent": PANDITE_UA}
 CACHE_TTL = 7 * 24 * 3600
 QUOTA = ("openpgp_email", 1, 60)
 MAX_KEYBASE_LOOKUPS = 2
