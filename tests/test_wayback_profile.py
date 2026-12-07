@@ -13,8 +13,9 @@ from app.modules import wayback
 @pytest.mark.parametrize("text,emails", [
     ("Business inquiries : persona.exemple1987[at]gmail.com", ["persona.exemple1987@gmail.com"]),
     ("mail: jo (at) gmail [dot] com", ["jo@gmail.com"]),
-    ("toot @sebsauvage@framapiaf.org", []),          # identifiant fédivers, pas un email
+    ("toot @persona@instance.example", []),          # identifiant fédivers, pas un email
     ("abuse@x.fr ok@domain-contact.org", []),         # adresse de rôle, relais whois
+    ("Check my code at github.com/foo", []),          # « at » en toutes lettres : de la prose
 ])
 def test_extract_emails(text, emails):
     assert extract_emails(text) == emails
@@ -22,6 +23,8 @@ def test_extract_emails(text, emails):
 
 def test_extract_aka():
     assert extract_aka("AKA Xx_EXEMPLE99_xX on reddit") == ["Xx_EXEMPLE99_xX"]
+    assert extract_aka("a.k.a. persona42, alias: @nick_99") == ["persona42", "nick_99"]
+    assert extract_aka("Powered by Akamai, fix aliasing bug") == []
 
 
 def test_prefix_rows_keep_exact_username_only():

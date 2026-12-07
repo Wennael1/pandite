@@ -93,7 +93,7 @@ def domain_age(created: str | None, now: datetime | None = None) -> int | None:
 def age_fields(created: str | None, now: datetime | None = None) -> dict:
     """age_jours, âge lisible et alerte « moins de 30 jours » (signal fréquent d'hameçonnage)."""
     days = domain_age(created, now)
-    if days is None:
+    if days is None or days < 0:  # date de création dans le futur : mal lue, pas d'âge
         return {}
     out: dict[str, Any] = {"age_jours": days}
     if days >= 365:

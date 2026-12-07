@@ -171,14 +171,17 @@ async def run(query: Query, client: httpx.AsyncClient) -> list[Result]:
     full = query.value
     kw = await resolve_commune(client, classify_keyword(query.keyword))
     splits = split_name(full)[:MAX_SPLITS]
+    link = Result(module=NAME, platform="BODACC : annonces légales", exists=None, url=bodacc_link(full),
+                  domain="bodacc.fr", category="link", data={"kind": "search_link", "category": "Annuaires"})
+    search_url = f"https://annuaire-entreprises.data.gouv.fr/rechercher?terme={quote(full)}"
+    if not splits:  # un seul mot : aucune recherche possible, ce n'est pas « aucun dirigeant »
+        return [Result(module=NAME, platform=PLATFORM, exists=None, url=search_url, domain="data.gouv.fr",
+                       category="info", error="prénom + nom requis pour le registre des entreprises"), link]
     answers = await asyncio.gather(*(_search(client, p, n, kw) for p, n in splits))
     companies = [c for res, _ in answers for c in res]
     errors = [e for _, e in answers if e]
     candidates = extract(full, companies, kw)
 
-    link = Result(module=NAME, platform="BODACC : annonces légales", exists=None, url=bodacc_link(full),
-                  domain="bodacc.fr", category="link", data={"kind": "search_link", "category": "Annuaires"})
-    search_url = f"https://annuaire-entreprises.data.gouv.fr/rechercher?terme={quote(full)}"
     if errors and not companies:
         return [Result(module=NAME, platform=PLATFORM, exists=None, url=search_url, domain="data.gouv.fr",
                        category="info", error=errors[0]), link]

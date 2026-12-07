@@ -66,7 +66,10 @@ async def _one(ip: str, client: httpx.AsyncClient, resolver: dns.asyncresolver.R
     if not ipaddress.ip_address(ip).is_global:
         return Result(**base, exists=None, data=data, error="adresse privée ou réservée : pas de géolocalisation")
 
-    r = await client.get(f"https://ipwho.is/{ip}", headers={"User-Agent": "Mozilla/5.0"})
+    try:  # une IP injoignable ne doit pas faire perdre les autres (gather plus bas)
+        r = await client.get(f"https://ipwho.is/{ip}", headers={"User-Agent": "Mozilla/5.0"})
+    except httpx.HTTPError as e:
+        return Result(**base, exists=None, data=data, error=f"ipwho.is injoignable ({type(e).__name__})")
     try:
         d = r.json()
     except ValueError:

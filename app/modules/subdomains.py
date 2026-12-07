@@ -28,10 +28,10 @@ from app.core import store
 from app.core.http import get_with_retry
 from app.core.models import InputType, Query, Result
 from app.core.registry import module
-from app.modules.crtsh import HOST_RE
 from app.modules.site_history import subdomains as hostsearch_subdomains
 
 CRTSH = "https://crt.sh/"
+HOST_RE = re.compile(r"^(?:\*\.)?([a-z0-9-]+\.)+[a-z0-9-]+$")
 CERTSPOTTER = "https://api.certspotter.com/v1/issuances"
 HEADERS = {"Accept": "application/json", "User-Agent": "pandite (recherche personnelle)"}
 TTL = 24 * 3600
@@ -91,14 +91,19 @@ def third_party(cname: str | None) -> str | None:
     return None
 
 
-def parse_crtsh(rows: list[dict], domain: str) -> set[str]:
+def crtsh_hosts(rows: list[dict]) -> set[str]:
+    """Noms d'hôtes des certificats crt.sh, sans « *. » (aussi utilisé par le module crtsh)."""
     out: set[str] = set()
-    for row in rows:
+    for row in rows if isinstance(rows, list) else []:
         for name in (row.get("name_value") or "").lower().split("\n"):
             name = name.strip()
             if HOST_RE.match(name):  # écarte les emails des certificats S/MIME
                 out.add(name.removeprefix("*."))
-    return {h for h in out if h.endswith("." + domain)}
+    return out
+
+
+def parse_crtsh(rows: list[dict], domain: str) -> set[str]:
+    return {h for h in crtsh_hosts(rows) if h.endswith("." + domain)}
 
 
 def parse_certspotter(rows: list[dict], domain: str) -> set[str]:
@@ -125,13 +130,26 @@ def pick(sources: dict[str, set[str]], domain: str, n: int = MAX_RESOLVE) -> lis
     return sorted(seen, key=lambda h: (not sensitive_tags(h, domain), -seen[h], h.count("."), len(h), h))[:n]
 
 
+_inflight: dict[str, asyncio.Future] = {}
+
+
 async def _cached_json(client: httpx.AsyncClient, source: str, url: str, params: dict, timeout: float,
                        retry: bool = True):
-    """JSON en cache 24 h. Rend (données, erreur). Sans `retry` : une seule tentative (crt.sh lent)."""
+    """JSON en cache 24 h. Rend (données, erreur). Sans `retry` : une seule tentative (crt.sh lent).
+    Deux appels simultanés à la même adresse (modules crtsh et subdomains) partagent une seule requête."""
     key = url + "?" + "&".join(f"{k}={v}" for k, v in params.items())
     cached = await store.cache_get(source, key)
     if cached is not None:
         return cached, None
+    task = _inflight.get(key)
+    if task is None:
+        task = _inflight[key] = asyncio.ensure_future(_fetch_json(client, source, key, url, params, timeout, retry))
+        task.add_done_callback(lambda _: _inflight.pop(key, None))
+    return await asyncio.shield(task)  # un appelant annulé n'annule pas la requête de l'autre
+
+
+async def _fetch_json(client: httpx.AsyncClient, source: str, key: str, url: str, params: dict, timeout: float,
+                      retry: bool):
     try:
         if retry:
             r = await get_with_retry(client, url, timeout=timeout, params=params, headers=HEADERS)

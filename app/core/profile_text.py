@@ -7,11 +7,13 @@ from __future__ import annotations
 
 import re
 
-_AT = r"(?:@|\s?[\[\(\{]\s?at\s?[\]\)\}]\s?|\s+at\s+)"
+# « at » seul n'est pas accepté : « my code at github.com » donnait code@github.com
+_AT = r"(?:@|\s?[\[\(\{]\s?at\s?[\]\)\}]\s?)"
 _DOT = r"(?:\.|\s?[\[\(\{]\s?(?:dot|point)\s?[\]\)\}]\s?)"
 EMAIL_RE = re.compile(rf"(?<![@\w.+-])([A-Za-z0-9._%+-]{{1,64}}){_AT}([A-Za-z0-9-]{{1,63}}(?:{_DOT}[A-Za-z0-9-]{{1,63}})*{_DOT}[A-Za-z]{{2,24}})\b",
                       re.I)
-AKA_RE = re.compile(r"\b(?:a\.?k\.?a\.?|alias)\s*[:\-]?\s*@?([A-Za-z0-9._-]{3,40})", re.I)
+# mot-clé entier suivi d'un séparateur : « Akamai » ou « aliasing » ne donnent pas de pseudo
+AKA_RE = re.compile(r"\b(?:a\.?k\.?a\.?|alias)(?:\s*[:\-]\s*|\s+)@?([A-Za-z0-9._-]{3,40})", re.I)
 # adresses génériques ou relais : jamais une personne
 ROLE_LOCALS = {"abuse", "noc", "hostmaster", "postmaster", "privacy", "noreply", "no-reply", "webmaster", "support"}
 RELAY_DOMAINS = ("contact.gandi.net", "domain-contact.org", "whoisprivacy", "withheldforprivacy", "example.com",

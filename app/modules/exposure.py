@@ -193,7 +193,10 @@ async def run(query: Query, client: httpx.AsyncClient) -> list[Result]:
             data["scan_netlas"] = scan_date(nl)
         out.append(Result(module="exposure", platform=f"Exposition {domain}", domain="netlas.io", category="info",
                           url=f"https://app.netlas.io/host/{domain}/", exists=True, data=data))
-    elif not servers:
+    elif not servers and nl is None:
         out.append(Result(module="exposure", platform=f"Exposition {domain}", category="info", exists=None,
                           error="Netlas injoignable et aucune adresse A/AAAA"))
+    elif not servers:  # nl == {} : Netlas a répondu, rien d'indexé
+        out.append(Result(module="exposure", platform=f"Exposition {domain}", category="info", exists=False,
+                          data={"domain": domain, "note": "rien d'indexé par Netlas et aucune adresse A/AAAA"}))
     return out + list(servers)

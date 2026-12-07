@@ -158,6 +158,7 @@ def test_age_and_young_domain_alert():
     assert young["age_jours"] == 11 and "moins de 30 jours" in young["alerte"]
     assert "alerte" not in age_fields("2026-10-01", NOW)
     assert age_fields(None) == {}
+    assert age_fields("2027-12-05", NOW) == {}  # date future (mal lue) : pas d'âge négatif
 
 
 def test_bootstrap_lookup_and_afnic():

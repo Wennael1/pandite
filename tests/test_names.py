@@ -167,6 +167,20 @@ def test_run_zero(tmp_db):
     assert not [r for r in res if r.data.get("kind") == "name_candidate"]
 
 
+def test_run_single_word_is_unknown_not_zero(tmp_db):
+    """Un seul mot : aucune recherche n'est faite, donc « inconnu » et pas « aucun dirigeant »."""
+    from app.core.models import InputType
+    seen = []
+
+    async def go():
+        transport = httpx.MockTransport(lambda req: seen.append(req.url) or httpx.Response(404))
+        async with httpx.AsyncClient(transport=transport) as c:
+            return await run(parse_input("Quilmendre", InputType.NAME), c)
+    res = asyncio.run(go())
+    assert res[0].exists is None and "prénom + nom" in res[0].error
+    assert not [u for u in seen if u.host == "recherche-entreprises.api.gouv.fr"]
+
+
 @pytest.mark.live
 def test_live_invented_name_zero(tmp_db):
     async def go():

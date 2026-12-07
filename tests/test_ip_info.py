@@ -16,6 +16,31 @@ def _run(raw, forced=None):
     return asyncio.run(go())
 
 
+def test_one_ip_down_keeps_the_others(monkeypatch):
+    """Hors ligne : ipwho.is injoignable pour une IP ; les autres résultats restent."""
+    from app.modules import ip_info
+
+    async def resolve(resolver, domain):
+        return ["1.1.1.1", "1.0.0.1"]
+
+    async def no_ptr(resolver, ip):
+        return []
+    monkeypatch.setattr(ip_info, "_resolve", resolve)
+    monkeypatch.setattr(ip_info, "_ptr", no_ptr)
+
+    def handler(request):
+        if request.url.path == "/1.0.0.1":
+            raise httpx.ConnectTimeout("délai")
+        return httpx.Response(200, json={"success": True, "connection": {"asn": 13335}})
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as c:
+            return await run(parse_input("example.com", InputType.DOMAIN), c)
+    by_ip = {r.data["ip"]: r for r in asyncio.run(go())}
+    assert by_ip["1.1.1.1"].exists is True and by_ip["1.1.1.1"].data["asn"] == "AS13335"
+    assert by_ip["1.0.0.1"].exists is None and "injoignable" in by_ip["1.0.0.1"].error
+
+
 @pytest.mark.live
 def test_google_dns():
     r = _run("8.8.8.8")[0]
