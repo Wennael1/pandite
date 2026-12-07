@@ -166,10 +166,6 @@ function hue(str) {
   for (const c of str) h = (h * 31 + c.charCodeAt(0)) >>> 0;
   return h % 360;
 }
-function avatarBg(name) {
-  const h = hue(name);
-  return `linear-gradient(135deg, hsl(${h} 70% 55%), hsl(${(h + 40) % 360} 70% 42%))`;
-}
 function safeUrl(u) {
   try {
     const p = new URL(u);
@@ -187,7 +183,6 @@ const iconUrl = (d) => `/api/icon/${encodeURIComponent(d)}`;
 
 function fillAvatar(av, r) {
   av.textContent = r.platform.replace(/^(www\.|dns )/i, "").charAt(0);
-  av.style.background = avatarBg(r.platform);
   // logos seulement pour ce qui est trouvé : inutile de télécharger ceux des sites absents
   if (!["confirmed", "possible", "info", "links"].includes(bucket(r))) return;
   const d = domainOf(r);
@@ -195,7 +190,7 @@ function fillAvatar(av, r) {
   const img = new Image();
   img.alt = "";
   img.decoding = "async";
-  const show = () => { av.textContent = ""; av.style.background = ""; av.classList.add("has-img"); av.append(img); };
+  const show = () => { av.textContent = ""; av.classList.add("has-img"); av.append(img); };
   img.onload = () => { iconState[d] = "ok"; show(); };
   img.onerror = () => { iconState[d] = "fail"; };
   img.src = iconUrl(d);
@@ -1490,7 +1485,7 @@ if (params.get("q")) {
   await termsAccepted; // une chose à la fois : d'abord l'accord, ensuite la proposition Google
   try {
     const acc = await (await fetch("/api/account")).json();
-    if (acc.google) $("#accounts-link").textContent = "Mes comptes ✓";
+    if (acc.google) $("#accounts-link").textContent = "Mes comptes · Google connecté";
     else if (acc.ghunt_available) $("#google-banner").hidden = false;
   } catch {}
 })();
