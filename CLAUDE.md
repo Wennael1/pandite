@@ -38,7 +38,7 @@ Extension v2 (décidée le 2026-11-30 avec le propriétaire) — objectif : anal
 - Décisions du propriétaire (2026-11-30) : imitation d'empreinte TLS de Chrome (curl_cffi) autorisée pour LIRE des pages publiques de profil bloquées (9GAG…), jamais pour se connecter ; Playwright + Chromium autorisé pour lire les avis Google Maps publics.
 
 Environnement :
-- Passation (pour reprendre avec une autre IA) : docs/HANDOFF.md, plan complet docs/PLAN_DEBAT.md, fiches de tâches docs/tasks/.
+- Passation (pour reprendre avec une autre IA) : notes-internes/HANDOFF.md, plan complet notes-internes/PLAN_DEBAT.md, fiches de tâches notes-internes/tasks/ (dossier local, ignoré par git).
 - Tests : `.\.venv\Scripts\python.exe -m pytest -q` (hors ligne, ~5 s) ; `-m live` pour les tests qui interrogent de vrais sites. Banc de bout en bout (serveur lancé) : `python -m scripts.bench` ; évaluation sur les cas de TP : `python -m scripts.eval_tp` (cas dans data/tp_cases.json, LOCAL et ignoré par git).
 - Plan de finition issu du débat multi-agents du 2026-11-30 (15 tâches) : socle (boucle asyncio, annulation, tests) -> confiance serveur (confirm, pivots, causes) -> interface -> SQLite -> couverture (GitHub, XposedOrNot, Maigret, ancres) -> santé des sites -> réglages/Dockerfile -> export/nom/RDAP.
 - Dev : Windows 11, PowerShell, à la racine du dépôt, venv local `.venv` (Python 3.13). Lancer via `.\.venv\Scripts\python.exe`.

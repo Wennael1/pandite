@@ -8,6 +8,7 @@ Testé sur un compte de test : nom affiché, niveau Local Guide et avis lus.
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import re
 
 _SEM = asyncio.Semaphore(1)
@@ -16,11 +17,7 @@ STOP_LINES = ("J'aime", "Partager", "Réponse du propriétaire", "Durée d'atten
 
 
 def available() -> bool:
-    try:
-        import playwright  # noqa: F401
-        return True
-    except ImportError:
-        return False
+    return importlib.util.find_spec("playwright") is not None
 
 
 def parse_review(label: str, stars: str | None, text: str) -> dict:

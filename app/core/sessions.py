@@ -27,7 +27,7 @@ SID_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")  # token_urlsafe(32) ; empêche tout
 
 # clés acceptées dans « Mes comptes » : nom -> (libellé, page où la créer).
 # Seulement les clés qu'un module utilise vraiment (github_email). Ajouter une clé ici en même temps
-# que le module qui s'en sert (VirusTotal, AbuseIPDB, GreyNoise : docs/tasks/18-modules-a-cle.md).
+# que le module qui s'en sert (VirusTotal, AbuseIPDB, GreyNoise : fiche 18 des notes internes).
 KEYS = {
     "github": ("Token GitHub", "https://github.com/settings/tokens?type=beta"),
 }

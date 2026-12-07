@@ -208,7 +208,7 @@ def vcard(entity: dict) -> dict:
     for p in props:
         if not isinstance(p, list) or len(p) < 4:
             continue
-        name, params, _type, value = p[0], p[1] or {}, p[2], p[3]
+        name, params, value = p[0], p[1] or {}, p[3]
         if name in ("fn", "org", "kind"):
             v = value[0] if isinstance(value, list) and value else value
             if isinstance(v, str) and v.strip():
