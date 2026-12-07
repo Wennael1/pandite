@@ -6,7 +6,7 @@ import httpx
 from app.core.domains import is_webmail
 from app.core.models import InputType, Query, Result
 from app.core.registry import module
-from app.modules.subdomains import CRTSH, _cached_json, crtsh_hosts
+from app.modules.subdomains import CRTSH, CRTSH_TIMEOUT, _cached_json, crtsh_hosts
 
 MAX_SUBDOMAINS = 300
 MAX_CERTS = 15
@@ -45,7 +45,8 @@ async def run(query: Query, client: httpx.AsyncClient) -> list[Result]:
     base = dict(module="crtsh", platform=f"crt.sh {domain}", domain="crt.sh",
                 url=f"https://crt.sh/?q=%25.{domain}")
     # même requête (et même cache) que le module subdomains : crt.sh limite les appels simultanés
-    rows, error = await _cached_json(client, "crtsh", CRTSH, {"q": f"%.{domain}", "output": "json"}, 65, retry=False)
+    rows, error = await _cached_json(client, "crtsh", CRTSH, {"q": f"%.{domain}", "output": "json"}, CRTSH_TIMEOUT,
+                                     retry=False)
     if error or not isinstance(rows, list):
         return [Result(**base, exists=None, error=error or "réponse inattendue de crt.sh")]
     return [Result(**base, exists=bool(rows), data=parse(rows, domain))]

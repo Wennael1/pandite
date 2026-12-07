@@ -29,6 +29,7 @@ from app.core.registry import module
 from app.modules.site_history import HOST_IP_SEP, subdomains as hostsearch_subdomains
 
 CRTSH = "https://crt.sh/"
+CRTSH_TIMEOUT = 65  # crt.sh est lent ; requête partagée avec le module crtsh
 HOST_RE = re.compile(r"^(?:\*\.)?([a-z0-9-]+\.)+[a-z0-9-]+$")
 CERTSPOTTER = "https://api.certspotter.com/v1/issuances"
 HEADERS = {"Accept": "application/json", "User-Agent": PANDITE_UA}
@@ -102,9 +103,10 @@ _inflight: dict[str, asyncio.Future] = {}
 
 
 async def _cached_json(client: httpx.AsyncClient, source: str, url: str, params: dict, timeout: float,
-                       retry: bool = True):
+                       retry: bool = True, wait: float | None = None):
     """JSON en cache 24 h. Rend (données, erreur). Sans `retry` : une seule tentative (crt.sh lent).
-    Deux appels simultanés à la même adresse (modules crtsh et subdomains) partagent une seule requête."""
+    Deux appels simultanés à la même adresse (modules crtsh et subdomains) partagent une seule requête ;
+    `wait` : attente maximale de CET appelant (la requête continue pour l'autre et remplit le cache)."""
     key = url + "?" + "&".join(f"{k}={v}" for k, v in params.items())
     cached = await store.cache_get(source, key)
     if cached is not None:
@@ -113,7 +115,10 @@ async def _cached_json(client: httpx.AsyncClient, source: str, url: str, params:
     if task is None:
         task = _inflight[key] = asyncio.ensure_future(_fetch_json(client, source, key, url, params, timeout, retry))
         task.add_done_callback(lambda _: _inflight.pop(key, None))
-    return await asyncio.shield(task)  # un appelant annulé n'annule pas la requête de l'autre
+    try:  # shield : un appelant annulé ou pressé n'annule pas la requête de l'autre
+        return await asyncio.wait_for(asyncio.shield(task), wait or timeout)
+    except asyncio.TimeoutError:
+        return None, f"{source} : délai dépassé"
 
 
 async def _fetch_json(client: httpx.AsyncClient, source: str, key: str, url: str, params: dict, timeout: float,
@@ -141,7 +146,9 @@ async def _fetch_json(client: httpx.AsyncClient, source: str, key: str, url: str
 
 async def gather_sources(client: httpx.AsyncClient, domain: str) -> tuple[dict[str, set[str]], list[str]]:
     crt, cs, hs = await asyncio.gather(
-        _cached_json(client, "crtsh", CRTSH, {"q": f"%.{domain}", "output": "json"}, 40, retry=False),
+        # même requête que le module crtsh (délai 65 s), mais on n'attend que 40 s : le reste sert au DNS
+        _cached_json(client, "crtsh", CRTSH, {"q": f"%.{domain}", "output": "json"}, CRTSH_TIMEOUT,
+                     retry=False, wait=40),
         _cached_json(client, "certspotter", CERTSPOTTER,
                      {"domain": domain, "include_subdomains": "true", "expand": "dns_names"}, 20),
         hostsearch_subdomains(client, domain),

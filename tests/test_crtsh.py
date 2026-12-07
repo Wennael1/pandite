@@ -46,6 +46,26 @@ def test_crtsh_and_subdomains_share_one_request(tmp_path, monkeypatch):
     assert mine[0].exists is True and mine[0].data["total_certs"] == 2
 
 
+def test_each_caller_waits_its_own_time(tmp_path, monkeypatch):
+    """subdomains (attente courte) abandonne ; crtsh (attente longue) reçoit quand même la réponse."""
+    from app.core import store
+    from app.modules import subdomains
+    monkeypatch.setattr(store, "DB_PATH", tmp_path / "pandite.db")
+
+    async def handler(request):
+        await asyncio.sleep(0.3)
+        return httpx.Response(200, json=ROWS)
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as c:
+            params = {"q": "%.example.com", "output": "json"}
+            short = subdomains._cached_json(c, "crtsh", subdomains.CRTSH, params, 5, retry=False, wait=0.05)
+            return await asyncio.gather(short, run(parse_input("example.com"), c))
+    (rows, err), mine = asyncio.run(go())
+    assert rows is None and "délai" in err
+    assert mine[0].exists is True and mine[0].data["total_certs"] == 2
+
+
 def test_unexpected_payload_is_unknown(tmp_path, monkeypatch):
     from app.core import store
     monkeypatch.setattr(store, "DB_PATH", tmp_path / "pandite.db")
