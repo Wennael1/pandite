@@ -14,10 +14,12 @@ EMAIL_RE = re.compile(rf"(?<![@\w.+-])([A-Za-z0-9._%+-]{{1,64}}){_AT}([A-Za-z0-9
                       re.I)
 # mot-clé entier suivi d'un séparateur : « Akamai » ou « aliasing » ne donnent pas de pseudo
 AKA_RE = re.compile(r"\b(?:a\.?k\.?a\.?|alias)(?:\s*[:\-]\s*|\s+)@?([A-Za-z0-9._-]{3,40})", re.I)
-# adresses génériques ou relais : jamais une personne
-ROLE_LOCALS = {"abuse", "noc", "hostmaster", "postmaster", "privacy", "noreply", "no-reply", "webmaster", "support"}
-RELAY_DOMAINS = ("contact.gandi.net", "domain-contact.org", "whoisprivacy", "withheldforprivacy", "example.com",
-                 "sentry.io", "wixpress.com")
+# adresses génériques ou relais : jamais une personne (liste unique, aussi utilisée par rdap)
+ROLE_LOCALS = {"abuse", "noc", "hostmaster", "postmaster", "privacy", "noreply", "no-reply", "webmaster",
+               "support", "domains", "domain", "dns", "admin", "tech", "registrar", "legal", "info", "contact"}
+RELAY_DOMAINS = ("contact.gandi.net", "domain-contact.org", "whoisprivacy", "withheldforprivacy", "privacyguardian",
+                 "domainsbyproxy", "contactprivacy", "proxy.dreamhost", "anonymised.email", "identity-protect",
+                 "whoisproxy", "protecteddomainservices", "privacy", "example.com", "sentry.io", "wixpress.com")
 
 
 def _norm_domain(d: str) -> str:

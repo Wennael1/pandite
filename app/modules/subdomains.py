@@ -23,15 +23,15 @@ import dns.resolver
 import httpx
 
 from app.core import store
-from app.core.http import get_with_retry
+from app.core.http import PANDITE_UA, get_with_retry
 from app.core.models import InputType, Query, Result
 from app.core.registry import module
-from app.modules.site_history import subdomains as hostsearch_subdomains
+from app.modules.site_history import HOST_IP_SEP, subdomains as hostsearch_subdomains
 
 CRTSH = "https://crt.sh/"
 HOST_RE = re.compile(r"^(?:\*\.)?([a-z0-9-]+\.)+[a-z0-9-]+$")
 CERTSPOTTER = "https://api.certspotter.com/v1/issuances"
-HEADERS = {"Accept": "application/json", "User-Agent": "pandite (recherche personnelle)"}
+HEADERS = {"Accept": "application/json", "User-Agent": PANDITE_UA}
 TTL = 24 * 3600
 MAX_RESOLVE = 80
 CONCURRENCY = 20
@@ -86,7 +86,7 @@ def parse_certspotter(rows: list[dict], domain: str) -> set[str]:
 
 def parse_hostsearch_lines(lines: list[str], domain: str) -> set[str]:
     """Lignes « hôte → ip » de site_history.subdomains -> hôtes."""
-    return {h for h in (x.split(" → ")[0].strip() for x in lines) if h.endswith("." + domain)}
+    return {h for h in (x.split(HOST_IP_SEP)[0].strip() for x in lines) if h.endswith("." + domain)}
 
 
 def pick(sources: dict[str, set[str]], domain: str, n: int = MAX_RESOLVE) -> list[str]:

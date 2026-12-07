@@ -10,9 +10,10 @@ import asyncio
 import httpx
 
 from app.core import store
+from app.core.http import PANDITE_UA
 
 CDX = "https://web.archive.org/cdx/search/cdx"
-HEADERS = {"User-Agent": "pandite (recherche personnelle)"}
+HEADERS = {"User-Agent": PANDITE_UA}
 _SEM = asyncio.Semaphore(4)
 TTL = 7 * 24 * 3600
 

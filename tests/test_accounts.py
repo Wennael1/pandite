@@ -2,7 +2,6 @@
 import asyncio
 import json
 import subprocess
-import sys
 
 import pytest
 from fastapi.testclient import TestClient

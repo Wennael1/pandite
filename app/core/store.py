@@ -150,8 +150,3 @@ def _history_delete(sid: str) -> None:
 async def history_delete(sid: str) -> None:
     """Droit à l'effacement : toutes les recherches de CE visiteur."""
     await run(_history_delete, sid)
-
-
-def connect() -> sqlite3.Connection:
-    """Accès direct pour app/core/health.py (même base)."""
-    return _connect()

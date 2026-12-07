@@ -27,16 +27,17 @@ from urllib.parse import urljoin
 import httpx
 
 from app.core import store
-from app.core.http import get_with_retry
+from app.core.http import PANDITE_UA, get_with_retry
 from app.core.icons import _is_public_host
 from app.core.models import InputType, Pivot, Query, Result
+from app.core.profile_text import RELAY_DOMAINS, ROLE_LOCALS
 from app.core.registry import module
 
 BOOTSTRAP = "https://data.iana.org/rdap/{kind}.json"
 FALLBACK_RDAP = "https://rdap.org/"
 AFNIC = "https://rdap.nic.fr/"
 AFNIC_TLDS = {"fr", "re", "pm", "tf", "wf", "yt"}
-HEADERS = {"Accept": "application/rdap+json, application/json", "User-Agent": "pandite (recherche personnelle)"}
+HEADERS = {"Accept": "application/rdap+json, application/json", "User-Agent": PANDITE_UA}
 BOOTSTRAP_TTL = 7 * 86400
 RECORD_TTL = 24 * 3600
 HOP_TIMEOUT = 12
@@ -49,11 +50,6 @@ MAX_NS = 13
 MASK_RE = re.compile(r"redacted|privacy|not disclosed|withheld|non-public|data protected|gdpr masked|"
                      r"statutory masking|private (person|registrant|registration)|whoisguard|domains by proxy|"
                      r"contact privacy|perfect privacy|identity protect|on behalf of", re.I)
-RELAY_DOMAINS = ("contact.gandi.net", "domain-contact.org", "whoisprivacy", "withheldforprivacy", "privacyguardian",
-                 "domainsbyproxy", "contactprivacy", "proxy.dreamhost", "anonymised.email", "identity-protect",
-                 "whoisproxy", "protecteddomainservices", "privacy")
-ROLE_LOCALS = {"abuse", "noc", "hostmaster", "postmaster", "privacy", "noreply", "no-reply", "webmaster",
-               "support", "domains", "domain", "dns", "admin", "tech", "registrar", "legal", "info", "contact"}
 ORG_RE = re.compile(r"\b(inc|llc|ltd|limited|gmbh|ag|sa|sas|sarl|sasu|eurl|sci|s\.a\.|corp|corporation|company|co\.|"
                     r"foundation|fondation|association|assoc|university|université|universite|institut|institute|"
                     r"ministère|ministere|ministry|government|gouvernement|bv|b\.v\.|nv|n\.v\.|plc|kg|oy|srl|"

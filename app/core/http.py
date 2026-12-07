@@ -12,6 +12,9 @@ import ssl
 
 import httpx
 
+# User-Agent des appels d'API publiques (identifie l'outil, pas l'utilisateur)
+PANDITE_UA = "pandite (recherche personnelle)"
+
 _installed = False
 SSL_CONTEXT: ssl.SSLContext | None = None
 

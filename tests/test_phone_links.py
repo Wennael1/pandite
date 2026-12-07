@@ -42,12 +42,12 @@ def test_premium_number_gets_sva_link():
 
 
 def test_example_numbers():
-    assert phone_info.is_example(_num("+33612345678"))  # exemple phonenumbers / formulaires
-    assert phone_info.is_example(_num("0199001234"))  # plage fiction ARCEP
-    assert phone_info.is_example(_num("0465710000"))
+    assert phone_info.example_reason(_num("+33612345678"))  # exemple phonenumbers / formulaires
+    assert phone_info.example_reason(_num("0199001234"))  # plage fiction ARCEP
+    assert phone_info.example_reason(_num("0465710000"))
     assert "fiction" in phone_info.example_reason(_num("0639981234"))  # hors plan +33, reconnu quand même
-    assert not phone_info.is_example(_num("0142764040"))
-    assert not phone_info.is_example(_num("+16502530000"))
+    assert phone_info.example_reason(_num("0142764040")) is None
+    assert phone_info.example_reason(_num("+16502530000")) is None
 
 
 def test_phone_info_alert_and_label():

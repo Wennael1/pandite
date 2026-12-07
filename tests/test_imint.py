@@ -53,7 +53,8 @@ def test_dhash_close_for_resized_copy():
         for y in range(200):
             img.putpixel((x, y), (x, y, (x * y) % 255))
     small = img.resize((120, 120))
-    assert imint.hamming(imint.dhash(img), imint.dhash(small)) <= 6
+    distance = bin(int(imint.dhash(img), 16) ^ int(imint.dhash(small), 16)).count("1")
+    assert distance <= 6
 
 
 def test_reverse_links_are_encoded():

@@ -4,10 +4,9 @@ import asyncio
 import httpx
 import pytest
 
-from app.core import names, store
+from app.core import store
 from app.core.inputs import parse_input
 from app.core.names import COMPOSE, EXACT, NON, PARTIEL, classify_keyword, name_match, normalize, score_candidate, split_name
-from app.modules import name_companies
 from app.modules.name_companies import extract, run
 
 
@@ -43,7 +42,7 @@ def test_score_candidate():
     assert score_candidate(EXACT) == (3, ["nom exact"])
     s, c = score_candidate(EXACT, keyword_hit=True, sources=2)
     assert s == 8 and "deux sources" in c
-    assert score_candidate(EXACT, keyword_hit=False, compose_prenom=True, account_age_days=3)[0] == -2
+    assert score_candidate(EXACT, keyword_hit=False) == (2, ["nom exact", "lieu différent"])
 
 
 def test_classify_keyword():

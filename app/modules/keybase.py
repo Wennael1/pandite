@@ -21,13 +21,13 @@ from urllib.parse import urlsplit
 import httpx
 
 from app.core import pgp, store
-from app.core.http import get_with_retry
+from app.core.http import PANDITE_UA, get_with_retry
 from app.core.models import InputType, Pivot, Query, Result
 from app.core.registry import module
 
 API = "https://keybase.io/_/api/1.0/user/lookup.json"
 FIELDS = "basics,profile,proofs_summary,public_keys"
-HEADERS = {"Accept": "application/json", "User-Agent": "pandite (recherche personnelle)"}
+HEADERS = {"Accept": "application/json", "User-Agent": PANDITE_UA}
 CACHE_TTL = 7 * 24 * 3600
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_]{2,16}$")
 PROOF_OK = 1

@@ -68,7 +68,7 @@ def test_direct_source_on_published_email_is_probable_not_confirmed():
 def test_two_hop_chain_and_9gag_parsing():
     from app.core.registry import ModuleSpec
     from app.modules.ninegag import parse_profile
-    page = 'x={\\"data\\":{\\"profile\\":{\\"userId\\":\\"1\\",\\"username\\":\\"nickc99\\",\\"fullName\\":\\"s\\",\\"about\\":\\"AKA Xx_EXEMPLE99_xX\\",\\"avatarUrl\\":\\"https:\/\/a\/default-avatar\/1.jpg\\"},'
+    page = 'x={\\"data\\":{\\"profile\\":{\\"userId\\":\\"1\\",\\"username\\":\\"nickc99\\",\\"fullName\\":\\"s\\",\\"about\\":\\"AKA Xx_EXEMPLE99_xX\\",\\"avatarUrl\\":\\"https:\\/\\/a\\/default-avatar\\/1.jpg\\"},'
     assert parse_profile(page)["about"] == "AKA Xx_EXEMPLE99_xX"
 
     async def user_mod(q, client):  # hop 1 : AKA ; hop 2 : email publié

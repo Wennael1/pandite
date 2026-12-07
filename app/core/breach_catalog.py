@@ -16,10 +16,10 @@ import re
 import httpx
 
 from app.core import store
-from app.core.http import get_with_retry
+from app.core.http import PANDITE_UA, get_with_retry
 
 URL = "https://haveibeenpwned.com/api/v3/breaches"
-HEADERS = {"User-Agent": "pandite (recherche personnelle)", "Accept": "application/json"}  # HIBP exige un User-Agent
+HEADERS = {"User-Agent": PANDITE_UA, "Accept": "application/json"}  # HIBP exige un User-Agent
 TTL = 7 * 24 * 3600
 
 

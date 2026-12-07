@@ -64,7 +64,7 @@ def test_old_history_and_expired_cache_are_purged(tmp_path, monkeypatch):
     asyncio.run(store.cache_set("m", "k", {"v": 1}, ttl=-1))
     store.purge()
     assert [h["query"] for h in asyncio.run(store.history_list("s"))] == ["recente"]
-    with store.connect() as con:
+    with store._connect() as con:
         assert con.execute("SELECT COUNT(*) FROM cache").fetchone()[0] == 0
 
 

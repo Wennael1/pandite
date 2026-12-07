@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from app.core.icons import UA
 from app.core.models import InputType, Query, Result
 from app.core.registry import module
 from app.core.tasks import run_bounded
@@ -40,7 +41,6 @@ TOP_SITES = [s for s in SITES if s["name"] in TOP]
 # sites dont la vérification teste seulement la disponibilité du pseudo (formulaire d'inscription), pas un profil
 AVAILABILITY_SITES = {"X", "Roblox"}
 
-UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36"
 # sans ces cookies, YouTube/Google renvoient la page de consentement RGPD au lieu du profil
 CONSENT_HOSTS = ("youtube.com", "google.com")
 CONSENT_COOKIE = "CONSENT=YES+1; SOCS=CAI"

@@ -23,6 +23,7 @@ from app.core import store
 from app.core.icons import UA, _is_public_host
 from app.core.models import InputType, Query, Result
 from app.core.registry import module
+from app.modules.site_history import page_title as title
 
 TTL = 12 * 3600
 MAX_PAGE = 600_000
@@ -84,7 +85,6 @@ BODY = [
     (r"ghost-(sdk|portal)", "Ghost"), (r"/typo3conf/|/typo3temp/", "TYPO3"),
 ]
 JQUERY_RE = re.compile(r"jquery[.-]?(\d+\.\d+(?:\.\d+)?)?(?:\.min)?\.js", re.I)
-TITLE_RE = re.compile(r"<title[^>]*>(.*?)</title>", re.S | re.I)
 GENERATOR_RE = re.compile(r"""<meta[^>]+name=["']generator["'][^>]*content=["']([^"']+)""", re.I)
 GENERATOR_RE2 = re.compile(r"""<meta[^>]+content=["']([^"']+)["'][^>]*name=["']generator["']""", re.I)
 TRACKING_RE = re.compile(r"\b(UA-\d{4,10}-\d{1,4}|G-[A-Z0-9]{6,12}|GTM-[A-Z0-9]{4,9}|AW-\d{6,12}|ca-pub-\d{10,20})\b")
@@ -160,11 +160,6 @@ def body_tech(page: str) -> list[str]:
 def generator(page: str) -> str | None:
     m = GENERATOR_RE.search(page) or GENERATOR_RE2.search(page)
     return htmllib.unescape(m.group(1)).strip()[:120] if m else None
-
-
-def title(page: str) -> str | None:
-    m = TITLE_RE.search(page)
-    return " ".join(htmllib.unescape(m.group(1)).split())[:150] or None if m else None
 
 
 def tracking_ids(page: str) -> list[str]:

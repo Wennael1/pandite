@@ -67,10 +67,6 @@ def example_reason(num: phonenumbers.PhoneNumber) -> str | None:
     return None
 
 
-def is_example(num: phonenumbers.PhoneNumber) -> bool:
-    return example_reason(num) is not None
-
-
 @module(name="phone_info", inputs={InputType.PHONE}, timeout=5,
         description="Infos hors ligne : opérateur d'origine, type de ligne, zone, fuseaux, numéro d'exemple")
 async def run(query: Query, client: httpx.AsyncClient) -> list[Result]:
