@@ -22,11 +22,13 @@ import ipaddress
 import re
 from datetime import datetime, timezone
 from typing import Any
+from urllib.parse import urljoin
 
 import httpx
 
 from app.core import store
 from app.core.http import get_with_retry
+from app.core.icons import _is_public_host
 from app.core.models import InputType, Pivot, Query, Result
 from app.core.registry import module
 
@@ -171,13 +173,24 @@ def _pick_https(urls: list[str]) -> str:
 
 
 # --- RDAP ---
-async def _rdap_get(client: httpx.AsyncClient, url: str) -> tuple[int, dict | None]:
-    """(statut, JSON) en cache 24 h ; statut 0 = injoignable."""
+async def _rdap_get(client: httpx.AsyncClient, url: str, untrusted: bool = False) -> tuple[int, dict | None]:
+    """(statut, JSON) en cache 24 h ; statut 0 = injoignable.
+    `untrusted` : adresse donnée par une réponse tierce (registrar) : chaque saut doit viser un hôte public."""
     cached = await store.cache_get("rdap", url)
     if cached is not None:
         return cached["status"], cached["data"]
+    target = url
     try:
-        r = await get_with_retry(client, url, timeout=HOP_TIMEOUT, headers=HEADERS, follow_redirects=True)
+        for _ in range(5):
+            if untrusted and not await _is_public_host(httpx.URL(target).host):
+                return 0, None
+            r = await get_with_retry(client, target, timeout=HOP_TIMEOUT, headers=HEADERS,
+                                     follow_redirects=not untrusted)
+            if not (untrusted and r.is_redirect and "location" in r.headers):
+                break
+            target = urljoin(target, r.headers["location"])
+        else:
+            return 0, None
     except httpx.HTTPError:
         return 0, None
     data = None
@@ -578,7 +591,7 @@ async def _domain(domain: str, client: httpx.AsyncClient) -> Result:
             if status == 200 and registry:
                 registrar = None
                 if hop := related_registrar_url(registry, cand):
-                    st2, registrar = await _rdap_get(client, hop)
+                    st2, registrar = await _rdap_get(client, hop, untrusted=True)
                     registrar = registrar if st2 == 200 else None
                 registry.setdefault("ldhName", cand)
                 data, pivots = parse_domain(registry, registrar)

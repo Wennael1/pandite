@@ -20,7 +20,9 @@ def _env(session: Session) -> dict[str, str]:
     """GHunt range sa session dans le dossier personnel : on lui donne celui du visiteur."""
     home = str(session.ghunt_home.resolve())
     session.ghunt_home.mkdir(parents=True, exist_ok=True)
-    return {**os.environ, "HOME": home, "USERPROFILE": home, "PYTHONIOENCODING": "utf-8",
+    # le mot de passe d'accès au serveur ne regarde pas GHunt
+    env = {k: v for k, v in os.environ.items() if k != "PANDITE_PASSWORD"}
+    return {**env, "HOME": home, "USERPROFILE": home, "PYTHONIOENCODING": "utf-8",
             "PYTHONUTF8": "1", "NO_COLOR": "1", "TERM": "dumb"}
 
 

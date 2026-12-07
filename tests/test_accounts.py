@@ -100,3 +100,11 @@ def test_parse_maps_review_block():
     r = parse_review("Musée d'exemple", "5\xa0étoiles", text)
     assert r == {"place": "Musée d'exemple", "address": "1 rue de l'Exemple, 75000 Paris, France", "stars": 5,
                  "when": "il y a un an", "text": "Belle visite, à refaire."}
+
+
+def test_ghunt_env_hides_access_password(tmp_path, monkeypatch):
+    from app.core.sessions import Session
+    monkeypatch.setattr("app.core.sessions.DATA_DIR", tmp_path)
+    monkeypatch.setenv("PANDITE_PASSWORD", "secret")
+    env = ghunt_core._env(Session("a" * 43))
+    assert "PANDITE_PASSWORD" not in env and env["HOME"]
