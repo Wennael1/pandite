@@ -6,7 +6,7 @@ PANDITE est un outil d'**OSINT** (renseignement en sources ouvertes) à héberge
 
 Le nom vient des types d'entrée : **P**seudo, **A**uto (détection du type), **N**om, **D**omaine, **I**mage, **T**éléphone, **E**mail.
 
-> ⚖️ **Usage légal uniquement** : recherche sur soi-même, sur des personnes qui ont donné leur accord, CTF et TP d'OSINT. Voir [Cadre légal](#cadre-légal).
+> **Usage légal uniquement** : recherche sur soi-même, sur des personnes qui ont donné leur accord, CTF et TP d'OSINT. Voir [Cadre légal](#cadre-légal).
 
 ## Aperçu
 
@@ -15,9 +15,13 @@ Le nom vient des types d'entrée : **P**seudo, **A**uto (détection du type), **
   <img src="docs/images/accueil-clair.png" alt="Page d'accueil de PANDITE : champ de recherche avec détection automatique du type d'entrée" width="800">
 </picture>
 
-Résultats d'une recherche sur le domaine `example.com` (DNS, certificats, sous-domaines, graphe des pivots) :
+Résultats d'une recherche de pseudo (personne fictive, données inventées) : fiche, graphe des pivots, comptes classés par niveau de confiance.
 
-<img src="docs/images/resultats.png" alt="Résultats d'une recherche sur example.com" width="800">
+<img src="docs/images/resultats.png" alt="Résultats d'une recherche sur le pseudo fictif corvid42 : fiche, graphe des pivots et cartes des comptes" width="800">
+
+Le rapport d'investigation tiré du dossier, en aperçu avant téléchargement :
+
+<img src="docs/images/rapport.png" alt="Aperçu du rapport d'investigation : synthèse exécutive, périmètre et méthode, faits établis" width="800">
 
 <details>
 <summary>Autres écrans : accord sur les conditions, « Mes comptes »</summary>
@@ -26,7 +30,7 @@ Résultats d'une recherche sur le domaine `example.com` (DNS, certificats, sous-
 
 <img src="docs/images/accord.png" alt="Fenêtre d'accord sur les conditions d'utilisation, affichée avant toute recherche" width="800">
 
-<img src="docs/images/comptes.png" alt="Page « Mes comptes » : connexion facultative d'un compte Google pour GHunt" width="800">
+<img src="docs/images/comptes.png" alt="Page « Mes comptes » : connexion facultative d'un compte Google pour GHunt et d'un token GitHub, avec ce que chacun apporte" width="800">
 
 </details>
 
@@ -39,7 +43,8 @@ Résultats d'une recherche sur le domaine `example.com` (DNS, certificats, sous-
 - **Domaine / IP** : DNS et MX, RDAP/WHOIS, certificats (crt.sh), sous-domaines, empreinte web, historique du site, contacts (`security.txt`).
 - **Image (IMINT / GEOINT)** : métadonnées EXIF, position GPS → adresse, liens de cartes, recherche inversée (Google Lens, Yandex, Bing, TinEye). Rien n'est enregistré.
 - **Moins de faux positifs** : un compte n'est « confirmé » que s'il est relié par une preuve (même email, preuve signée, lien croisé…). Les règles sont décrites dans [`app/core/investigation.py`](app/core/investigation.py).
-- **Interface web** en français : fiche de la personne, onglets par niveau de confiance, historique, export.
+- **Rapport d'investigation** : synthèse, périmètre et méthode, faits établis avec chronologie, hypothèses à confirmer, recommandations, journal des sources (date de consultation et lien vers les archives web). Aperçu dans le navigateur, téléchargement en PDF ou en Markdown.
+- **Interface web** en français : fiche de la personne, graphe des pivots, onglets par niveau de confiance, historique, export JSON.
 - **Modulaire** : un module = un fichier dans [`app/modules/`](app/modules/).
 
 ## Démarrage rapide
@@ -70,13 +75,20 @@ L'outil n'écoute que sur votre machine (`127.0.0.1`) : il n'est pas accessible 
    - **Confirmés** : comptes reliés à la cible par une preuve (même email, lien croisé, même avatar…). La raison est indiquée sur chaque carte.
    - **Possibles** : un compte existe sous ce nom, mais rien ne prouve qu'il s'agit de la même personne.
    - **Infos** : DNS, opérateur, fuites connues (noms seulement), etc. **Pistes** : liens de recherche à ouvrir vous-même.
-   - **Non trouvés** et **Sans réponse** : sites qui n'ont pas le compte, ou qui n'ont pas répondu (blocage, délai).
+   - **Non trouvés** : sites qui n'ont pas le compte. Les sites qui n'ont pas répondu (blocage, délai) sont regroupés en bas de l'onglet **Tous**, sous « Sans réponse ».
    - Le **graphe** montre comment la recherche est passée d'une piste à l'autre (pivots).
 4. **Aller plus loin** :
    - **Mode avancé pour les pseudos** : environ 690 sites au lieu des principaux, plus lent.
    - **Historique** : réaffiche une recherche précédente de l'analyse en cours. **Nouvelle analyse** repart d'une page blanche.
-   - Cochez des cartes puis **Rapport** : le dossier rassemble tout ce qui est coché, sur toutes vos recherches, et s'imprime en PDF. Le bouton **JSON** télécharge les résultats bruts.
-5. **Mes comptes** (en haut à droite) : facultatif. Connecter un compte Google (de préférence créé pour l'occasion) active GHunt pour les adresses Gmail ; des clés gratuites (GitHub…) enrichissent certains modules. C'est aussi là que se trouve **Effacer toutes mes données**.
+   - Le bouton **JSON** télécharge les résultats bruts.
+5. **Faire un rapport** :
+   - Cochez les cartes à garder. Le dossier rassemble tout ce qui est coché, sur toutes vos recherches, et reste dans le navigateur d'une visite à l'autre.
+   - Le bouton **Rapport** de la barre du haut ouvre ce dossier à tout moment, sans relancer de recherche. Pour chaque ligne, vous fixez le niveau de confiance et la preuve du lien ; la synthèse et l'analyse sont pré-remplies et modifiables.
+   - **Aperçu** ouvre le rapport dans un onglet ; **Télécharger le PDF** le génère sur le serveur (Chromium, hors ligne) ; **Markdown** donne un fichier `.md` à retoucher.
+6. **Mes comptes** (en haut à droite) : facultatif, chaque connexion y est expliquée.
+   - **Google** (GHunt) : dit si un email cache un compte Google et lit son profil public (identifiant, nom, photo, avis Maps, agenda public). Utilisez un compte créé pour l'occasion : le jeton donne accès à presque tout le compte.
+   - **Token GitHub** : relève la limite de recherche d'un compte GitHub par email (10 recherches par minute pour tout le serveur sans token, 30 par minute pour vous avec).
+   - C'est aussi là que se trouve **Effacer toutes mes données**.
 
 ## Installation manuelle
 
@@ -119,7 +131,7 @@ Dans `.env` :
 - `PANDITE_PASSWORD` : mot de passe demandé par le navigateur (le nom d'utilisateur est libre). **Indispensable** dès que l'outil est ouvert au réseau, sinon n'importe quel appareil connecté peut lancer des recherches. Il circule en clair sur le réseau local (HTTP) : ne réutilisez pas un mot de passe important.
 - `PANDITE_HISTORY_DAYS` : durée de conservation de l'historique (30 jours par défaut).
 
-L'image contient Chromium (avis Google Maps) et GHunt dans son propre Python 3.12. Les données (historique, sessions, cache) sont dans le volume Docker `pandite-data`.
+L'image contient Chromium (avis Google Maps, rapports PDF) et GHunt dans son propre Python 3.12. Les données (historique, sessions, cache) sont dans le volume Docker `pandite-data`.
 
 ## Tests
 
