@@ -6,7 +6,7 @@ Requêtes envoyées (toutes publiques et standard, aucune exploration de chemins
   (sinon /sitemap.xml) : fichiers faits pour être lus par des robots.
 
 On en tire : serveur, technologies (en-têtes, cookies, meta generator, scripts connus), WAF / CDN,
-en-têtes de sécurité présents ou absents, chaîne de redirections, titre, identifiants de suivi
+chaîne de redirections, titre, identifiants de suivi
 (Google Analytics / Tag Manager : pivot vers d'autres sites du même propriétaire).
 Les chemins listés dans robots.txt sont seulement affichés, jamais visités.
 Protection SSRF : chaque hôte (et chaque redirection) doit résoudre vers des IP publiques.
@@ -30,12 +30,6 @@ MAX_TEXT = 200_000
 MAX_LIST = 40
 BROWSER = {"User-Agent": UA, "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
            "Accept-Language": "fr-FR,fr;q=0.9,en;q=0.8"}
-
-SECURITY_HEADERS = {
-    "strict-transport-security": "HSTS", "content-security-policy": "CSP", "x-frame-options": "X-Frame-Options",
-    "x-content-type-options": "X-Content-Type-Options", "referrer-policy": "Referrer-Policy",
-    "permissions-policy": "Permissions-Policy", "cross-origin-opener-policy": "COOP",
-}
 
 # (nom d'en-tête, fragment de valeur ou "" pour toute valeur, WAF / CDN)
 WAF_HEADERS = [
@@ -177,18 +171,6 @@ def tracking_ids(page: str) -> list[str]:
     return list(dict.fromkeys(TRACKING_RE.findall(page)))[:MAX_LIST]
 
 
-def security_headers(headers: httpx.Headers, https: bool) -> tuple[list[str], list[str]]:
-    present, missing = [], []
-    for h, label in SECURITY_HEADERS.items():
-        if h == "strict-transport-security" and not https:
-            missing.append(label + " (site en http)")
-        elif headers.get(h):
-            present.append(label)
-        else:
-            missing.append(label)
-    return present, missing
-
-
 def parse_robots(text: str) -> dict:
     disallow, allow, sitemaps = [], [], []
     for line in text.splitlines():
@@ -270,7 +252,6 @@ def analyze_page(chain: list[str], r: httpx.Response, raw: bytes) -> dict:
     gen = generator(page)
     if gen:
         tech.insert(0, gen)
-    present, missing = security_headers(r.headers, final.startswith("https://"))
     data: dict = {"url_finale": final, "http_status": r.status_code}
     if len(chain) > 1:
         data["redirections"] = chain
@@ -286,8 +267,6 @@ def analyze_page(chain: list[str], r: httpx.Response, raw: bytes) -> dict:
         data["waf_cdn"] = waf_cdn(r.headers)
     if cookies:
         data["cookies"] = cookies[:MAX_LIST]
-    data["entetes_securite_presents"] = present
-    data["entetes_securite_absents"] = missing
     ids = tracking_ids(page)
     if ids:
         data["identifiants_de_suivi"] = ids
@@ -336,7 +315,7 @@ async def fingerprint(client: httpx.AsyncClient, domain: str) -> dict | None:
 
 
 @module(name="web_fingerprint", inputs={InputType.DOMAIN}, timeout=45,
-        description="Empreinte du site : serveur, technologies, WAF/CDN, en-têtes de sécurité, robots.txt, security.txt, sitemap")
+        description="Empreinte du site : serveur, technologies, WAF/CDN, robots.txt, security.txt, sitemap")
 async def run(query: Query, client: httpx.AsyncClient) -> list[Result]:
     domain = query.value
     base = dict(module="web_fingerprint", platform=f"Site web {domain}", category="info", domain=domain,

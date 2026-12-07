@@ -761,9 +761,7 @@ const FIELD_LABEL = {
   type: "Type", virtuel: "Numéro virtuel / d'application", donnees_du: "Données ARCEP du", donnees_perimees: "Données périmées",
   // recon de domaine
   actifs: "Sous-domaines actifs", morts: "Sous-domaines morts", sensibles: "Sous-domaines sensibles",
-  non_resolus: "Non résolus", wildcard: "Wildcard DNS", takeover: "Candidats au takeover",
-  services_tiers: "Services tiers (CNAME)", server: "Serveur", waf_cdn: "WAF / CDN",
-  en_tetes_securite: "En-têtes de sécurité", en_tetes_manquants: "En-têtes de sécurité manquants",
+  non_resolus: "Non résolus", wildcard: "Wildcard DNS", server: "Serveur", waf_cdn: "WAF / CDN",
   redirections: "Redirections", title: "Titre", robots: "robots.txt", security_txt: "security.txt", sitemap: "Sitemap",
   // email / pseudo / nom
   fingerprint: "Empreinte", created: "Créée le", uids: "Identités de la clé", revoked: "Révoquée",

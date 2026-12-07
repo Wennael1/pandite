@@ -1,4 +1,4 @@
-"""Sous-domaines : fusion des sources, résolution, wildcard, sensibles, takeover (hors ligne, DNS simulé)."""
+"""Sous-domaines : fusion des sources, résolution, wildcard, sensibles (hors ligne, DNS simulé)."""
 import asyncio
 
 import dns.resolver
@@ -20,14 +20,6 @@ def test_sensitive_tags_on_own_part_only():
     assert sd.sensitive_tags("www.ex.com", "ex.com") == []
     assert sd.sensitive_tags("shop.admin.ex.com", "ex.com") == ["admin"]
     assert sd.sensitive_tags("devops.ex.com", "ex.com") == []  # mot entier seulement
-
-
-def test_third_party_services():
-    assert sd.third_party("foo.github.io.") == "GitHub Pages"
-    assert sd.third_party("x.herokuapp.com") == "Heroku"
-    assert sd.third_party("b.s3.amazonaws.com") == "Amazon S3"
-    assert sd.third_party("site.azurewebsites.net") == "Azure App Service"
-    assert sd.third_party("lb.example.net") is None and sd.third_party(None) is None
 
 
 def test_parsers_keep_only_domain_hosts():
@@ -81,16 +73,15 @@ class FakeResolver:
         raise dns.resolver.NoAnswer
 
 
-def test_resolve_host_alive_dead_and_dangling():
+def test_resolve_host_alive_and_dead():
     r = FakeResolver(a={("www.ex.com", "A"): ["1.2.3.4"], ("ex.github.io", "A"): ["5.6.7.8"]},
                      cname={"blog.ex.com": "ex.github.io", "old.ex.com": "gone.herokuapp.com"},
                      nx={"dead.ex.com", "gone.herokuapp.com"})
     run = lambda h: asyncio.run(sd.resolve_host(h, r))
-    assert run("www.ex.com") == {"host": "www.ex.com", "status": "actif", "ips": ["1.2.3.4"], "cname": None, "dangling": False}
+    assert run("www.ex.com") == {"host": "www.ex.com", "status": "actif", "ips": ["1.2.3.4"], "cname": None}
     assert run("blog.ex.com")["cname"] == "ex.github.io"
-    assert run("dead.ex.com")["status"] == "mort" and not run("dead.ex.com")["dangling"]
-    old = run("old.ex.com")
-    assert old["status"] == "mort" and old["dangling"] and old["cname"] == "gone.herokuapp.com"
+    assert run("dead.ex.com")["status"] == "mort"
+    assert run("old.ex.com")["status"] == "mort"
 
 
 def test_wildcard_detection():
@@ -98,7 +89,7 @@ def test_wildcard_detection():
     assert asyncio.run(sd.wildcard_ips("ex.com", FakeResolver(nx={"x"}))) == []
 
 
-def test_run_merges_sources_and_flags_takeover(monkeypatch):
+def test_run_merges_sources(monkeypatch):
     def handler(req):
         if req.url.host == "crt.sh":
             return httpx.Response(200, json=[{"name_value": "www.ex.com\nold.ex.com"}])
@@ -116,7 +107,7 @@ def test_run_merges_sources_and_flags_takeover(monkeypatch):
     async def go():
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as c:
             return await sd.run(parse_input("ex.com"), c)
-    main, tk = asyncio.run(go())
+    [main] = asyncio.run(go())
     d = main.data
     assert main.exists is True and main.category == "info"
     assert d["count"] == 3 and d["sources"] == {"crt.sh": 2, "Cert Spotter": 2}
@@ -124,7 +115,7 @@ def test_run_merges_sources_and_flags_takeover(monkeypatch):
     assert "dev.ex.com → 9.9.9.9 [wildcard]" in d["actifs"] and d["wildcard"] == ["9.9.9.9"]
     assert d["sensibles"] == ["dev.ex.com [dev] actif", "old.ex.com [old] mort"]
     assert any("HackerTarget" in e for e in d["sources_en_echec"])
-    assert tk.platform.startswith("Subdomain takeover") and "old.ex.com → gone.herokuapp.com (Heroku)" in tk.data["candidats"][0]
+    assert "takeover_candidats" not in d  # aucune vérification de takeover (CLAUDE.md)
 
 
 def test_run_all_sources_down_is_unknown(monkeypatch):

@@ -30,9 +30,6 @@ def test_header_cookie_body_detection():
     names = wf.cookie_names(h.get_list("set-cookie"))
     assert names == ["PHPSESSID", "__cf_bm"] and wf.cookie_tech(names) == ["PHP", "Cloudflare"]
     assert wf.cookie_tech(["SESS0123456789abcdef0123456789abcdef", "session"]) == ["Drupal"]
-    present, missing = wf.security_headers(h, https=True)
-    assert present == ["HSTS"] and "CSP" in missing and "X-Frame-Options" in missing
-    assert "HSTS (site en http)" in wf.security_headers(h, https=False)[1]
     body = wf.body_tech(PAGE)
     assert "WordPress" in body and "jQuery 3.6.0" in body and "Google Analytics" in body
     assert wf.generator(PAGE) == "WordPress 6.4.2" and wf.title(PAGE) == "Ma Boutique & Co"
@@ -85,7 +82,7 @@ def test_run_follows_redirects_and_reads_standard_files(monkeypatch):
     assert d["titre"] == "Ma Boutique & Co" and d["technologies"][0] == "WordPress 6.4.2" and "Apache" in d["technologies"]
     assert d["robots_txt"]["disallow"] == ["/private/"] and d["security_txt"]["contact"] == ["https://ex.com/report"]
     assert d["sitemap"] == {"url": "https://www.ex.com/s.xml", "entrees": 1, "exemples": ["https://www.ex.com/a"]}
-    assert "X-Frame-Options" in d["entetes_securite_presents"]
+    assert "entetes_securite_absents" not in d  # pas d'audit HTTP (CLAUDE.md)
     # aucun chemin du robots.txt n'est visité
     assert not any("/private/" in u for u in seen)
 
@@ -118,4 +115,4 @@ def test_live_python_org():
         async with httpx.AsyncClient() as c:
             return await wf.run(parse_input("python.org"), c)
     d = asyncio.run(go())[0].data
-    assert d["url_finale"].startswith("https://www.python.org") and "HSTS" in d["entetes_securite_presents"]
+    assert d["url_finale"].startswith("https://www.python.org")
