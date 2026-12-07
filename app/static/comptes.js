@@ -31,6 +31,7 @@ function renderKeys(acc) {
     const f = tpl.content.firstElementChild.cloneNode(true);
     f.querySelector(".k-name").textContent = k.label;
     f.querySelector(".k-help").href = k.help_url;
+    f.querySelector(".k-why").textContent = k.why;
     const input = f.querySelector("input");
     input.placeholder = k.set ? "•••••••• (enregistrée)" : "collez la clé";
     const del = f.querySelector(".k-del");

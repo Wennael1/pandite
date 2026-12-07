@@ -300,7 +300,8 @@ async def account(request: Request):
     return {
         "google": s.google(),
         "ghunt_available": ghunt.available(),
-        "keys": [{"name": n, "label": label, "help_url": url, "set": n in keys} for n, (label, url) in KEYS.items()],
+        "keys": [{"name": n, "label": label, "help_url": url, "why": why, "set": n in keys}
+                 for n, (label, url, why) in KEYS.items()],
     }
 
 

@@ -25,11 +25,14 @@ from app.core.config import DATA_DIR, TERMS_VERSION
 COOKIE = "pandite_sid"
 SID_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")  # token_urlsafe(32) ; empêche toute sortie du dossier
 
-# clés acceptées dans « Mes comptes » : nom -> (libellé, page où la créer).
+# clés acceptées dans « Mes comptes » : nom -> (libellé, page où la créer, ce qu'elle apporte).
 # Seulement les clés qu'un module utilise vraiment (github_email). Ajouter une clé ici en même temps
 # que le module qui s'en sert (VirusTotal, AbuseIPDB, GreyNoise : fiche 18 des notes internes).
 KEYS = {
-    "github": ("Token GitHub", "https://github.com/settings/tokens?type=beta"),
+    "github": ("Token GitHub", "https://github.com/settings/tokens?type=beta",
+               "Retrouver le compte GitHub d'un email via ses commits publics marche sans token, mais GitHub limite "
+               "alors tout le serveur à 10 recherches par minute. Avec votre token : 30 par minute, rien que pour vous. "
+               "Donnez-lui le minimum de droits : la recherche ne lit que des commits publics."),
 }
 
 

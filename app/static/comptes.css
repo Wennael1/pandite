@@ -32,6 +32,7 @@
 .key-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
   padding: 16px 0 0; margin-top: 16px; border-top: 1px solid var(--line); }
 .key-label a { font-size: 13px; color: var(--text-2); margin-left: 8px; }
+.key-row .k-why { flex-basis: 100%; margin: 0; font-size: 13px; }
 .key-input { display: flex; gap: 8px; flex: 1 1 320px; justify-content: flex-end; }
 .key-input .field { flex: 1; min-width: 0; font-family: var(--mono); font-size: 13px; }
 

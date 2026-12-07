@@ -34,7 +34,9 @@
         <h2>Google <span class="muted">(GHunt)</span></h2>
         <span class="status unknown" id="g-status">…</span>
       </div>
-      <p class="muted">À partir d'un email : identifiant Google (Gaia ID), photo de profil, avis Google Maps, agenda public, services utilisés.</p>
+      <p class="muted">Connecter un compte Google permet de savoir si un email cache un compte Google et d'en lire le profil public :
+        identifiant (Gaia ID), nom, photo, avis Google Maps, agenda public, Play Games. Un compte trouvé ainsi est confirmé d'office.
+        Sans connexion, ce module ne fait rien.</p>
 
       <div id="g-connected" hidden>
         <p>Connecté en tant que <b id="g-who"></b>.</p>
@@ -83,7 +85,7 @@
     <!-- ===== Clés d'API ===== -->
     <section class="acc-card" id="keys">
       <div class="acc-head"><h2>Clés de services</h2></div>
-      <p class="muted">Facultatives. Sans clé, le module concerné affiche « clé requise ». Les clés ne sont jamais réaffichées.</p>
+      <p class="muted">Facultatives : elles lèvent les limites des services gratuits. Les clés ne sont jamais réaffichées.</p>
       <div id="key-list"></div>
     </section>
 
@@ -101,6 +103,7 @@
   <template id="key-tpl">
     <form class="key-row">
       <div class="key-label"><b class="k-name"></b> <a class="k-help" target="_blank" rel="noopener">créer un compte ou une clé</a></div>
+      <p class="muted k-why"></p>
       <div class="key-input">
         <input class="field" type="password" autocomplete="off" spellcheck="false" aria-label="Clé">
         <button class="btn primary" type="submit">Enregistrer</button>
