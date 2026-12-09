@@ -12,12 +12,13 @@ from pathlib import Path
 
 import httpx
 from anyio import CancelScope
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from app.auth_routes import router as auth_router
+from app.persona_routes import router as persona_router
 from app.core import access, auth, config, ghunt, imint, report_pdf, store
 from app.core.http import install_shared_ssl_context
 from app.core.icons import get_icon, purge_icons
@@ -151,6 +152,9 @@ def require_terms(request: Request) -> None:
                                                     "acceptez-les sur la page d'accueil avant toute recherche")
 
 
+app.include_router(persona_router, dependencies=[Depends(require_terms)])
+
+
 def _prepare(req: SearchRequest):
     try:
         query = parse_input(req.query, req.type)
@@ -168,6 +172,11 @@ async def index():
 @app.get("/outils", include_in_schema=False)
 async def tools_page():
     return FileResponse(STATIC / "outils.html")
+
+
+@app.get("/personas", include_in_schema=False)
+async def personas_page():
+    return FileResponse(STATIC / "personas.html")
 
 
 @app.get("/api/tools")
@@ -345,7 +354,7 @@ async def accept_terms(request: Request):
 
 @app.delete("/api/me")
 async def erase_me(request: Request):
-    """Droit à l'effacement : historique, clés, session Google et accord de CE navigateur."""
+    """Droit à l'effacement : historique, personas, clés, session Google et accord de CE navigateur."""
     session: Session = request.state.session
     await store.session_delete(session.sid)
     session.erase()

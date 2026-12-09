@@ -17,6 +17,7 @@ import os
 import sqlite3
 import threading
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -49,6 +50,10 @@ CREATE TABLE IF NOT EXISTS site_health_samples (
 CREATE INDEX IF NOT EXISTS site_health_samples_collected ON site_health_samples (collected);
 CREATE TABLE IF NOT EXISTS history (id INTEGER PRIMARY KEY AUTOINCREMENT, sid TEXT, query TEXT, type TEXT,
                                     started_at REAL, duration REAL, summary_json TEXT);
+CREATE TABLE IF NOT EXISTS personas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, sid TEXT NOT NULL, profile_json TEXT NOT NULL,
+    objective TEXT NOT NULL, investigation TEXT NOT NULL, end_date TEXT NOT NULL, journal_json TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS personas_sid ON personas (sid);
 """
 
 
@@ -84,11 +89,13 @@ def init() -> None:
 
 
 def purge(now: float | None = None) -> None:
-    """Supprime l'historique ancien, le cache et les données de connexion expirées."""
+    """Supprime l'historique ancien, les personas, le cache et les connexions expirées."""
     now = time.time() if now is None else now
     with _connect() as con:
         con.execute("DELETE FROM site_health_samples WHERE collected < ?", (now - SITE_HEALTH_DAYS * 86400,))
         con.execute("DELETE FROM history WHERE started_at < ?", (now - HISTORY_DAYS * 86400,))
+        # La date de fin est incluse, jusqu'à la fin de la journée UTC.
+        con.execute("DELETE FROM personas WHERE unixepoch(end_date) + 86400 < ?", (now - HISTORY_DAYS * 86400,))
         con.execute("DELETE FROM cache WHERE expires_at < ?", (now,))
         con.execute("DELETE FROM access_sessions WHERE expires_at <= ?", (now,))
         con.execute("DELETE FROM access_failures WHERE expires_at <= ?", (now,))
@@ -230,9 +237,83 @@ async def history_list(sid: str, limit: int = 50) -> list[dict]:
     return await run(_history_list, sid, limit)
 
 
+# --- personas ---
+_PERSONA_COLUMNS = "id, profile_json, objective, investigation, end_date, journal_json"
+_JOURNAL_ENTRY = "json_object('at', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'action', ?)"
+
+
+def _persona(row: tuple) -> dict:
+    id_, profile, objective, investigation, end_date, journal = row
+    return {"id": id_, "profile": json.loads(profile), "objective": objective, "investigation": investigation,
+            "end_date": end_date, "expired": end_date < datetime.now(timezone.utc).date().isoformat(),
+            "journal": json.loads(journal)}
+
+
+def _personas_list(sid: str) -> list[dict]:
+    with _connect() as con:
+        rows = con.execute(f"SELECT {_PERSONA_COLUMNS} FROM personas WHERE sid=? ORDER BY id DESC", (sid,)).fetchall()
+    return [_persona(row) for row in rows]
+
+
+async def personas_list(sid: str) -> list[dict]:
+    return await run(_personas_list, sid)
+
+
+def _persona_get(sid: str, id_: int) -> dict | None:
+    with _connect() as con:
+        row = con.execute(f"SELECT {_PERSONA_COLUMNS} FROM personas WHERE sid=? AND id=?", (sid, id_)).fetchone()
+    return _persona(row) if row else None
+
+
+async def persona_get(sid: str, id_: int) -> dict | None:
+    return await run(_persona_get, sid, id_)
+
+
+def _persona_add(sid: str, profile: dict, objective: str, investigation: str, end_date: str) -> dict:
+    with _connect() as con:
+        row = con.execute(f"""
+            INSERT INTO personas (sid, profile_json, objective, investigation, end_date, journal_json)
+            VALUES (?, ?, ?, ?, ?, json_array({_JOURNAL_ENTRY}))
+            RETURNING {_PERSONA_COLUMNS}
+        """, (sid, json.dumps(profile), objective, investigation, end_date, "Persona créé")).fetchone()
+    return _persona(row)
+
+
+async def persona_add(sid: str, profile: dict, objective: str, investigation: str, end_date: str) -> dict:
+    return await _write(_persona_add, sid, profile, objective, investigation, end_date)
+
+
+def _persona_update(sid: str, id_: int, action: str, tracking: tuple[str, str, str] | None) -> dict | None:
+    fields = "objective=?, investigation=?, end_date=?, " if tracking is not None else ""
+    with _connect() as con:
+        row = con.execute(f"""
+            UPDATE personas SET {fields}journal_json=json_insert(journal_json, '$[#]', {_JOURNAL_ENTRY})
+            WHERE sid=? AND id=? RETURNING {_PERSONA_COLUMNS}
+        """, (*(tracking or ()), action, sid, id_)).fetchone()
+    return _persona(row) if row else None
+
+
+async def persona_update(sid: str, id_: int, objective: str, investigation: str, end_date: str) -> dict | None:
+    return await _write(_persona_update, sid, id_, "Suivi modifié", (objective, investigation, end_date))
+
+
+async def persona_log(sid: str, id_: int, action: str) -> dict | None:
+    return await _write(_persona_update, sid, id_, action, None)
+
+
+def _persona_delete(sid: str, id_: int) -> bool:
+    with _connect() as con:
+        return con.execute("DELETE FROM personas WHERE sid=? AND id=?", (sid, id_)).rowcount > 0
+
+
+async def persona_delete(sid: str, id_: int) -> bool:
+    return await _write(_persona_delete, sid, id_)
+
+
 def _session_delete(sid: str) -> None:
     with _connect() as con:
         con.execute("DELETE FROM history WHERE sid=?", (sid,))
+        con.execute("DELETE FROM personas WHERE sid=?", (sid,))
         con.execute("DELETE FROM cache WHERE sid=?", (sid,))
         con.execute("DELETE FROM quota WHERE name=?", (f"github_search:{sid}",))
 

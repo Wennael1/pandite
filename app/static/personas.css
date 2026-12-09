@@ -1,0 +1,18 @@
+.personas [hidden] { display: none; }
+.personas h3 { margin: 0; font-size: 18px; }
+.personas #persona-status:empty { margin: 0; }
+.persona-profile { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 16px; }
+.persona-profile dt { color: var(--text-2); }
+.persona-profile dd { margin: 0; overflow-wrap: anywhere; }
+.tracking-form, .journal-form { display: grid; gap: 12px; }
+.tracking-form .field, .journal-form .field { display: block; width: 100%; margin-top: 4px; }
+.tracking-form .btn, .journal-form .btn { justify-self: start; }
+.tracking-form textarea { resize: vertical; }
+.persona-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0; }
+.personas summary { cursor: pointer; }
+.personas [data-journal] { overflow-wrap: anywhere; }
+.personas [data-journal] time { color: var(--text-2); }
+
+@media (max-width: 640px) {
+  .persona-profile { grid-template-columns: minmax(0, 1fr); }
+}
