@@ -25,6 +25,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from app.core.avatars import AvatarHash, avatar_url, fingerprint_urls
 from app.core.inputs import parse_input
 from app.core.models import InputType, Pivot, Query, Result
 from app.core.registry import ModuleSpec, modules_for
@@ -151,7 +152,7 @@ def is_account(r: Result) -> bool:
             and r.category in (None, "account"))
 
 
-def confirm(results: list[Result]) -> dict[str, dict]:
+def confirm(results: list[Result], avatar_hashes: dict[str, AvatarHash] | None = None) -> dict[str, dict]:
     """id du résultat -> {"level": confirmé|probable|possible, "reason": texte}."""
     accounts = [r for r in results if is_account(r)]
     out: dict[str, dict] = {}
@@ -223,6 +224,16 @@ def confirm(results: list[Result]) -> dict[str, dict]:
             set_(r, UNCORROBORATED, "email présent dans une fuite de ce site, sans autre source : simple indice")
             continue
         set_(r, POSSIBLE, "une seule source")  # (d) une source sans pseudo ne soutient pas une relance
+
+    if avatar_hashes:
+        hashed_accounts = [(r, result_domain(r), avatar_hashes[url]) for r in accounts
+                           if (url := avatar_url(r.data)) in avatar_hashes and result_domain(r)
+                           and not r.data.get("breach_only")]
+        for r, domain, fingerprint in hashed_accounts:
+            platforms = sorted({other.platform for other, other_domain, other_hash in hashed_accounts
+                                if other_domain != domain and fingerprint.matches(other_hash)})
+            if platforms:
+                out[r.data["_id"]]["reason"] += f" · même avatar sur {', '.join(platforms)}"
     return out
 
 
@@ -325,7 +336,12 @@ async def investigate(query: Query, specs: list[ModuleSpec], client: httpx.Async
     pivots = launched
 
     # confirmation croisée
-    confirmations = confirm(everything)
+    avatar_candidates = [(url, result_domain(r)) for r in everything
+                         if is_account(r) and not r.data.get("breach_only") and (url := avatar_url(r.data))]
+    hashes = {}
+    if len({domain for _, domain in avatar_candidates if domain}) > 1:
+        hashes = await fingerprint_urls(url for url, domain in avatar_candidates if domain)
+    confirmations = confirm(everything, hashes)
     for r in everything:
         c = confirmations.get(r.data["_id"])
         if c:

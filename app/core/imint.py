@@ -115,9 +115,9 @@ async def reverse_geocode(lat: float, lon: float, client: httpx.AsyncClient) -> 
     return address
 
 
-async def fetch_image(url: str) -> bytes:
+async def fetch_image(url: str, *, max_bytes: int = MAX_BYTES) -> bytes:
     """Téléchargement borné : chaque saut de redirection doit viser une adresse publique (pas 127.0.0.1,
-    192.168.x, métadonnées cloud…), et le flux est coupé au-delà de 15 Mo."""
+    192.168.x, métadonnées cloud…), et le flux est coupé à la taille demandée (15 Mio par défaut)."""
     for _ in range(5):
         async with public_stream(url, headers=UA, timeout=20) as r:
             if r.is_redirect and "location" in r.headers:
@@ -128,9 +128,9 @@ async def fetch_image(url: str) -> bytes:
                 raise ValueError("l'adresse ne renvoie pas une image")
             buf = bytearray()
             async for chunk in r.aiter_bytes():
+                if len(buf) + len(chunk) > max_bytes:
+                    raise ValueError(f"image trop lourde ({max_bytes // (1024 * 1024)} Mo max)")
                 buf += chunk
-                if len(buf) > MAX_BYTES:
-                    raise ValueError("image trop lourde (15 Mo max)")
             return bytes(buf)
     raise ValueError("trop de redirections")
 
