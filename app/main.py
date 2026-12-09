@@ -49,10 +49,12 @@ async def periodic_purge(stop: asyncio.Event) -> None:
                 await asyncio.to_thread(purge_expired)
             except Exception:
                 logging.getLogger(__name__).exception("échec de la purge des données expirées")
+TOOLS_FILE = STATIC.parent / "resources" / "tools.json"
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    app.state.tools = json.loads(TOOLS_FILE.read_text(encoding="utf-8"))
     # threads : DNS de httpx + modules synchrones (curl_cffi de user-scanner) ; 20 par défaut, affamé sinon
     executor = ThreadPoolExecutor(max_workers=128, thread_name_prefix="pandite")
     asyncio.get_running_loop().set_default_executor(executor)
@@ -156,6 +158,16 @@ def _prepare(req: SearchRequest):
 @app.get("/", include_in_schema=False)
 async def index():
     return FileResponse(STATIC / "index.html")
+
+
+@app.get("/outils", include_in_schema=False)
+async def tools_page():
+    return FileResponse(STATIC / "outils.html")
+
+
+@app.get("/api/tools")
+async def tools_catalog(request: Request):
+    return request.app.state.tools
 
 
 @app.get("/api/icon/{domain}", include_in_schema=False)
