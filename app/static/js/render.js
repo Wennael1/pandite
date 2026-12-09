@@ -125,6 +125,7 @@ function renderProposedPivots() {
   box.replaceChildren(el("span", "pivots-title", "Pivots proposés"), ...state.proposedPivots.map((p) => {
     const chip = el("span", "pivot-chip guess");
     chip.append(el("b", null, p.value), el("span", null, p.source));
+    if (p.type === "id") return chip;
     const btn = el("button", "btn small", "Lancer");
     btn.type = "button";
     btn.disabled = !state.done;

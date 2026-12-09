@@ -18,6 +18,7 @@ pour que la règle (b) d'investigation.py compare bien les mêmes pseudos.
 """
 from __future__ import annotations
 
+import ast
 import asyncio
 import logging
 import os
@@ -35,7 +36,9 @@ import httpx
 from anyio import CancelScope
 
 from app.core import store
-from app.core.models import InputType, Query, Result
+from app.core.inputs import parse_input
+from app.core.models import InputType, Pivot, Query, Result
+from app.core.profile_text import extract_aka, extract_emails
 from app.core.registry import module
 
 # Sous Windows, l'import de maigret.checking remplace la politique asyncio globale par
@@ -158,6 +161,82 @@ def profile_data(ids: dict | None, links: list | None) -> dict[str, Any]:
     return data
 
 
+def _extracted_values(value) -> list:
+    """Les champs multiples de socid-extractor sont sérialisés en texte."""
+    if isinstance(value, str) and value.startswith(("[", "{")):
+        if len(value) > 4000:
+            return []
+        try:
+            value = ast.literal_eval(value)
+        except (ValueError, SyntaxError, RecursionError):
+            return []
+    if isinstance(value, dict):
+        return list(value.values())
+    if isinstance(value, list):
+        return value
+    return value.split(",") if isinstance(value, str) else []
+
+
+def profile_pivots(info: dict, data: dict, platform: str, domain: str | None) -> list[Pivot]:
+    ids = getattr(info["status"], "ids_data", None) or {}
+    source = f"Maigret : {platform}"
+    pivots: dict[tuple, Pivot] = {}
+
+    def add(kind, value, label, host=domain, profile_link=False):
+        if type(value) not in (str, int):
+            return
+        value = str(value).strip()
+        if kind != "id":
+            try:
+                value = parse_input(value, kind).value
+            except ValueError:
+                return
+        if value and len(value) <= 128:
+            key = (kind, value.casefold())
+            pivots.setdefault(key, Pivot(type=kind, value=value, source=f"{source} · {label}",
+                                         domain=host, strong=False, profile_link=profile_link))
+
+    social_links = [
+        link for link in _extracted_values(ids.get("social_links"))
+        if isinstance(link, str) and link.startswith(("https://", "http://"))
+    ]
+    for link in list(dict.fromkeys(data.get("links", []) + social_links))[:20]:
+        try:
+            parts = urlsplit(link)
+            host = (parts.hostname or "").removeprefix("www.")
+        except ValueError:
+            continue
+        if not host:
+            continue
+        db = database()
+        clean_parts = parts._replace(path=parts.path.rstrip("/"), query="", fragment="")
+        linked_ids = db.extract_ids_from_url(link)
+        if not linked_ids and clean_parts.geturl() != link:
+            linked_ids = db.extract_ids_from_url(clean_parts.geturl())
+        if not linked_ids and host == "x.com":
+            linked_ids = db.extract_ids_from_url(clean_parts._replace(netloc="twitter.com").geturl())
+        for value, kind in linked_ids.items():
+            add(InputType.USERNAME if kind == "username" else "id", value, f"compte lié ({kind})",
+                host, profile_link=kind == "username")
+    for value, kind in (info.get("ids_usernames") or {}).items():
+        add(InputType.USERNAME if kind == "username" else "id", value, kind)
+    for kind, value in ids.items():
+        if kind == "username" or kind.endswith(("_username", "_usernames")) or kind == "usernames":
+            for username in _extracted_values(value):
+                add(InputType.USERNAME, username, kind)
+        elif kind in {"email", "emails", "mail", "email_address"} or kind.endswith(("_email", "_emails")):
+            for email in _extracted_values(value):
+                add(InputType.EMAIL, email, kind)
+        elif kind.endswith(("_id", "_uid", "userid")) or kind in {"id", "uid", "orcid", "uidme_uguid"}:
+            add("id", value, kind)
+    bio = data.get("bio", "")
+    for value in extract_aka(bio):
+        add(InputType.USERNAME, value, "alias dans la bio")
+    for value in extract_emails(bio):
+        add(InputType.EMAIL, value, "email dans la bio")
+    return list(pivots.values())
+
+
 def to_results(raw: dict, username: str, module_name: str, total: int, elapsed: float,
                timed_out: bool = False) -> list[Result]:
     """Résultats Maigret -> une carte par CLAIMED retenu + un résumé."""
@@ -180,10 +259,11 @@ def to_results(raw: dict, username: str, module_name: str, total: int, elapsed: 
             if tags:
                 data["tags"] = list(tags)[:6]
             data.update(profile_data(getattr(check, "ids_data", None), info.get("ids_links")))
+            domain = _host(url) or _host(getattr(site, "url_main", None))
             cards.append(Result(module=module_name, platform=name, exists=True, url=url,
                                 evidence_url=info.get("url_probe") or url, collected_at=collected_at,
                                 latency=getattr(check, "query_time", None),
-                                domain=_host(url) or _host(getattr(site, "url_main", None)), data=data))
+                                domain=domain, data=data, pivots=profile_pivots(info, data, name, domain)))
         elif status is MaigretCheckStatus.AVAILABLE:
             counts["available"] += 1
         else:  # UNKNOWN, ILLEGAL, ou absent du dictionnaire (non terminé)
@@ -204,7 +284,7 @@ async def scan(query: Query, module_name: str, top: int | None, deadline: float,
     if _maigret_pkg is None:
         return [Result(module=module_name, platform="Maigret", exists=None, category="info", error=MISSING)]
     username = query.value
-    key = f"{top or 'all'}:{username.lower()}"
+    key = f"pivots:{top or 'all'}:{username.lower()}"
     try:
         cached = await store.cache_get(module_name, key)
     except Exception:  # cache indisponible : on interroge quand même

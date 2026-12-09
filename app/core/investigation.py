@@ -13,6 +13,7 @@ import asyncio
 import itertools
 import re
 from uuid import uuid4
+from collections.abc import Sequence, Set
 from contextlib import aclosing
 from dataclasses import dataclass, field
 from typing import AsyncIterator
@@ -89,9 +90,13 @@ def email_local_pivot(query: Query) -> Pivot | None:
     return Pivot(type=InputType.USERNAME, value=local, source="début de l'adresse email", strong=False)
 
 
-def collect_pivots(query: Query, results: list[Result], limit: int = MAX_PIVOTS) -> list[Pivot]:
+def collect_pivots(query: Query, results: list[Result], limit: int = MAX_PIVOTS,
+                   *, confirmed_profiles: Set[str] = frozenset()) -> list[Pivot]:
     found = [p for r in results if r.exists for p in r.pivots
              if p.type is InputType.USERNAME and p.strong]
+    found.extend(p.model_copy(update={"strong": True})
+                 for r in results if r.exists and r.data.get("_id") in confirmed_profiles
+                 for p in r.pivots if p.type is InputType.USERNAME and p.profile_link)
     seen = {query.value.lower()} if query.type is InputType.USERNAME else set()
     unique: list[Pivot] = []
     for p in found:
@@ -102,9 +107,9 @@ def collect_pivots(query: Query, results: list[Result], limit: int = MAX_PIVOTS)
     return unique[:limit]
 
 
-def proposed_pivots(query: Query, results: list[Result]) -> list[Pivot]:
+def proposed_pivots(query: Query, results: list[Result], *, launched: Sequence[Pivot] = ()) -> list[Pivot]:
     established = {(p.type, p.value.casefold()) for r in results if r.exists for p in r.pivots if p.strong}
-    seen = established | {(query.type, query.value.casefold())}
+    seen = established | {(query.type, query.value.casefold())} | {(p.type, p.value.casefold()) for p in launched}
     candidates = [p for r in results if r.exists for p in r.pivots if not p.strong]
     if local := email_local_pivot(query):
         candidates.append(local)
@@ -112,10 +117,11 @@ def proposed_pivots(query: Query, results: list[Result]) -> list[Pivot]:
     for p in candidates:
         key = (p.type, p.value.casefold())
         if key not in seen:
-            try:
-                parse_input(p.value, p.type)
-            except ValueError:
-                continue
+            if p.type != "id":
+                try:
+                    parse_input(p.value, p.type)
+                except ValueError:
+                    continue
             seen.add(key)
             proposed.append(p)
     return proposed
@@ -319,10 +325,15 @@ async def investigate(query: Query, specs: list[ModuleSpec], client: httpx.Async
         InputType.EMAIL: [s for s in modules_for(InputType.EMAIL, only) if s.name not in EMAIL_WAVE_EXCLUDED],
     }
     for hop in range(MAX_HOPS):
-        candidates = (collect_pivots(query, everything, limit=100)
-                      + collect_email_pivots(query, everything, limit=100))
-        pivots = [p for p in candidates
-                  if specs_by_type[p.type] and (p.type, p.value.lower()) not in launched_keys]
+        confirmed_profiles = set()
+        if any(p.profile_link for r in everything for p in r.pivots):
+            confirmed_profiles = {key for key, c in confirm(everything).items() if c["level"] == CONFIRMED}
+        usernames = collect_pivots(query, everything, limit=100, confirmed_profiles=confirmed_profiles)
+        remaining_usernames = MAX_PIVOTS - sum(p.type is InputType.USERNAME for p in launched)
+        pivots = [p for p in usernames if specs_by_type[p.type]
+                  and (p.type, p.value.lower()) not in launched_keys][:remaining_usernames]
+        pivots.extend(p for p in collect_email_pivots(query, everything, limit=100)
+                      if specs_by_type[p.type] and (p.type, p.value.lower()) not in launched_keys)
         pivots = pivots[:MAX_PIVOTS if hop == 0 else MAX_PIVOTS_LATER_HOPS]
         if not pivots:
             break
@@ -391,6 +402,7 @@ async def investigate(query: Query, specs: list[ModuleSpec], client: httpx.Async
     late = [r for r in everything if r.data.get("breach_only") and r.confirmation not in (None, UNCORROBORATED)]
     confirmations = {k: v for k, v in confirmations.items() if v["level"] != UNCORROBORATED}
     yield Event("confirm", {"confirmations": confirmations, "incomplete": incomplete, "late_results": late,
-                            "proposed_pivots": [p.model_dump(mode="json") for p in proposed_pivots(query, everything)],
+                            "proposed_pivots": [p.model_dump(mode="json")
+                                                for p in proposed_pivots(query, everything, launched=launched)],
                             "pivots": [{**p.model_dump(mode="json"), **pivot_status.get(p.value, {"status": "not_run"}),
                                         "counts": pivot_counts[p.value]} for p in pivots]})

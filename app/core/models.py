@@ -44,11 +44,12 @@ class Query(BaseModel):
 class Pivot(BaseModel):
     """Identifiant découvert par un module, à relancer ou à proposer (ex. pseudo d'un compte lié)."""
 
-    type: InputType  # USERNAME ou EMAIL
+    type: InputType | Literal["id"]  # "id" : identifiant de plateforme, proposition informative
     value: str
     source: str  # d'où il vient, affiché à l'utilisateur (ex. « Gravatar : compte X lié »)
     strong: bool = True  # False = simple supposition (ex. début de l'adresse email)
     domain: str | None = None  # plateforme où cet identifiant est déjà connu (sert de preuve pour confirmer)
+    profile_link: bool = False  # lien explicite dont la force dépend de la confirmation du profil source
 
 
 class Result(BaseModel):

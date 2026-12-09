@@ -6,7 +6,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.core.models import InputType, Query
+from app.core import investigation as inv
+from app.core.inputs import parse_input
+from app.core.models import InputType, Pivot, Query, Result
+from app.core.registry import ModuleSpec
 from app.modules import maigret_mod as mm
 
 pytestmark = pytest.mark.skipif(mm._maigret_pkg is None, reason="maigret non installé")
@@ -67,6 +70,58 @@ def test_blacklist_excluded_from_sites():
     assert not mm.BLACKLIST & set(sites)
     assert len(mm.select_sites(mm.TOP)) >= mm.TOP - len(mm.BLACKLIST)
     assert mm.database() is mm.database()  # chargée une seule fois
+
+
+def test_extracted_profile_pivots_in_investigation(monkeypatch):
+    S = mm.MaigretCheckStatus
+
+    def profile(name, user, links, **ids):
+        return {"status": check(S.CLAIMED, f"https://{name}/{user}", ids),
+                "ids_usernames": {"alias_extrait": "username", "1035577": "steam_id"},
+                "ids_links": links}
+
+    links = [f"https://github.com/{u}" for u in
+             ["ancre-exemple", "DOUBLON", "lien-alpha/?utm_source=test", "lien-beta", "lien-gamma", "lien-delta"]]
+    verified = profile("github.com", "ancre-exemple", links,
+                       email="pivot@example.org", user_id=1234, bio="AKA autre_alias")
+    unverified = profile("gitlab.com", "cible_exemple", ["https://github.com/lien-incertain"],
+                         social_links="{'twitter': 'https://x.com/alias_public'}",
+                         emails="['second@example.org']", previous_usernames="ancien_alias, alias_extrait")
+    calls = []
+
+    async def lookup(query, client):
+        calls.append(query.value)
+        if query.value == "ancre-exemple":
+            return mm.to_results({"GitHub": verified}, query.value, "maigret", 1, 0)
+        if query.value == "cible_exemple":
+            return mm.to_results({"GitLab": unverified}, query.value, "maigret", 1, 0) + [
+                Result(module="maigret", platform="Source de test", exists=True, pivots=[
+                    Pivot(type=InputType.USERNAME, value="ancre-exemple", source="test", domain="github.com"),
+                    Pivot(type=InputType.USERNAME, value="doublon", source="test"),
+                ]),
+            ]
+        return []
+
+    spec = ModuleSpec("maigret", frozenset({InputType.USERNAME}), lookup)
+    monkeypatch.setattr(inv, "modules_for", lambda kind, only: [spec] if kind is InputType.USERNAME else [])
+
+    async def run():
+        return [event async for event in inv.investigate(parse_input("cible_exemple"), [spec], None)]
+
+    final = asyncio.run(run())[-1].payload
+    assert [p["value"] for p in final["pivots"]] == ["ancre-exemple", "doublon", "lien-alpha", "lien-beta"]
+    assert all(p["strong"] for p in final["pivots"])
+    assert set(calls) == {"cible_exemple", "ancre-exemple", "doublon", "lien-alpha", "lien-beta"}
+    proposals = final["proposed_pivots"]
+    assert {p["value"] for p in proposals} == {
+        "lien-gamma", "lien-delta", "lien-incertain", "alias_extrait", "autre_alias",
+        "pivot@example.org", "second@example.org", "alias_public", "ancien_alias", "1035577", "1234",
+    }
+    assert all(not p["strong"] for p in proposals)
+    assert len(proposals) == len({p["value"] for p in proposals})
+    assert {(p["type"], p["value"]) for p in proposals if p["type"] == "id"} == {
+        ("id", "1035577"), ("id", "1234"),
+    }
 
 
 def test_missing_library_gives_clear_error(monkeypatch):
