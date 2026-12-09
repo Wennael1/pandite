@@ -35,6 +35,7 @@ COMPONENTS = [
     ("image_reverse", "Recherche d'image inversée : Google Lens, Yandex, Bing, TinEye"),
     ("image_sun", "Position du soleil (azimut, élévation, ombres) au lieu et à l'heure de la photo : calcul local"),
     ("image_weather", "Météo historique (Open-Meteo) au lieu et à l'heure de la photo : sur demande, coordonnées seules"),
+    ("image_nearby", "Articles Wikipedia et photos Wikimedia Commons autour du point GPS : sur demande"),
     ("image_forensics", "Indices de retouche : ELA, tables de quantification JPEG, vignette EXIF (jamais un verdict)"),
     ("image_meta", "XMP, IPTC, manifeste C2PA (lu, non vérifié) et marqueurs d'IA générative : indices, jamais preuve"),
 ]

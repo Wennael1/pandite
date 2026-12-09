@@ -495,3 +495,15 @@ async def image_weather(req: ImageMoment, request: Request):
         return await imint_context.weather(req.lat, req.lon, when, app.state.client)
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
+
+
+class ImageNearby(ImagePlace):
+    radius: int = Field(default=1000, ge=10, le=10_000)
+    lang: str = Field(default="fr", pattern="^(fr|en)$")
+
+
+@app.post("/api/image/nearby")
+async def image_nearby(req: ImageNearby, request: Request):
+    """Articles Wikipedia et photos Commons géolocalisés autour du point : requête externe, sur clic seulement."""
+    require_terms(request)
+    return await imint_context.nearby(req.lat, req.lon, None, req.radius, req.lang)  # client HTTP/2 dédié

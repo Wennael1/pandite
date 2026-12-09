@@ -1,6 +1,6 @@
 fastapi>=0.115
 uvicorn[standard]>=0.32
-httpx>=0.28
+httpx[http2]>=0.28  # HTTP/2 : Wikimedia refuse le HTTP/1.1 de httpx (app/core/imint_context.py)
 cryptography>=44
 dnspython>=2.7
 phonenumbers>=8.13

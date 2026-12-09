@@ -1,14 +1,20 @@
 """Contexte d'une photo à partir de son lieu / heure : appels externes, SEULEMENT sur clic de l'utilisateur
-(route POST /api/image/weather, après acceptation des conditions). Rien n'est envoyé
+(routes POST /api/image/weather et /api/image/nearby, après acceptation des conditions). Rien n'est envoyé
 de l'image elle-même : seulement des coordonnées et une date.
 
 - Open-Meteo, API d'archive (réanalyses ERA5 / ERA5-Land, sans clé, CC BY 4.0) : météo heure par heure depuis 1940.
   Testé le 2026-12-09 : `archive-api.open-meteo.com/v1/archive?latitude=…&longitude=…&start_date=…&end_date=…
   &hourly=…&timezone=GMT` -> {"latitude", "longitude", "elevation", "hourly": {"time": [...], <variable>: [...]}} ;
   erreur -> HTTP 400 {"error": true, "reason": "..."} (latitude hors limites, date après aujourd'hui…).
+- Wikipedia (list=geosearch, rayon 10 à 10 000 m) et Wikimedia Commons (generator=geosearch, espace de noms 6 =
+  fichiers, prop=imageinfo pour les vignettes) : articles et photos géolocalisés autour du point, pour comparer.
+  Commons répond parfois {"error": {"code": "cirrussearch-too-busy-error"}} : signalé, l'utilisateur réessaie.
+  Wikimedia renvoie 403 (« Please respect our robot policy ») aux requêtes HTTP/1.1 de httpx quel que soit le
+  User-Agent, alors que curl, urllib et httpx en HTTP/2 passent (testé le 2026-12-09) : client HTTP/2 dédié (h2).
 """
 from __future__ import annotations
 
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 
 import httpx
@@ -29,6 +35,8 @@ WMO = {0: "ciel dégagé", 1: "plutôt dégagé", 2: "partiellement nuageux", 3:
        96: "orage avec grêle faible", 99: "orage avec grêle forte"}
 WEATHER_NOTE = ("Réanalyse météo (maille d'environ 10 à 25 km, pas une observation sur place) : à comparer avec le ciel, "
                 "le sol et les vêtements visibles sur la photo. Indice, pas une preuve. Données : Open-Meteo.com (CC BY 4.0).")
+WIKI = "https://{lang}.wikipedia.org/w/api.php"
+COMMONS = "https://commons.wikimedia.org/w/api.php"
 UA = {"User-Agent": PANDITE_UA}
 
 
@@ -79,3 +87,64 @@ async def weather(lat: float, lon: float, when: datetime, client: httpx.AsyncCli
                     "precipitation_mm": round(sum(rain), 1) if rain else None},
         "note": WEATHER_NOTE,
     }
+
+
+async def _mediawiki(client: httpx.AsyncClient, url: str, params: dict) -> tuple[dict | None, str | None]:
+    try:
+        r = await client.get(url, params={**params, "format": "json", "formatversion": 2}, headers=UA, timeout=15)
+        data = r.json()
+    except (httpx.HTTPError, ValueError) as e:
+        return None, f"injoignable ({type(e).__name__})"
+    if r.status_code != 200:
+        return None, f"HTTP {r.status_code}"
+    if "error" in data:
+        code = data["error"].get("code", "erreur")
+        return None, "service surchargé, réessayez dans un instant" if "too-busy" in code else code
+    return data, None
+
+
+def wikimedia_client() -> httpx.AsyncClient:
+    return httpx.AsyncClient(http2=True, timeout=15, headers=UA)
+
+
+async def nearby(lat: float, lon: float, client: httpx.AsyncClient | None = None, radius: int = 1000,
+                 lang: str = "fr") -> dict:
+    """Articles Wikipedia et photos Commons géolocalisés autour du point (photos de référence à comparer).
+    Sans client fourni, un client HTTP/2 est ouvert pour l'occasion (voir l'en-tête du module)."""
+    async with nullcontext(client) if client is not None else wikimedia_client() as c:
+        return await _nearby(lat, lon, c, radius, lang)
+
+
+async def _nearby(lat: float, lon: float, client: httpx.AsyncClient, radius: int, lang: str) -> dict:
+    radius = max(10, min(int(radius), 10_000))
+    lang = lang if lang in ("fr", "en") else "fr"
+    coord = f"{lat}|{lon}"
+    out: dict = {"radius_m": radius, "lang": lang, "articles": [], "photos": []}
+    wiki, err = await _mediawiki(client, WIKI.format(lang=lang), {
+        "action": "query", "list": "geosearch", "gscoord": coord, "gsradius": radius, "gslimit": 15})
+    if err:
+        out["articles_error"] = f"Wikipedia : {err}"
+    else:
+        for a in (wiki.get("query") or {}).get("geosearch", []):
+            out["articles"].append({"title": a.get("title"), "distance_m": round(a.get("dist", 0)),
+                                    "lat": a.get("lat"), "lon": a.get("lon"),
+                                    "url": f"https://{lang}.wikipedia.org/?curid={a.get('pageid')}"})
+    commons, err = await _mediawiki(client, COMMONS, {
+        "action": "query", "generator": "geosearch", "ggscoord": coord, "ggsradius": radius, "ggslimit": 16,
+        "ggsnamespace": 6, "prop": "imageinfo|coordinates", "iiprop": "url", "iiurlwidth": 240})
+    if err:
+        out["photos_error"] = f"Commons : {err}"
+    else:
+        pages = (commons.get("query") or {}).get("pages", [])
+        for p in sorted(pages, key=lambda p: p.get("index", 0)):
+            info = (p.get("imageinfo") or [{}])[0]
+            c = (p.get("coordinates") or [{}])[0]
+            if not info.get("descriptionurl", "").startswith("https://commons.wikimedia.org/"):
+                continue
+            thumb = info.get("thumburl", "")
+            out["photos"].append({"title": p.get("title", "").removeprefix("File:"), "page": info["descriptionurl"],
+                                  "thumb": thumb if thumb.startswith("https://") else None,
+                                  "lat": c.get("lat"), "lon": c.get("lon")})
+    out["note"] = ("Photos et articles géolocalisés par leurs auteurs : à comparer avec la photo (bâtiments, relief, "
+                   "mobilier urbain). Les vignettes sont chargées depuis Wikimedia par votre navigateur.")
+    return out

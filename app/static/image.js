@@ -254,6 +254,62 @@ window.imint = (() => {
     sec.append(form, err, out);
   }
 
+  function select(label, options, value) {
+    const lab = el("label", "img-field");
+    lab.append(el("span", null, label));
+    const sel = el("select", "field");
+    options.forEach(([v, t]) => { const o = el("option", null, t); o.value = v; sel.append(o); });
+    sel.value = value;
+    lab.append(sel);
+    return [lab, sel];
+  }
+
+  // Wikipedia / Commons autour du point : requête externe seulement sur clic
+  function renderNearby(d) {
+    const sec = section("Photos et articles de référence autour du lieu (Wikipedia, Commons)");
+    sec.append(el("p", null, "Sur demande uniquement : seules les coordonnées sont envoyées à Wikimedia."));
+    const form = el("form", "img-actions");
+    const [l1, lat] = input("Latitude", { type: "number", step: "any", min: -90, max: 90, required: true, value: d.gps?.lat ?? "" });
+    const [l2, lon] = input("Longitude", { type: "number", step: "any", min: -180, max: 180, required: true, value: d.gps?.lon ?? "" });
+    const [l3, radius] = select("Rayon", [["100", "100 m"], ["500", "500 m"], ["1000", "1 km"], ["5000", "5 km"], ["10000", "10 km"]], "1000");
+    const [l4, lang] = select("Wikipedia", [["fr", "français"], ["en", "anglais"]], "fr");
+    const go = el("button", "btn", "Chercher autour");
+    go.type = "submit";
+    form.append(l1, l2, l3, l4, go);
+    const err = el("p", "error");
+    err.hidden = true;
+    const out = el("div");
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      err.hidden = true;
+      go.disabled = true;
+      try {
+        const r = await postJSON("/api/image/nearby", { lat: +lat.value, lon: +lon.value, radius: +radius.value, lang: lang.value });
+        const nodes = [el("h3", "img-sub", `Articles Wikipedia (${r.articles.length})`)];
+        if (r.articles_error) nodes.push(el("p", null, r.articles_error));
+        const ul = el("ul", "img-list");
+        r.articles.forEach((a) => { const li = el("li"); li.append(link(a.url, a.title), ` · ${a.distance_m} m`); ul.append(li); });
+        nodes.push(ul, el("h3", "img-sub", `Photos Wikimedia Commons (${r.photos.length})`));
+        if (r.photos_error) nodes.push(el("p", null, r.photos_error));
+        const grid = el("div", "img-thumbs");
+        r.photos.forEach((p) => {
+          const a = link(p.page, "");
+          if (p.thumb) {
+            const img = el("img");
+            img.src = p.thumb; img.alt = p.title; img.loading = "lazy"; img.referrerPolicy = "no-referrer";
+            a.append(img);
+          }
+          a.append(el("span", null, p.title));
+          grid.append(a);
+        });
+        nodes.push(grid, hint(r.note));
+        out.replaceChildren(...nodes);
+      } catch (ex) { err.textContent = ex.message; err.hidden = false; }
+      finally { go.disabled = false; }
+    });
+    sec.append(form, err, out);
+  }
+
   // envoie un fichier OU une adresse d'image ; renvoie le JSON d'analyse (ou lève une erreur lisible)
   async function analyze({ file, url }) {
     const fd = new FormData();
@@ -304,6 +360,7 @@ window.imint = (() => {
       extra.replaceChildren();
       renderSun(d);
       renderWeather(d);
+      renderNearby(d);
       renderMeta(d.meta);
       renderForensics(d.forensics);
     }
