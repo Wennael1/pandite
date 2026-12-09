@@ -2,10 +2,7 @@
 from __future__ import annotations
 
 import asyncio
-import base64
-import binascii
 import json
-import secrets
 import logging
 import time
 from datetime import datetime, timezone
@@ -15,11 +12,12 @@ from pathlib import Path
 
 import httpx
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from app.core import access, config, ghunt, imint, report_pdf, store
+from app.auth_routes import router as auth_router
+from app.core import access, auth, config, ghunt, imint, report_pdf, store
 from app.core.http import install_shared_ssl_context
 from app.core.icons import get_icon, purge_icons
 from app.core.inputs import parse_input
@@ -64,6 +62,7 @@ async def lifespan(app: FastAPI):
         discover()
         migrate_secrets()
         store.init()
+        await store.run(auth.initialize)
         purge_icons(legacy=True)
         janitor = asyncio.create_task(periodic_purge(stop))
         async with httpx.AsyncClient(timeout=15, follow_redirects=True) as client:
@@ -78,6 +77,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="PANDITE", lifespan=lifespan)
 app.add_middleware(SessionActivity)
+app.include_router(auth_router)
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 
@@ -87,42 +87,39 @@ app.mount("/static", StaticFiles(directory=STATIC), name="static")
 SECURITY_HEADERS = {"Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY"}
 
 
-def password_ok(request: Request) -> bool:
-    """Mot de passe d'accès (HTTP Basic, nom d'utilisateur libre) quand PANDITE_PASSWORD est défini."""
-    if not config.ACCESS_PASSWORD:
-        return True
-    scheme, _, value = request.headers.get("authorization", "").partition(" ")
-    if scheme.lower() != "basic":
-        return False
-    try:
-        _, _, given = base64.b64decode(value, validate=True).decode("utf-8").partition(":")
-    except (binascii.Error, UnicodeDecodeError):
-        return False
-    return secrets.compare_digest(given.encode(), config.ACCESS_PASSWORD.encode())
+PUBLIC_PATHS = {
+    "/connexion", "/mentions-legales", "/api/connexion",
+    "/static/style.css", "/static/comptes.css", "/static/theme.js", "/static/auth.js",
+    "/static/connexion.js", "/static/legal.js",
+}
 
 
 @app.middleware("http")
 async def session_cookie(request: Request, call_next):
-    """Mot de passe d'accès éventuel, puis session par navigateur : ses comptes et clés ne servent qu'à lui."""
-    server = request.scope.get("server")
-    if (server and access.listener_ip(server[0]) is not None and not access.COMPOSE_LOOPBACK
-            and not access.is_loopback(server[0]) and not config.ACCESS_PASSWORD.strip()):
-        return Response("PANDITE_PASSWORD est obligatoire hors loopback.", status_code=503, headers=SECURITY_HEADERS)
-    if not password_ok(request):
-        return Response("Mot de passe requis.", status_code=401, media_type="text/plain; charset=utf-8",
-                        headers={"WWW-Authenticate": 'Basic realm="PANDITE", charset="UTF-8"', **SECURITY_HEADERS})
-    sid = request.cookies.get(COOKIE)
-    is_new = not valid_sid(sid)
-    if is_new:
-        sid = new_sid()
-    request.state.session = Session(sid)
-    set_current(request.state.session)
-    response = await call_next(request)
-    if is_new and not (request.method == "DELETE" and request.url.path == "/api/me"):
-        response.set_cookie(COOKIE, sid, max_age=365 * 86400, httponly=True, samesite="lax")
-    # pages et scripts : toujours revalidés, sinon le navigateur garde une ancienne interface après une mise à jour
-    if request.url.path.startswith("/static/") or request.url.path in ("/", "/comptes", "/image", "/mentions-legales"):
-        response.headers["Cache-Control"] = "no-cache"
+    """Vérifie l'accès avant d'ouvrir la session des comptes et de l'accord du visiteur."""
+    path = request.scope["path"]
+    if path in PUBLIC_PATHS:
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "no-cache" if path.startswith("/static/") else "no-store"
+    else:
+        state = await store.run(auth.state, request.cookies.get(auth.COOKIE))
+        setup = not state.has_password and access.requires_setup(request.scope.get("server"))
+        if setup or (state.enabled and not state.authenticated):
+            if path == "/api" or path.startswith("/api/"):
+                response = JSONResponse({"detail": "Connexion requise."}, status_code=401)
+            else:
+                response = RedirectResponse("/connexion", status_code=303)
+        else:
+            sid = request.cookies.get(COOKIE)
+            is_new = not valid_sid(sid)
+            if is_new:
+                sid = new_sid()
+            request.state.session = Session(sid)
+            set_current(request.state.session)
+            response = await call_next(request)
+            if is_new and not (request.method == "DELETE" and path == "/api/me"):
+                response.set_cookie(COOKIE, sid, max_age=365 * 86400, httponly=True, samesite="lax")
+        response.headers.setdefault("Cache-Control", "no-store")
     for name, value in SECURITY_HEADERS.items():
         response.headers.setdefault(name, value)
     return response

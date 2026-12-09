@@ -29,6 +29,12 @@ CACHE_SCHEMA = """CREATE TABLE IF NOT EXISTS cache (
     sid TEXT NOT NULL, module TEXT, key TEXT, value_json TEXT, expires_at REAL,
     PRIMARY KEY (sid, module, key))"""
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS access_settings (
+    id INTEGER PRIMARY KEY CHECK (id = 1), salt BLOB NOT NULL, password_hash BLOB NOT NULL,
+    enabled INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS access_sessions (token_hash BLOB PRIMARY KEY, expires_at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS access_failures (
+    ip TEXT PRIMARY KEY, failures INTEGER NOT NULL, blocked_until REAL NOT NULL, expires_at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS quota (name TEXT PRIMARY KEY, window_start REAL, count INTEGER);
 CREATE TABLE IF NOT EXISTS site_health (module TEXT, site TEXT, consecutive_unknown INTEGER DEFAULT 0,
                                         searches TEXT DEFAULT '[]', last_ok REAL, last_try REAL,
@@ -71,11 +77,13 @@ def init() -> None:
 
 
 def purge(now: float | None = None) -> None:
-    """Supprime l'historique plus ancien que HISTORY_DAYS et le cache expiré."""
+    """Supprime l'historique ancien, le cache et les données de connexion expirées."""
     now = time.time() if now is None else now
     with _connect() as con:
         con.execute("DELETE FROM history WHERE started_at < ?", (now - HISTORY_DAYS * 86400,))
         con.execute("DELETE FROM cache WHERE expires_at < ?", (now,))
+        con.execute("DELETE FROM access_sessions WHERE expires_at <= ?", (now,))
+        con.execute("DELETE FROM access_failures WHERE expires_at <= ?", (now,))
 
 
 async def run(fn, *args):

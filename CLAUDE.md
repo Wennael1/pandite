@@ -65,7 +65,7 @@ Hors périmètre : bases de données de fuites, toute requête nécessitant d'ê
 Conformité légale (décidée le 2026-12-04) :
 - Aucun mode offensif ni scan actif (ports, répertoires, audit HTTP, vérification de takeover) : retirés, à ne pas réintroduire.
 - Accord sur les conditions d'utilisation obligatoire avant toute recherche ou analyse d'image (vérifié par le serveur, `require_terms` dans app/main.py) ; page /mentions-legales.
-- Accès : mot de passe facultatif PANDITE_PASSWORD (HTTP Basic), indispensable dès que l'outil écoute sur le réseau local ; en-têtes Referrer-Policy no-referrer (la cible ne fuit pas vers les sites ouverts), nosniff, X-Frame-Options DENY.
+- Accès : la page /connexion utilise un mot de passe haché avec scrypt et modifiable dans Mes comptes, avec `PANDITE_ALLOW_NO_PASSWORD=1` pour autoriser l'écoute hors loopback sans mot de passe quand seul le PC du propriétaire atteint le port (décision du propriétaire du 2026-12-09) et les en-têtes Referrer-Policy no-referrer, nosniff et X-Frame-Options DENY.
 - Déploiement : Dockerfile + docker-compose.yml (PANDITE_BIND = adresse LAN, 127.0.0.1 par défaut), lanceurs lancer.bat / lancer.sh, CI GitHub (.github/workflows/tests.yml). Le build Docker n'a pas encore été testé (Docker absent du poste de dev).
 - RGPD : historique supprimé après PANDITE_HISTORY_DAYS jours (30 par défaut), cache expiré purgé, bouton « Effacer toutes mes données » (DELETE /api/me).
 - Aucune donnée personnelle dans le dépôt : ni adresses ni comptes du propriétaire, ni comptes de test ou personas de TP. Les cas de TP restent dans data/tp_cases.json (ignoré par git) ; tests et docs n'utilisent que des valeurs inventées.

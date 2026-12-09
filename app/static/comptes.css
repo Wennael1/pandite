@@ -53,3 +53,11 @@
   .acc-title { font-size: 28px; }
   .key-input { flex-wrap: wrap; }
 }
+
+.login { max-width: 460px; }
+.login .acc-title { margin: 0 0 20px; }
+.security-form { display: grid; gap: 12px; max-width: 390px; margin: 16px 0; }
+.security-form h3 { margin: 8px 0 0; }
+.security-form .field { display: block; width: 100%; margin-top: 4px; }
+.security-form .btn { justify-self: start; }
+.security-check { display: flex; align-items: center; gap: 8px; }

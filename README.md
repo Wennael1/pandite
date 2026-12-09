@@ -128,7 +128,8 @@ docker compose up -d --build
 Dans `.env` :
 
 - `PANDITE_BIND` : l'adresse **LAN** du serveur (ex. `192.168.1.20`) pour ouvrir l'outil aux appareils du réseau local. Par défaut `127.0.0.1` (le serveur seulement). N'utilisez pas `0.0.0.0` sur une machine exposée à Internet.
-- `PANDITE_PASSWORD` : mot de passe demandé par le navigateur (le nom d'utilisateur est libre). **Indispensable** dès que l'outil est ouvert au réseau, sinon n'importe quel appareil connecté peut lancer des recherches. Il circule en clair sur le réseau local (HTTP) : ne réutilisez pas un mot de passe important.
+- `PANDITE_PASSWORD` fournit le mot de passe initial de la page `/connexion`. Pandite l'enregistre avec scrypt dans SQLite si aucun mot de passe n'existe. Vous pouvez aussi le créer sur `/connexion` après un démarrage sur `127.0.0.1`, puis changer le mot de passe ou la protection dans **Mes comptes → Sécurité**. Les sessions durent 12 heures, ou 30 jours avec « Rester connecté 30 jours ». Utilisez HTTPS pour chiffrer le mot de passe et le cookie sur le réseau.
+- `PANDITE_ALLOW_NO_PASSWORD=1` autorise le démarrage hors loopback sans mot de passe enregistré et affiche un avertissement dans les logs. Réservez ce réglage au cas où seul votre PC atteint le port. La protection reste désactivée jusqu'à la création d'un mot de passe dans **Mes comptes → Sécurité**. Par défaut, le démarrage hors loopback exige un mot de passe initial ou déjà enregistré.
 - `PANDITE_HISTORY_DAYS` : durée maximale de conservation de l'historique et des caches par session (30 jours par défaut).
 - `PANDITE_SECRET_KEY` : clé Fernet facultative. Au premier lancement, PANDITE génère par défaut `secret.key` dans le répertoire de données (`data/` en local, `/data` dans Docker), avec les droits `0600` sous Unix. Conservez cette clé avec les données pour retrouver les clés API et les sessions Google après restauration.
 

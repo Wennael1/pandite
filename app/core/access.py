@@ -1,11 +1,12 @@
 """Vérification de l'adresse d'écoute des lanceurs et d'Uvicorn."""
 import argparse
 import ipaddress
+import logging
 import os
 import sys
 from pathlib import Path
 
-from app.core import config
+from app.core import auth, config
 
 COMPOSE_LOOPBACK = False
 
@@ -28,8 +29,21 @@ def listener_ip(host: str):
 
 def require_password(host: str, *, compose: bool = False) -> None:
     local = host == "127.0.0.1" if compose else is_loopback(host)
-    if not local and not config.ACCESS_PASSWORD.strip():
-        raise RuntimeError(f"PANDITE_PASSWORD est obligatoire pour écouter hors loopback ({host}).")
+    if local or auth.initialize():
+        return
+    if config.ALLOW_NO_PASSWORD:
+        logging.getLogger(__name__).warning(
+            "Pandite écoute hors loopback sans mot de passe (%s), via PANDITE_ALLOW_NO_PASSWORD=1.", host,
+        )
+        return
+    raise RuntimeError(f"PANDITE_PASSWORD est obligatoire pour écouter hors loopback ({host}) "
+                       "tant qu'aucun mot de passe n'est enregistré.")
+
+
+def requires_setup(server: tuple[str, int] | None) -> bool:
+    """Garde aussi les démarrages ASGI qui ne passent pas par les lanceurs."""
+    return bool(server and listener_ip(server[0]) is not None and not is_loopback(server[0])
+                and not COMPOSE_LOOPBACK and not config.ALLOW_NO_PASSWORD)
 
 
 def check_uvicorn_cli() -> None:

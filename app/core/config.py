@@ -9,9 +9,9 @@ DATA_DIR = Path(os.environ.get("PANDITE_DATA_DIR", "data"))  # volume Docker en 
 # RGPD (minimisation) : durée de conservation de l'historique des recherches côté serveur, en jours
 HISTORY_DAYS = int(os.environ.get("PANDITE_HISTORY_DAYS", "30"))
 
-# mot de passe d'accès (facultatif) : à définir dès que l'outil écoute sur le réseau local (Docker),
-# sinon n'importe quel appareil du réseau peut lancer des recherches. Vide = pas de mot de passe.
+# Le mot de passe d'environnement initialise la base existante ou neuve une seule fois.
 ACCESS_PASSWORD = os.environ.get("PANDITE_PASSWORD", "")
+ALLOW_NO_PASSWORD = os.environ.get("PANDITE_ALLOW_NO_PASSWORD") == "1"
 
 # version des conditions d'utilisation : la changer redemande l'accord de chaque visiteur
 TERMS_VERSION = "2026-12-04"

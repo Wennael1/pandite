@@ -81,8 +81,8 @@
         au-delà de ce qui suit :</p>
       <ul>
         <li><b>Historique des recherches</b> (sur le serveur) : la cible saisie, son type, la durée et le nombre de comptes
-          trouvés, rattachés à ce navigateur seulement. Supprimé automatiquement au bout de
-          <b><span id="history-days">30</span> jours</b>.</li>
+          trouvés, rattachés à ce navigateur seulement. Supprimé automatiquement
+          <span id="history-retention">selon la durée de conservation configurée pour cette instance</span>.</li>
         <li><b>Cache</b> (sur le serveur) : réponses de certaines sources, icônes et adresses approximatives
           issues de la position GPS d'une image. Ces données sont rattachées à votre session et suivent la même
           durée maximale de conservation que l'historique.</li>
@@ -101,11 +101,13 @@
       <h2>Effacer mes données</h2>
       <p class="muted">Supprime l'historique et les caches de votre session sur le serveur, vos clés, votre session Google,
         votre accord à ces conditions et le dossier gardé dans le navigateur.</p>
-      <button class="btn" id="erase-btn" type="button">Effacer toutes mes données</button>
+      <a id="erase-login" href="/connexion" hidden>Se connecter pour effacer mes données</a>
+      <button class="btn" id="erase-btn" type="button" disabled>Effacer toutes mes données</button>
       <p class="muted" id="erase-done" hidden>Données effacées.</p>
     </section>
   </main>
 
-  <script src="/static/legal.js?v=1"></script>
+  <script src="/static/legal.js?v=2"></script>
+  <script type="module" src="/static/auth.js"></script>
 </body>
 </html>

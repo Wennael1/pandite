@@ -3,12 +3,22 @@
 (() => {
   const $ = (s) => document.querySelector(s);
 
-  fetch("/api/terms").then((r) => r.json()).then((t) => {
+  const btn = $("#erase-btn");
+  fetch("/api/terms").then(async (response) => {
+    if (response.status === 401 && $("#erase-login")) {
+      btn.hidden = true;
+      $("#erase-login").hidden = false;
+      return;
+    }
+    if (!response.ok) return;
+    const terms = await response.json();
     const days = $("#history-days");
-    if (days && t.history_days) days.textContent = t.history_days;
+    if (days) days.textContent = terms.history_days;
+    const retention = $("#history-retention");
+    if (retention) retention.textContent = `au bout de ${terms.history_days} jours`;
+    if (btn) btn.disabled = false;
   }).catch(() => {});
 
-  const btn = $("#erase-btn");
   if (!btn) return;
   btn.addEventListener("click", async () => {
     if (!confirm("Effacer l'historique, les clés, la session Google et l'analyse en cours de ce navigateur ?")) return;

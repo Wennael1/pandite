@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Connexion · PANDITE</title>
+  <link rel="stylesheet" href="/static/style.css?v=20">
+  <link rel="stylesheet" href="/static/comptes.css?v=7">
+  <script src="/static/theme.js?v=1"></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/">
+      <svg viewBox="0 0 32 32" width="20" height="20" aria-hidden="true"><circle cx="14" cy="14" r="9" fill="none" stroke="currentColor" stroke-width="3"/><path d="M21 21l7 7" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
+      <span class="brand-name">PANDITE</span>
+    </a>
+  </header>
+
+  <main class="accounts login">
+    <section class="acc-card">
+      <h1 class="acc-title" id="login-title">Connexion</h1>
+      <form class="security-form" id="login-form" method="post" hidden>
+        <label>Mot de passe
+          <input class="field" id="password" type="password" autocomplete="current-password" required>
+        </label>
+        <label id="confirm-label" hidden>Confirmer le mot de passe
+          <input class="field" id="confirmation" type="password" autocomplete="new-password" disabled required>
+        </label>
+        <label class="security-check"><input id="remember" type="checkbox"> Rester connecté 30 jours</label>
+        <button class="btn primary" id="login-submit" type="submit">Se connecter</button>
+      </form>
+      <p class="error" id="login-error" role="alert" hidden></p>
+      <p id="login-info" hidden></p>
+      <p><a href="/mentions-legales">Mentions légales</a></p>
+    </section>
+  </main>
+  <script type="module" src="/static/connexion.js"></script>
+</body>
+</html>
