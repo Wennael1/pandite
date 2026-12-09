@@ -23,7 +23,7 @@ $("#new-analysis").addEventListener("click", newAnalysis);
 $("#attach").addEventListener("click", () => $("#img-file").click());
 $("#img-file").addEventListener("change", (e) => pickImage(e.target.files[0]));
 // glisser-déposer ou coller une image : bascule automatiquement sur le type « Image »
-const toImage = () => { if (state.forcedType !== "image") document.querySelector('.type[data-type="image"]').click(); };
+const toImage = () => { if (state.forcedType !== "image") selectType("image"); };
 const box = $(".search-box");
 ["dragover", "dragenter"].forEach((t) => box.addEventListener(t, (e) => { e.preventDefault(); box.classList.add("over"); }));
 ["dragleave", "drop"].forEach((t) => box.addEventListener(t, (e) => { e.preventDefault(); box.classList.remove("over"); }));
@@ -40,15 +40,20 @@ function selectType(type) {
     x.setAttribute("aria-checked", on ? "true" : "false");
   });
   state.forcedType = type;
+  if ($("#input-type").value !== type) $("#input-type").value = type;
   const isImage = type === "image";
   $("#attach").hidden = !isImage;
   document.querySelector("label.advanced").hidden = isImage;
   $("#q").placeholder = isImage ? "Adresse d'une image (https://…), ou Fichier, glisser-déposer, Ctrl+V"
-    : "jane.doe@gmail.com, janedoe, +33 6 12 34 56 78, 8.8.8.8, Jane Doe";
+    : type === "company" ? "SIREN (9 chiffres), SIRET (14) ou nom d'entreprise"
+    : "jane.doe@gmail.com, janedoe, +33 6 12 34 56 78, 8.8.8.8, Jane Doe, SIREN";
   if (!isImage) state.imgFile = null;
   refreshDetected();
   $("#q").focus();
 }
+// sélecteur de type (liste déroulante) : même effet que les anciens boutons .type
+$("#input-type").addEventListener("change", (e) => selectType(e.target.value));
+const knownType = (t) => [...$("#input-type").options].some((o) => o.value === t);
 for (const b of document.querySelectorAll(".type")) {
   b.setAttribute("role", "radio");
   b.addEventListener("click", () => selectType(b.dataset.type));
@@ -89,7 +94,7 @@ function selectedModules() {
   ).map((m) => m.name);
 }
 
-const INPUT_LABEL = { email: "Email", username: "Pseudo", phone: "Téléphone", ip: "IP", domain: "Domaine", name: "Nom", image: "Image" };
+const INPUT_LABEL = { email: "Email", username: "Pseudo", phone: "Téléphone", ip: "IP", domain: "Domaine", name: "Nom", company: "Entreprise / SIREN", image: "Image" };
 // santé des sources sur 7 jours (/api/health/sites), agrégée par module
 async function moduleHealth() {
   try {
@@ -106,7 +111,7 @@ async function moduleHealth() {
 
 async function showModules() {
   const health = await moduleHealth();
-  const order = ["email", "username", "phone", "domain", "ip", "name", "image"];
+  const order = ["email", "username", "phone", "domain", "ip", "name", "company", "image"];
   const groups = order.map((t) => {
     const mods = allModules.filter((m) => m.inputs.includes(t));
     if (!mods.length) return document.createTextNode("");
@@ -228,7 +233,7 @@ termsAccepted.then(() => {
   if (params.get("q")) {
     $("#q").value = params.get("q");
     const t = params.get("type");
-    if (t) document.querySelector(`.type[data-type="${CSS.escape(t)}"]`)?.click();
+    if (t && knownType(t)) selectType(t);
     refreshDetected();
     $("#search-form").requestSubmit();
   }

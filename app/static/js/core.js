@@ -4,7 +4,7 @@
 
 const $ = (s) => document.querySelector(s);
 const SVG_NS = "http://www.w3.org/2000/svg";
-const TYPE_LABEL = { email: "Email", username: "Pseudo", phone: "Téléphone", ip: "IP", domain: "Domaine", name: "Nom", image: "Image" };
+const TYPE_LABEL = { email: "Email", username: "Pseudo", phone: "Téléphone", ip: "IP", domain: "Domaine", name: "Nom", company: "Entreprise / SIREN", image: "Image" };
 const CAUSE_LABEL = {
   timeout: "délai dépassé", blocked: "bloqué par le site (anti-robot)", network: "site injoignable",
   quota: "limite de requêtes", error: "erreur du site", action_required: "action requise",

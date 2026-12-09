@@ -70,7 +70,7 @@ async def run(query: Query, client: httpx.AsyncClient) -> list[Result]:
     if not results:
         return [info(NAME, PLATFORM, False, url, DOMAIN,
                      data={"note": "aucun marché public déclaré avec ce SIREN comme titulaire"})]
-    data = {"kind": "company_procurement", "marches": total, "derniers_marches": [summarize(r) for r in results]}
+    data = {"_kind": "company_procurement", "marches": total, "derniers_marches": [summarize(r) for r in results]}
     period = ((stats or {}).get("results") or [{}])[0]
     if period.get("debut") and period.get("fin"):
         data["periode"] = f"{period['debut'][:10]} → {period['fin'][:10]}"

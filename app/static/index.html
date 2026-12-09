@@ -34,7 +34,7 @@
       <form class="search" id="search-form" autocomplete="off">
         <div class="search-box">
           <label class="sr-only" for="q">Cible de l’enquête</label>
-          <input id="q" name="q" type="text" placeholder="Email, pseudo, téléphone, domaine…" spellcheck="false">
+          <input id="q" name="q" type="text" placeholder="Email, pseudo, téléphone, domaine, SIREN…" spellcheck="false">
           <input type="file" id="img-file" accept="image/*" hidden>
           <button class="btn attach" id="attach" type="button" hidden>Fichier</button>
           <button class="btn primary go" id="go" type="submit">
@@ -48,6 +48,7 @@
               <option value="">Automatique</option>
               <option value="username">Pseudo</option>
               <option value="name">Nom</option>
+              <option value="company">Entreprise / SIREN</option>
               <option value="domain">Domaine</option>
               <option value="ip">IP</option>
               <option value="image">Image</option>

@@ -63,7 +63,7 @@ function renderGraph() {
   const accounts = state.shown.filter((r) => ["confirmed", "probable", "possible"].includes(bucket(r)));
   const found = accounts.filter((r) => withPossible || bucket(r) !== "possible");
   // rien à relier : pas de graphe (domaine, téléphone… ou recherche finie sans compte)
-  $("#graph-panel").hidden = !accounts.length && (state.done || ["domain", "ip", "phone", "name"].includes(state.query?.type));
+  $("#graph-panel").hidden = !accounts.length && (state.done || ["domain", "ip", "phone", "name", "company"].includes(state.query?.type));
   drawGraph($("#graph"), found, state.query ? state.query.value : "", {
     icon: iconUrl,
     onSelect: focusCard,

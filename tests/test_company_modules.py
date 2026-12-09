@@ -126,7 +126,7 @@ def test_registry_absent_and_error():
 
 def test_registry_name_candidates():
     res = run_module(company_registry, "fictive", no_call, InputType.COMPANY)
-    assert len(res) == 3 and all(r.exists and r.data["kind"] == "company_candidate" for r in res)
+    assert len(res) == 3 and all(r.exists and r.data["_kind"] == "company_candidate" for r in res)
     assert "vérifier le SIREN" in res[0].data["note"]
 
 

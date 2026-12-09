@@ -40,7 +40,7 @@ def describe(record: dict) -> dict:
     e = a.get("entity") or {}
     reg = a.get("registration") or {}
     return {
-        "kind": "company_lei", "lei": a.get("lei") or record.get("id"),
+        "_kind": "company_lei", "lei": a.get("lei") or record.get("id"),
         "denomination": (e.get("legalName") or {}).get("name"), "immatriculation": e.get("registeredAs"),
         "statut_entite": e.get("status"), "statut_lei": reg.get("status"),
         "forme_juridique": (e.get("legalForm") or {}).get("id"), "juridiction": e.get("jurisdiction"),

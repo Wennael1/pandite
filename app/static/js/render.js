@@ -18,7 +18,7 @@ function counts() {
 function defaultTab(c) {
   const t = state.query?.type;
   if (t === "name") return "links";
-  if (["phone", "domain", "ip"].includes(t) && c.info) return "info";
+  if (["phone", "domain", "ip", "company"].includes(t) && c.info) return "info";
   if (c.confirmed) return "confirmed";
   if (c.probable || c.possible) return "possible";
   return state.done ? "all" : "confirmed";
@@ -315,6 +315,19 @@ const FIELD_LABEL = {
   breaches: "Fuites", entreprises: "Entreprises", naissance: "Naissance (mois/année)", score: "Score",
   criteria: "Critères", rang: "Rang", fullname: "Nom complet", bio: "Bio", location: "Localisation",
   username: "Pseudo", name: "Nom", display_name: "Nom affiché",
+  // entreprise / SIREN
+  denomination: "Dénomination", sigle: "Sigle", siren: "SIREN", siret: "SIRET", etat: "État",
+  date_creation: "Création", forme_juridique: "Forme juridique", activite: "Activité (NAF)",
+  categorie: "Catégorie", effectif: "Effectif salarié", siege: "Siège", siret_siege: "SIRET du siège",
+  etablissements: "Établissements", etablissement: "Établissement saisi", tva: "TVA intracommunautaire",
+  dirigeants: "Dirigeants publiés", rna: "RNA (association)", finances: "Derniers comptes publiés",
+  qualites: "Qualités", lei: "LEI", immatriculation: "Immatriculation déclarée", statut_entite: "Statut de l'entité",
+  statut_lei: "Statut du LEI", juridiction: "Juridiction", adresse_legale: "Adresse légale",
+  premiere_immatriculation_lei: "LEI attribué le", mise_a_jour: "Mise à jour", renouvellement: "Renouvellement",
+  societe_mere_ultime: "Société mère ultime", filiales_directes: "Filiales directes déclarées",
+  exemples_de_filiales: "Exemples de filiales", avis: "Avis publiés", derniers_avis: "Derniers avis",
+  marches: "Marchés déclarés", derniers_marches: "Derniers marchés", periode: "Période couverte",
+  annonces: "Annonces", dernieres_annonces: "Dernières annonces", sites_declares: "Sites déclarés",
 };
 
 function renderData(dl, data) {

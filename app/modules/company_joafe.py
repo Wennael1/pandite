@@ -74,6 +74,6 @@ async def run(query: Query, client: httpx.AsyncClient) -> list[Result]:
         return [info(NAME, PLATFORM, False, url, DOMAIN, data={"note": note})]
     sites = list(dict.fromkeys(r["siteweb"] for r in rows if r.get("siteweb")))
     return [info(NAME, PLATFORM, True, url, DOMAIN, data={
-        "kind": "company_association", "rna": rna, "annonces": total,
+        "_kind": "company_association", "rna": rna, "annonces": total,
         "dernieres_annonces": [summarize(r) for r in rows], "sites_declares": sites,
     })]

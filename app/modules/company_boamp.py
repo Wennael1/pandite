@@ -52,6 +52,6 @@ async def run(query: Query, client: httpx.AsyncClient) -> list[Result]:
     if not rows:
         return [info(NAME, PLATFORM, False, url, DOMAIN, data={"note": "aucun avis BOAMP ne cite ce SIREN"})]
     return [info(NAME, PLATFORM, True, url, DOMAIN, data={
-        "kind": "company_procurement", "avis": total, "derniers_avis": [summarize(r) for r in rows],
+        "_kind": "company_procurement", "avis": total, "derniers_avis": [summarize(r) for r in rows],
         "note": "avis citant le SIREN (titulaire le plus souvent, parfois acheteur)",
     })]

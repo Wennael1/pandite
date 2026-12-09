@@ -64,7 +64,7 @@ def describe(c: dict, siret: str | None = None) -> dict:
     comp = c.get("complements") or {}
     nature = c.get("nature_juridique")
     data = {
-        "kind": "company",
+        "_kind": "company",
         "denomination": c.get("nom_complet"), "sigle": c.get("sigle"), "siren": c.get("siren"),
         "etat": _etat(c), "date_creation": _date_fr(c.get("date_creation")),
         "forme_juridique": f"{NATURE[nature]} ({nature})" if nature in NATURE else nature,
@@ -125,7 +125,7 @@ async def run(query: Query, client: httpx.AsyncClient) -> list[Result]:
     out = []
     for i, c in enumerate(found.candidates):
         data = describe(c)
-        data.update(kind="company_candidate", rang=i + 1,
+        data.update(_kind="company_candidate", rang=i + 1,
                     note="nom saisi : entreprise unique au nom exact" if c is found.company
                     else "proposition de l'API pour ce nom : vérifier le SIREN")
         out.append(info(NAME, f"{PLATFORM} : {c.get('nom_complet') or c.get('siren')}", True,

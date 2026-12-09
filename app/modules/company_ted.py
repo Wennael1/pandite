@@ -68,7 +68,7 @@ async def run(query: Query, client: httpx.AsyncClient) -> list[Result]:
         return [info(NAME, PLATFORM, False, HOME, DOMAIN,
                      data={"note": "aucun avis d'attribution TED pour ce SIREN ou ses SIRET"})]
     return [info(NAME, PLATFORM, True, notice_url(notices[0]["publication-number"]), DOMAIN, data={
-        "kind": "company_procurement", "avis": total,
+        "_kind": "company_procurement", "avis": total,
         "derniers_avis": [summarize(n) for n in notices],
         "note": "un avis peut citer plusieurs attributaires",
     })]
