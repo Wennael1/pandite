@@ -171,6 +171,52 @@ window.imint = (() => {
     sec.append(out, form, err, hint(d.sun?.note || "Calcul astronomique local (aucune requête) : un indice à comparer avec les ombres, pas une preuve de l'heure."));
   }
 
+  // ELA, tables de quantification, vignette EXIF : des INDICES, jamais un verdict
+  function renderForensics(f) {
+    if (!f) return;
+    const sec = section("Indices de retouche : ELA, quantification JPEG, vignette EXIF");
+    sec.append(el("p", "img-warn", "Indices seulement, jamais un verdict : " + f.note));
+    sec.append(el("h3", "img-sub", "Analyse du niveau d'erreur (ELA)"));
+    if (!f.ela) sec.append(el("p", null, "Non calculée (image trop grande ou illisible)."));
+    else {
+      const img = el("img", "img-ela");
+      img.src = f.ela.image;
+      img.alt = "Carte ELA : écarts de recompression amplifiés";
+      const dl = el("dl", "facts");
+      fact(dl, "Recompression", `JPEG qualité ${f.ela.quality}${f.ela.jpeg_source ? "" : " (fichier source non JPEG : peu significatif)"}`);
+      fact(dl, "Écart max / moyen", `${f.ela.max_error} / ${f.ela.mean_error}`);
+      sec.append(img, dl, hint(f.ela.note));
+    }
+    sec.append(el("h3", "img-sub", "Tables de quantification JPEG"));
+    const q = f.quantization;
+    if (!q) sec.append(el("p", null, "Sans objet (image non JPEG)."));
+    else {
+      const dl = el("dl", "facts");
+      fact(dl, "Qualité estimée", q.estimated_quality != null ? `≈ ${q.estimated_quality}` : "?");
+      fact(dl, "Tables standard libjpeg", q.standard == null ? "?" : q.standard ? "oui" : "non");
+      fact(dl, "Nombre de tables", q.tables);
+      const raw = el("details", "img-course");
+      raw.append(el("summary", null, "Valeurs brutes"));
+      Object.entries(q.values || {}).forEach(([k, v]) => raw.append(el("pre", "img-pre", `table ${k} : ${v.join(" ")}`)));
+      sec.append(dl, raw);
+      if (q.note) sec.append(hint(q.note));
+    }
+    sec.append(el("h3", "img-sub", "Vignette EXIF"));
+    const t = f.thumbnail;
+    if (!t) sec.append(el("p", null, "Pas de vignette EXIF."));
+    else if (!t.readable) sec.append(el("p", null, "Vignette présente mais illisible."));
+    else {
+      const img = el("img", "img-ela");
+      img.src = t.image;
+      img.alt = "Vignette EXIF incorporée au fichier";
+      const dl = el("dl", "facts");
+      fact(dl, "Taille", `${t.width}×${t.height}`);
+      fact(dl, "Écart avec l'image", `${t.distance} bits sur 64${t.ratio_differs ? " · proportions différentes" : ""}`);
+      fact(dl, "Correspond", t.differs ? "non (à examiner)" : "oui");
+      sec.append(img, dl, hint(t.note));
+    }
+  }
+
   // envoie un fichier OU une adresse d'image ; renvoie le JSON d'analyse (ou lève une erreur lisible)
   async function analyze({ file, url }) {
     const fd = new FormData();
@@ -221,6 +267,7 @@ window.imint = (() => {
       extra.replaceChildren();
       renderSun(d);
       renderMeta(d.meta);
+      renderForensics(d.forensics);
     }
   }
 

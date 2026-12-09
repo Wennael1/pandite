@@ -5,6 +5,7 @@
 - empreinte perceptuelle (dHash 64 bits) pour comparer avec des avatars ;
 - liens de recherche d'image inversée (Google Lens, Yandex, Bing, TinEye) quand l'image a une URL publique ;
 - métadonnées étendues lues localement (imint_meta) : XMP, IPTC, manifeste C2PA, marqueurs d'IA générative ;
+- indices de retouche (imint_forensics) : ELA, tables de quantification JPEG, vignette EXIF (indices, pas verdict) ;
 - position du soleil au lieu et à l'heure de la prise de vue (imint_sun, calcul local) si l'heure UTC est établie.
 Une image republiée par un réseau social a presque toujours perdu son EXIF : c'est signalé, pas une erreur.
 """
@@ -20,7 +21,7 @@ from urllib.parse import quote, urljoin
 import httpx
 from PIL import ExifTags, Image, ImageOps
 
-from app.core import imint_meta, imint_sun, store
+from app.core import imint_forensics, imint_meta, imint_sun, store
 from app.core.http import PANDITE_UA
 from app.core.public_http import public_stream
 
@@ -33,6 +34,7 @@ COMPONENTS = [
     ("image_hash", "Empreintes SHA-256 et dHash (comparaison avec d'autres images ou avatars)"),
     ("image_reverse", "Recherche d'image inversée : Google Lens, Yandex, Bing, TinEye"),
     ("image_sun", "Position du soleil (azimut, élévation, ombres) au lieu et à l'heure de la photo : calcul local"),
+    ("image_forensics", "Indices de retouche : ELA, tables de quantification JPEG, vignette EXIF (jamais un verdict)"),
     ("image_meta", "XMP, IPTC, manifeste C2PA (lu, non vérifié) et marqueurs d'IA générative : indices, jamais preuve"),
 ]
 NOMINATIM = "https://nominatim.openstreetmap.org/reverse"
@@ -225,6 +227,7 @@ async def analyze(data: bytes, client: httpx.AsyncClient, source_url: str | None
         "notes": [],
     }
     out["meta"] = read_meta(img, data, tags)
+    out["forensics"] = imint_forensics.analyze(img)
     if not tags and not gps:
         out["notes"].append("Aucune métadonnée EXIF : image probablement republiée par un réseau social "
                             "(ils les suppriment) ou nettoyée.")

@@ -194,6 +194,8 @@ main { max-width: 1440px; margin: 0 auto; padding: 0 32px 80px; }
 .img-field .field { height: 36px; min-width: 0; width: 11em; }
 .img-actions .btn { align-self: flex-end; }
 .img-course summary { cursor: pointer; font-size: 13px; color: var(--text-2); margin-top: 8px; }
+.img-warn { font-size: 13px; color: var(--text-2); border-left: 3px solid var(--accent); padding: 4px 0 4px 10px; margin: 4px 0 8px; }
+.img-pre { font-family: var(--mono); font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; margin: 4px 0; }
 .img-thumbs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .img-thumbs a { display: block; width: 120px; font-size: 11px; overflow-wrap: anywhere; }
 .img-thumbs img { width: 120px; height: 90px; object-fit: cover; border-radius: var(--radius-sm); display: block; }
