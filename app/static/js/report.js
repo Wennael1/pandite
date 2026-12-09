@@ -64,9 +64,38 @@ function addToReport(r) {
 function reportEntries() {
   return [...report.items.values()];
 }
+// compteur du bouton « Rapport » de l'écran Enquête (absent des autres écrans)
 function updateReportBtn() {
-  $("#report-count").textContent = report.items.size;
-  $("#report-btn").disabled = report.items.size === 0;
+  const count = $("#report-count"), btn = $("#report-btn");
+  if (count) count.textContent = report.items.size;
+  if (btn) btn.disabled = report.items.size === 0;
+}
+// niveau et preuve d'une ligne : ceux saisis par l'analyste, sinon les valeurs par défaut
+const entryLevel = (it) => it.level || defaultLevel(it.result);
+const entryEvidence = (it) => (it.evidence ?? defaultEvidence(it.result)).trim();
+// déplace un élément du dossier de `delta` places (l'ordre du dossier est celui du rapport)
+function moveReportItem(key, delta) {
+  const entries = [...report.items.entries()];
+  const i = entries.findIndex(([k]) => k === key);
+  const j = i + delta;
+  if (i < 0 || j < 0 || j >= entries.length) return false;
+  [entries[i], entries[j]] = [entries[j], entries[i]];
+  report.items.clear();
+  for (const [k, v] of entries) report.items.set(k, v);
+  saveReport();
+  return true;
+}
+// place l'élément `key` juste avant `beforeKey` (null : à la fin) ; glisser-déposer
+function placeReportItem(key, beforeKey) {
+  if (key === beforeKey || !report.items.has(key)) return false;
+  const moved = report.items.get(key);
+  const entries = [...report.items.entries()].filter(([k]) => k !== key);
+  const at = beforeKey == null ? entries.length : entries.findIndex(([k]) => k === beforeKey);
+  entries.splice(at < 0 ? entries.length : at, 0, [key, moved]);
+  report.items.clear();
+  for (const [k, v] of entries) report.items.set(k, v);
+  saveReport();
+  return true;
 }
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -94,14 +123,15 @@ function reportTargets() {
 
 // brouillon de synthèse exécutive : l'essentiel d'abord, avec le niveau de confiance
 function draftSummary(entries, targets) {
-  const cls = (e) => LEVEL_CLASS(defaultLevel(e.result));
+  const cls = (e) => LEVEL_CLASS(e.level || defaultLevel(e.result));
   const acc = entries.filter((e) => e.result.category === "account");
   const high = acc.filter((e) => cls(e) === "lv1"), mid = acc.filter((e) => cls(e) === "lv2");
   const low = entries.filter((e) => ["lv3", "lv4"].includes(cls(e)));
   const names = (xs) => xs.slice(0, 6).map((e) => e.result.platform).join(", ") + (xs.length > 6 ? "…" : "");
   const pivots = new Set(entries.map((e) => e.result.via).filter(Boolean));
+  if (!entries.length) return "";
   return [
-    `Point(s) d'entrée : ${targets.map((t) => `${(TYPE_LABEL[t.type] || "cible").toLowerCase()} « ${t.value} »`).join(", ")}.`,
+    targets.length ? `Point(s) d'entrée : ${targets.map((t) => `${(TYPE_LABEL[t.type] || "cible").toLowerCase()} « ${t.value} »`).join(", ")}.` : "",
     high.length ? `${high.length} compte(s) rattaché(s) avec une confiance élevée : ${names(high)}.`
       : "Aucun compte n'est rattaché avec une confiance élevée.",
     mid.length ? `${mid.length} compte(s) avec une confiance moyenne : ${names(mid)}.` : "",
@@ -111,120 +141,79 @@ function draftSummary(entries, targets) {
   ].filter(Boolean).join(" ");
 }
 
-function openReport() {
-  let meta = {};
-  try { meta = JSON.parse(localStorage.getItem("pandite-report-meta") || "{}"); } catch {}
-  const targets = reportTargets();
-  const main = targets.map((t) => t.value).join(", ") || state.query?.value || "";
+const REPORT_META_FIELDS = { case: "#rm-case", question: "#rm-question", client: "#rm-client",
+  analyst: "#rm-analyst", class: "#rm-class", analysis: "#rm-analysis", reco: "#rm-reco" };
+const DEFAULT_RECO = [
+  "Restreindre la visibilité des informations personnelles exposées.",
+  "Dissocier les pseudonymes entre plateformes pour casser la chaîne de pivots.",
+  "Sensibiliser la personne au risque d'ingénierie sociale lié à l'exposition croisée.",
+].join("\n");
+function readReportMeta() {
+  try { return JSON.parse(localStorage.getItem("pandite-report-meta") || "{}"); } catch { return {}; }
+}
+// remplit l'en-tête, les textes et la fiche de cadrage de l'écran Rapport
+function loadReportMeta() {
+  const meta = readReportMeta();
+  const main = reportTargets().map((t) => t.value).join(", ") || state.query?.value || "";
   $("#rm-case").value = meta.case || (main ? "Investigation — " + main : "Investigation OSINT");
   $("#rm-question").value = meta.question || (main ? `Quelles informations publiques permettent de relier « ${main} » à une personne ?` : "");
   $("#rm-client").value = meta.client || "";
   $("#rm-analyst").value = meta.analyst || "";
   $("#rm-class").value = meta.class || "Interne — TLP:AMBER";
-  $("#rm-summary").value = draftSummary(reportEntries(), targets);
   $("#rm-analysis").value = meta.analysis || "";
   $("#rm-notes").value = dossier.notes || "";
-  $("#rm-reco").value = meta.reco || [
-    "Restreindre la visibilité des informations personnelles exposées.",
-    "Dissocier les pseudonymes entre plateformes pour casser la chaîne de pivots.",
-    "Sensibiliser la personne au risque d'ingénierie sociale lié à l'exposition croisée.",
-  ].join("\n");
-  $("#report-note").hidden = true;
+  $("#rm-reco").value = meta.reco ?? DEFAULT_RECO;
+  // synthèse : celle de l'analyste si elle l'a modifiée, sinon le brouillon automatique (tenu à jour)
+  const auto = draftSummary(reportEntries(), reportTargets());
+  $("#rm-summary").value = meta.summary && meta.summary !== meta.summaryAuto ? meta.summary : auto;
+  $("#rm-summary").dataset.auto = meta.summary && meta.summary !== meta.summaryAuto ? (meta.summaryAuto || "") : auto;
   fillFraming();
-  $("#report-pick-confirmed").hidden = !state.shown.some((r) => ["confirmed", "probable"].includes(bucket(r)));
-  renderReportRows();
-  $("#report-dialog").showModal();
+}
+// brouillon de synthèse recalculé quand le dossier change, sauf si l'analyste a réécrit la synthèse
+function refreshSummaryDraft() {
+  const box = $("#rm-summary");
+  const auto = draftSummary(reportEntries(), reportTargets());
+  if (box.value.trim() === (box.dataset.auto || "").trim()) box.value = auto;
+  box.dataset.auto = auto;
 }
 
-function renderReportRows() {
-  const box = $("#report-rows");
-  const entries = reportEntries();
-  $("#report-rows-count").textContent = entries.length;
-  for (const id of ["#report-preview", "#report-md", "#report-pdf", "#report-bundle"]) $(id).disabled = !entries.length;
-  if (!entries.length) {
-    box.replaceChildren(el("p", "muted", "Aucun élément dans le dossier. Fermez, lancez des recherches et ajoutez les résultats qui concernent la personne : ils s'accumulent ici."));
-    return;
+// modèle du rapport : en-tête et textes (champs de l'écran Rapport) + lignes du dossier, dans son ordre.
+// persist : enregistre aussi l'en-tête (ce navigateur), les notes et la fiche de cadrage (serveur).
+function reportModel({ persist = true, redacted = $("#report-redacted").checked } = {}) {
+  const meta = {};
+  for (const [k, id] of Object.entries(REPORT_META_FIELDS)) meta[k] = $(id).value.trim();
+  meta.summary = $("#rm-summary").value.trim();
+  if (persist) {
+    try {
+      localStorage.setItem("pandite-report-meta",
+        JSON.stringify({ ...meta, summaryAuto: ($("#rm-summary").dataset?.auto || "").trim() }));
+    } catch {}
   }
-  // regroupe par point d'entrée (recherche) pour montrer la corrélation entre sections
-  const order = { confirmed: 0, probable: 1, possible: 2, info: 3, notfound: 4 };
-  const groups = new Map();
-  for (const it of entries) {
-    const g = it.query?.value || "Sans recherche associée";
-    if (!groups.has(g)) groups.set(g, { type: it.query?.type, items: [] });
-    groups.get(g).items.push(it);
-  }
-  const frag = [];
-  for (const [gval, g] of groups) {
-    g.items.sort((a, b) => (order[bucket(a.result)] ?? 9) - (order[bucket(b.result)] ?? 9)
-      || a.result.platform.localeCompare(b.result.platform));
-    frag.push(el("div", "report-group-label",
-      `${TYPE_LABEL[g.type] || g.type || "Recherche"} · ${gval} (${g.items.length})`));
-    for (const it of g.items) frag.push(reportRowNode(it));
-  }
-  box.replaceChildren(...frag);
-}
-
-function reportRowNode(it) {
-  const r = it.result;
-  const key = reportKey(r);
-  const row = el("div", "report-row");
-  row.dataset.key = key;
-  const head = el("div", "report-row-head");
-  head.append(el("strong", null, r.platform));
-  if (r.url && safeUrl(r.url)) {
-    const a = el("a", "report-row-url", r.url); a.href = safeUrl(r.url);
-    a.target = "_blank"; a.rel = "noopener noreferrer";
-    head.append(a);
-  }
-  const rm = el("button", "report-row-rm");
-  rm.innerHTML = ICON_X;
-  rm.type = "button"; rm.title = "Retirer du dossier"; rm.setAttribute("aria-label", rm.title);
-  rm.addEventListener("click", () => {
-    report.items.delete(key); updateReportBtn(); saveReport(); renderReportRows(); renderCards();
-  });
-  head.append(rm);
-  const ctrls = el("div", "report-row-ctrls");
-  const sel = el("select", "report-row-level");
-  const def = defaultLevel(r);
-  LEVELS.forEach((lv) => { const o = el("option", null, lv); o.value = lv; if (lv === def) o.selected = true; sel.append(o); });
-  const ev = el("input", "report-row-ev");
-  ev.type = "text"; ev.placeholder = "Preuve du lien (ex. même avatar, lien dans la bio)"; ev.value = defaultEvidence(r);
-  ctrls.append(sel, ev);
-  row.append(head, ctrls);
-  return row;
-}
-
-function reportModel() {
-  const meta = {
-    case: $("#rm-case").value.trim(),
-    question: $("#rm-question").value.trim(),
-    client: $("#rm-client").value.trim(),
-    analyst: $("#rm-analyst").value.trim(),
-    class: $("#rm-class").value.trim(),
-    summary: $("#rm-summary").value.trim(),
-    analysis: $("#rm-analysis").value.trim(),
-    reco: $("#rm-reco").value.trim(),
-  };
-  try { localStorage.setItem("pandite-report-meta", JSON.stringify(meta)); } catch {}
   meta.notes = $("#rm-notes").value.trim();
-  meta.framing = readFraming();
-  if (meta.notes !== dossier.notes) { dossier.notes = meta.notes; saveDossier(); }
-  const rows = [...$("#report-rows").querySelectorAll(".report-row")].map((row) => {
-    const it = report.items.get(row.dataset.key);
-    return it && {
-      result: it.result,
-      query: it.query,
-      at: it.result.collected_at || it.at || null,
-      level: row.querySelector(".report-row-level").value,
-      evidence: row.querySelector(".report-row-ev").value.trim(),
-      review: reviewOf(it.result),
-      history_id: it.history_id || null,
-      captures: capturesOf(it.result).map(({ id, url, final_url, status, captured_at, png_sha256, html_sha256 }) =>
-        ({ id, url, final_url, status, captured_at, png_sha256, html_sha256 })),
-    };
-  }).filter(Boolean);
+  meta.framing = readFraming(persist);
+  if (persist && meta.notes !== dossier.notes) { dossier.notes = meta.notes; saveDossier(); }
+  const rows = reportEntries().map((it) => ({
+    result: it.result,
+    query: it.query,
+    at: it.result.collected_at || it.at || null,
+    level: entryLevel(it),
+    evidence: entryEvidence(it),
+    review: reviewOf(it.result),
+    history_id: it.history_id || null,
+    captures: capturesOf(it.result).map(({ id, url, final_url, status, captured_at, png_sha256, html_sha256 }) =>
+      ({ id, url, final_url, status, captured_at, png_sha256, html_sha256 })),
+  }));
   const model = { meta, rows };
-  return $("#report-redacted").checked ? redactExport(model) : model;
+  return redacted ? redactExport(model) : model;
+}
+
+// export JSON du dossier (lignes, niveaux, preuves, relectures, en-tête) ; expurgé ou non
+function exportDossierJson(redacted) {
+  const model = reportModel({ redacted });
+  const payload = { generated_at: new Date().toISOString(), ...model };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+  const t = redacted ? "expurge" : reportTargets()[0]?.value || "dossier";
+  saveBlob(blob, `dossier-osint-${t.replace(/[^\w.@+-]/g, "_")}-${new Date().toISOString().slice(0, 10)}.json`);
 }
 
 // ---------- contenu du rapport : un seul modèle, deux rendus (HTML / PDF et Markdown) ----------
@@ -680,18 +669,6 @@ function reportFileName() {
   if ($("#report-redacted").checked) return "rapport-osint-expurge";
   const t = reportTargets()[0]?.value || "dossier";
   return `rapport-osint-${t.replace(/[^\w.@+-]/g, "_")}-${new Date().toISOString().slice(0, 10)}`;
-}
-
-async function previewReport() {
-  const model = reportModel();
-  if (!model.rows.length) return;
-  const w = window.open("", "_blank"); // ouvert tout de suite, sinon le bloqueur de fenêtres l'arrête
-  if (!w) { alert("Autorisez les fenêtres surgissantes pour afficher l'aperçu."); return; }
-  w.document.write('<p style="font:14px system-ui;padding:24px">Préparation du rapport…</p>');
-  const html = await buildReport(model, { forPdf: false });
-  w.document.open();
-  w.document.write(html);
-  w.document.close();
 }
 
 async function downloadMarkdown() {

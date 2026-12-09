@@ -130,7 +130,7 @@ async function resetDossier() {
   try { await fetch("/api/dossier", { method: "DELETE" }); } catch {}
 }
 
-// ---------- fiche de cadrage (fenêtre Rapport) ----------
+// ---------- fiche de cadrage (écran Rapport) ----------
 const FRAMING_FIELDS = { objective: "#fr-objective", legal_basis: "#fr-legal", consent: "#fr-consent",
   recipient: "#fr-recipient", end_date: "#fr-end" };
 function fillFraming() {
@@ -141,13 +141,13 @@ function showFramingExpiry() {
   const end = $("#fr-end").value;
   $("#framing-expired").hidden = !(end && end < new Date().toISOString().slice(0, 10));
 }
-// lit la fiche ; l'enregistre sur le serveur si elle a changé
-function readFraming() {
+// lit la fiche ; l'enregistre sur le serveur si elle a changé (et si persist)
+function readFraming(persist = true) {
   const framing = {};
   for (const [k, id] of Object.entries(FRAMING_FIELDS)) framing[k] = $(id).value.trim();
   framing.end_date = framing.end_date || null;
   const norm = (f) => JSON.stringify(Object.keys(FRAMING_FIELDS).map((k) => f?.[k] || null));
-  if (norm(framing) !== norm(dossier.framing)) {
+  if (persist && norm(framing) !== norm(dossier.framing)) {
     dossier.framing = framing;
     saveDossier();
   }
@@ -205,11 +205,11 @@ function journalBlocks(journals) {
 }
 
 // ---------- exports CSV et Obsidian (mis en forme par le serveur, rien n'est collecté) ----------
-async function exportServer(kind) {
-  const redacted = $("#export-redacted").checked;
-  const payload = { query: state.query, results: state.results, reviews: reviewsFor(state.results), notes: dossier.notes || "" };
+// par défaut : la recherche affichée (écran Enquête) ; l'écran Rapport passe les résultats du dossier
+async function exportServer(kind, { query = state.query, results = state.results,
+  redacted = $("#export-redacted").checked, btn = $(kind === "csv" ? "#export-csv" : "#export-obsidian") } = {}) {
+  const payload = { query, results, reviews: reviewsFor(results), notes: dossier.notes || "" };
   const body = { ...(redacted ? redactExport(payload) : payload), redacted };
-  const btn = $(kind === "csv" ? "#export-csv" : "#export-obsidian");
   btn.disabled = true;
   try {
     const r = await fetch(`/api/export/${kind}`, {

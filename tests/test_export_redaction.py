@@ -64,13 +64,10 @@ state.proposedPivots = [{ type: "email", value: "zoe.private@example.org" }];
 addToReport(result);
 JSON.stringify({query, result});
 `, context);
-fields.set("#report-rows", {
-  querySelectorAll: () => [{
-    dataset: { key: "u:https://town.example.org/notice" },
-    querySelector: (key) => ({
-      value: key === ".report-row-level" ? "Info" : "Zoé Exemple ; zoe.private@example.org ; zeta[at]example[dot]org ; +33 6 12 34 56 78 ; 192.0.2.197 ; 2001:db8::96ab",
-    }),
-  }],
+// niveau et preuve saisis sur l'écran Rapport : gardés avec l'élément du dossier
+Object.assign(vm.runInContext("report", context).items.get("u:https://town.example.org/notice"), {
+  level: "Info",
+  evidence: "Zoé Exemple ; zoe.private@example.org ; zeta[at]example[dot]org ; +33 6 12 34 56 78 ; 192.0.2.197 ; 2001:db8::96ab",
 });
 // Aucun logo ni photo à charger pendant le test du modèle envoyé au moteur PDF.
 vm.runInContext("iconData = async () => null", context);

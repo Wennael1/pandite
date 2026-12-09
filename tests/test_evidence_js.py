@@ -253,8 +253,7 @@ run("reviews").set(r.data._key, {{ verdict: "validated", reason: "même nom : Zo
 run("captures").set(r.data._key, [{{ id: 3, result_key: r.data._key, url: r.url, captured_at: "2026-01-01T00:00:00Z",
   png_sha256: "a".repeat(64), html_sha256: "b".repeat(64) }}]);
 field("#rm-notes").value = "Zoé Fictive a donné son accord"; // notes du dossier (fenêtre Rapport)
-fields.set("#report-rows", {{ querySelectorAll: () => [{{ dataset: {{ key: run("reportKey")(r) }},
-  querySelector: (k) => ({{ value: k === ".report-row-level" ? "4 — Douteuse" : "" }}) }}] }});
+Object.assign(run("report").items.get(run("reportKey")(r)), {{ level: "4 — Douteuse", evidence: "" }}); // écran Rapport
 responses["GET /api/history/7/journal"] = {{ status: 200, body: {{ id: 7, query: "Zoé Fictive", type: "name",
   started_at: 1767225600, duration: 1, journal: [] }} }};
 responses["POST /api/bundle"] = {{ status: 200, body: {{}}, raw: "PK", headers: {{ "X-Bundle-SHA256": "f".repeat(64),
