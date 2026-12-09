@@ -18,6 +18,7 @@ $("#report-pick-confirmed").addEventListener("click", () => {
   updateReportBtn(); saveReport(); renderReportRows(); renderCards();
 });
 $("#review-save").addEventListener("click", saveReview);
+$("#fr-end").addEventListener("change", showFramingExpiry);
 $("#review-close").addEventListener("click", () => $("#review-dialog").close());
 $("#search-form").addEventListener("submit", search);
 $("#cancel-btn").addEventListener("click", cancelSearch);

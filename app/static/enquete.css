@@ -171,3 +171,8 @@
 .compare-out h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-1); }
 .compare-out ul { margin: 0; padding-left: 18px; font-size: 13px; }
 .compare-out li { margin: 2px 0; overflow-wrap: anywhere; }
+
+/* fiche de cadrage (fenêtre Rapport) */
+.framing { border: 1px solid var(--line); border-radius: var(--radius-sm); margin: 0 0 var(--space-4); padding: var(--space-2) var(--space-3) var(--space-3); }
+.framing legend { font-weight: 500; padding: 0 var(--space-1); }
+.framing .muted { margin: 0 0 var(--space-2); font-size: 12px; }

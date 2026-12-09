@@ -76,6 +76,80 @@ async function resetDossier() {
   try { await fetch("/api/dossier", { method: "DELETE" }); } catch {}
 }
 
+// ---------- fiche de cadrage (fenêtre Rapport) ----------
+const FRAMING_FIELDS = { objective: "#fr-objective", legal_basis: "#fr-legal", consent: "#fr-consent",
+  recipient: "#fr-recipient", end_date: "#fr-end" };
+function fillFraming() {
+  for (const [k, id] of Object.entries(FRAMING_FIELDS)) $(id).value = dossier.framing?.[k] || "";
+  showFramingExpiry();
+}
+function showFramingExpiry() {
+  const end = $("#fr-end").value;
+  $("#framing-expired").hidden = !(end && end < new Date().toISOString().slice(0, 10));
+}
+// lit la fiche ; l'enregistre sur le serveur si elle a changé
+function readFraming() {
+  const framing = {};
+  for (const [k, id] of Object.entries(FRAMING_FIELDS)) framing[k] = $(id).value.trim();
+  framing.end_date = framing.end_date || null;
+  const norm = (f) => JSON.stringify(Object.keys(FRAMING_FIELDS).map((k) => f?.[k] || null));
+  if (norm(framing) !== norm(dossier.framing)) {
+    dossier.framing = framing;
+    saveDossier();
+  }
+  return framing;
+}
+const LEGAL_LABELS = [["objective", "Objectif"], ["legal_basis", "Base légale"], ["consent", "Consentement"],
+  ["recipient", "Destinataire"], ["end_date", "Fin de conservation du dossier"]];
+// lignes « Périmètre et méthode » tirées de la fiche de cadrage
+function framingRows(framing) {
+  return LEGAL_LABELS.filter(([k]) => framing?.[k]).map(([k, label]) => [label,
+    k === "end_date" ? new Date(framing[k] + "T00:00:00").toLocaleDateString("fr-FR", { dateStyle: "long" }) : framing[k]]);
+}
+
+// ---------- journal d'audit joint au rapport ----------
+// journaux des recherches d'où viennent les lignes du dossier (GET /api/history/{id}/journal)
+async function attachJournals(model) {
+  const ids = [...new Set(model.rows.map((x) => x.history_id).filter(Boolean))];
+  if (!ids.length) return model;
+  const journals = (await Promise.all(ids.map(async (id) => {
+    try {
+      const r = await fetch(`/api/history/${encodeURIComponent(id)}/journal`);
+      if (!r.ok) return null;
+      const j = await r.json();
+      return { id: j.id, target: { type: j.type, value: j.query }, started_at: j.started_at, duration: j.duration,
+        journal: j.journal };
+    } catch { return null; }
+  }))).filter(Boolean);
+  model.journals = $("#report-redacted").checked ? redactExport({ journals }).journals : journals;
+  return model;
+}
+const JOURNAL_STATUS = { ok: "ok", partial: "partiel", failed: "échec", timeout: "délai dépassé", error: "erreur",
+  cancelled: "annulé" };
+const JOURNAL_REQUESTS_SHOWN = 4;
+// annexe : une table par recherche, quelques requêtes par module (le journal complet est dans le paquet ZIP)
+function journalBlocks(journals) {
+  const blocks = [{ p: "Pour chaque module : version (empreinte du code et des bibliothèques), heure UTC, durée, statut, et les requêtes envoyées (URL exacte demandée, URL finale après redirections, statut HTTP). Les paramètres sensibles (jetons, clés) sont retirés des URL." }];
+  for (const j of journals || []) {
+    blocks.push({ h3: `${TYPE_LABEL[j.target?.type] || "Recherche"} « ${j.target?.value} » — ${new Date(j.started_at * 1000).toISOString().replace(/\.\d+Z$/, "Z")}` });
+    blocks.push({ table: {
+      head: ["Module", "Version", "Début (UTC)", "Durée", "Statut", "Requêtes"],
+      rows: (j.journal || []).map((e) => {
+        const reqs = (e.requests || []).filter((q) => !q.redirect).slice(0, JOURNAL_REQUESTS_SHOWN).flatMap((q, i) => [
+          i ? { br: true } : "", { t: `${q.method || "GET"} ${q.url}`, mono: true, small: true },
+          q.final_url ? [" → ", { t: q.final_url, mono: true, small: true }] : "",
+          ` (${q.final_status || q.status || q.error || "?"})`]);
+        const more = (e.requests_total || 0) - Math.min(JOURNAL_REQUESTS_SHOWN, (e.requests || []).filter((q) => !q.redirect).length);
+        return [{ t: e.module, mono: true }, { t: e.version, small: true }, { t: e.started_at, mono: true },
+          fmtSec(e.duration || 0), JOURNAL_STATUS[e.status] || e.status,
+          [`${e.requests_total || 0} requête(s)${e.cache_hits ? `, ${e.cache_hits} relue(s) en cache` : ""}`,
+            reqs.length ? { br: true } : "", ...reqs, more > 0 ? [{ br: true }, `… ${more} autre(s)`] : ""]];
+      }),
+    } });
+  }
+  return blocks;
+}
+
 // relectures des résultats d'un ensemble (exports) : clé -> relecture
 function reviewsFor(results) {
   const out = {};

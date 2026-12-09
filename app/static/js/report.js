@@ -130,6 +130,7 @@ function openReport() {
     "Sensibiliser la personne au risque d'ingénierie sociale lié à l'exposition croisée.",
   ].join("\n");
   $("#report-note").hidden = true;
+  fillFraming();
   $("#report-pick-confirmed").hidden = !state.shown.some((r) => ["confirmed", "probable"].includes(bucket(r)));
   renderReportRows();
   $("#report-dialog").showModal();
@@ -206,6 +207,7 @@ function reportModel() {
   };
   try { localStorage.setItem("pandite-report-meta", JSON.stringify(meta)); } catch {}
   meta.notes = $("#rm-notes").value.trim();
+  meta.framing = readFraming();
   if (meta.notes !== dossier.notes) { dossier.notes = meta.notes; saveDossier(); }
   const rows = [...$("#report-rows").querySelectorAll(".report-row")].map((row) => {
     const it = report.items.get(row.dataset.key);
@@ -216,6 +218,7 @@ function reportModel() {
       level: row.querySelector(".report-row-level").value,
       evidence: row.querySelector(".report-row-ev").value.trim(),
       review: reviewOf(it.result),
+      history_id: it.history_id || null,
     };
   }).filter(Boolean);
   const model = { meta, rows };
@@ -297,7 +300,7 @@ function parseVia(via) {
   return m ? { kind: m[1], value: m[2], source: m[3] || "" } : { kind: "", value: via, source: "" };
 }
 
-function reportContent({ meta, rows }, { icons = new Map(), photo = null } = {}) {
+function reportContent({ meta, rows, journals }, { icons = new Map(), photo = null } = {}) {
   const items = rows.map((x, i) => ({ ...x, cls: LEVEL_CLASS(x.level), sid: `S${i + 1}` }));
   const targets = [], seenT = new Set();
   for (const { query } of items) {
@@ -340,6 +343,7 @@ function reportContent({ meta, rows }, { icons = new Map(), photo = null } = {})
       ["Période de collecte", dates.length ? (fmtWhen(dates[0]) === fmtWhen(dates[dates.length - 1])
         ? fmtWhen(dates[0]) : `du ${fmtWhen(dates[0])} au ${fmtWhen(dates[dates.length - 1])}`) : "non notée"],
       meta.client ? ["Commanditaire", meta.client] : null,
+      ...framingRows(meta.framing),
       ["Outil", ["PANDITE, modules ", { t: modules.join(", "), mono: true }]],
     ].filter(Boolean) },
     { h3: "Méthode" },
@@ -461,6 +465,7 @@ function reportContent({ meta, rows }, { icons = new Map(), photo = null } = {})
         { validated: "Validé", false_positive: "Faux positif" }[x.review.verdict] || "Non tranché",
         x.review.reason || "—", x.review.note || "—"]),
     } }] }] : []),
+    ...(journals?.length ? [{ title: "Journal d'audit de la collecte", blocks: journalBlocks(journals) }] : []),
     { title: "Échelle de confiance", blocks: [{ table: {
       head: ["Niveau", "Confiance", "Signification"],
       rows: LEVELS.map((lv) => { const c = LEVEL_CLASS(lv); return [lv, [{ mark: c }, { t: CONFIDENCE[c] }], LEVEL_MEANING[c]]; }),
@@ -581,6 +586,7 @@ function reportMarkdown(c) {
 
 // logos et photo intégrés : le rapport tient en un seul fichier, le PDF se fabrique sans réseau
 async function buildReport(model, { forPdf }) {
+  await attachJournals(model);
   const domains = [...new Set(model.rows.map((x) => domainOf(x.result)).filter(Boolean))];
   const icons = new Map(await Promise.all(domains.map(async (d) => [d, await iconData(d)])));
   const photoUrl = reportProfile(model.rows.filter((x) => x.result.category === "account" && /^[12]/.test(x.level))).photo;
@@ -676,9 +682,10 @@ async function previewReport() {
   w.document.close();
 }
 
-function downloadMarkdown() {
+async function downloadMarkdown() {
   const model = reportModel();
   if (!model.rows.length) return;
+  if (model.rows.some((x) => x.history_id)) await attachJournals(model);
   saveBlob(new Blob([reportMarkdown(reportContent(model))], { type: "text/markdown;charset=utf-8" }), reportFileName() + ".md");
 }
 

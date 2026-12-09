@@ -245,6 +245,31 @@
     </div>
     <p class="muted">Le dossier rassemble <b>tout ce que vous cochez, sur toutes vos recherches</b> (pseudo, email, téléphone, domaine, nom, image), pour corréler plusieurs sections. Ajustez le niveau de fiabilité et la preuve de chaque ligne, remplissez l'en-tête, puis affichez l'aperçu, ou téléchargez le rapport en PDF ou en Markdown. Le PDF est fabriqué par ce serveur PANDITE : rien n'est envoyé ailleurs.</p>
 
+    <fieldset class="framing" id="framing">
+      <legend>Fiche de cadrage</legend>
+      <p class="muted">Reprise dans la section « Périmètre et méthode » du rapport. Gardée sur le serveur pour ce navigateur.</p>
+      <label class="report-full">Objectif
+        <input id="fr-objective" type="text" maxlength="1000" placeholder="Ce que l'enquête doit établir, et pourquoi"></label>
+      <div class="report-meta">
+        <label>Base légale
+          <input id="fr-legal" type="text" maxlength="300" list="fr-legal-list" placeholder="Consentement, recherche sur soi…"></label>
+        <label>Consentement
+          <input id="fr-consent" type="text" maxlength="500" placeholder="Qui, comment, quand"></label>
+        <label>Destinataire
+          <input id="fr-recipient" type="text" maxlength="300" placeholder="À qui le rapport est remis"></label>
+        <label>Date de fin
+          <input id="fr-end" type="date"></label>
+      </div>
+      <datalist id="fr-legal-list">
+        <option value="Recherche sur soi-même">
+        <option value="Consentement de la personne concernée">
+        <option value="Exercice CTF / TP (comptes fictifs)">
+        <option value="Mission autorisée (contrat écrit)">
+        <option value="Audit de son propre domaine">
+      </datalist>
+      <p class="error" id="framing-expired" hidden>La date de fin du dossier est dépassée : remettez le rapport puis effacez le dossier (« Nouvelle analyse »).</p>
+    </fieldset>
+
     <label class="report-full">Question de départ
       <input id="rm-question" type="text" placeholder="Ce que l'enquête cherche à établir"></label>
     <div class="report-meta">

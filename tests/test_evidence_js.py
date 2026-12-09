@@ -110,3 +110,73 @@ console.log(JSON.stringify({ loaded, saved, note, after: { notes: run("dossier")
     assert out["saved"] is False and "date invalide" in out["note"]
     assert out["after"] == {"notes": "", "reviews": 0}
     assert out["last"]["method"] == "DELETE" and out["last"]["url"] == "/api/dossier"
+
+
+def test_framing_fill_read_save_and_expiry():
+    out = run_node("""
+run("dossier").framing = { objective: "Mesurer mon exposition", legal_basis: "Recherche sur soi-même",
+  consent: "", recipient: "Moi", end_date: "2000-01-31" };
+run("fillFraming")();
+const filled = { objective: field("#fr-objective").value, expired: !field("#framing-expired").hidden };
+const unchanged = run("readFraming")();
+const before = calls.length;
+field("#fr-consent").value = "Personne concernée = analyste";
+field("#fr-end").value = "";
+responses["PUT /api/dossier"] = { status: 200, body: { ok: true } };
+const changed = run("readFraming")();
+run("showFramingExpiry")();
+console.log(JSON.stringify({ filled, unchanged, before, put: calls[calls.length - 1], changed,
+  expired: !field("#framing-expired").hidden, rows: run("framingRows")(changed) }));
+""")
+    assert out["filled"] == {"objective": "Mesurer mon exposition", "expired": True}
+    assert out["before"] == 0  # rien n'a changé : pas d'écriture
+    assert out["put"]["method"] == "PUT" and out["put"]["body"]["framing"]["end_date"] is None
+    assert out["changed"]["consent"] == "Personne concernée = analyste" and out["expired"] is False
+    assert [r[0] for r in out["rows"]] == ["Objectif", "Base légale", "Consentement", "Destinataire"]
+
+
+JOURNAL = """{ id: 7, query: "fictif_42", type: "username", started_at: 1767225600, duration: 2.5, journal: [
+  { module: "wmn", version: "pandite:abc", started_at: "2026-01-01T00:00:00.000Z", duration: 1.2, status: "partial",
+    requests_total: 6, cache_hits: 1, requests: [
+      { method: "GET", url: "https://exemple.test/fictif_42", status: 301, final_url: "https://exemple.test/u/fictif_42", final_status: 200 },
+      { method: "GET", url: "https://exemple.test/u/fictif_42", status: 200, redirect: true },
+      { method: "GET", url: "https://autre.test/fictif_42", error: "ConnectTimeout" } ] } ] }"""
+
+
+def test_journal_attached_to_report_sections():
+    out = run_node(f"""
+responses["GET /api/history/7/journal"] = {{ status: 200, body: {JOURNAL} }};
+responses["GET /api/history/8/journal"] = {{ status: 404, body: {{}} }};
+const model = {{ meta: {{ summary: "", reco: "", framing: {{ objective: "Mesurer mon exposition" }} }}, rows: [
+  {{ result: {RESULT}, query: {{ type: "username", value: "fictif_42" }}, level: "4 — Douteuse", evidence: "", history_id: 7 }},
+  {{ result: {RESULT}, query: {{ type: "username", value: "fictif_42" }}, level: "4 — Douteuse", evidence: "", history_id: 8 }} ] }};
+await run("attachJournals")(model);
+const content = run("reportContent")(model);
+const md = run("reportMarkdown")(content);
+const blocks = run("journalBlocks")(model.journals);
+console.log(JSON.stringify({{ n: model.journals.length, annexes: content.annexes.map((a) => a.title), md,
+  rows: blocks[2].table.rows.length, cell: JSON.stringify(blocks[2].table.rows[0][5]) }}));
+""")
+    assert out["n"] == 1
+    assert any(a.endswith("Journal d'audit de la collecte") for a in out["annexes"])
+    assert "Mesurer mon exposition" in out["md"] and "pandite:abc" in out["md"]
+    assert out["rows"] == 1
+    cell = out["cell"]
+    assert "https://exemple.test/u/fictif_42" in cell and "ConnectTimeout" in cell and "4 autre(s)" in cell
+    assert "relue(s) en cache" in cell
+
+
+def test_journal_is_redacted_with_the_report():
+    out = run_node(f"""
+field("#report-redacted").checked = true;
+const j = {JOURNAL};
+j.type = "phone"; j.query = "+33612345678";
+j.journal[0].input = {{ type: "phone", value: "+33612345678" }};
+j.journal[0].requests[0].url = "https://exemple.test/?q=%2B33612345678";
+responses["GET /api/history/7/journal"] = {{ status: 200, body: j }};
+const model = {{ meta: {{}}, rows: [{{ history_id: 7 }}] }};
+await run("attachJournals")(model);
+console.log(JSON.stringify(model.journals));
+""")
+    text = json.dumps(out)
+    assert "612345678" not in text and "***78" in text
