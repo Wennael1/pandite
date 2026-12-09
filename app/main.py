@@ -19,8 +19,10 @@ from pydantic import BaseModel, Field
 
 from app.auth_routes import router as auth_router
 from app.dork_routes import router as dork_router
+from app.evidence_routes import router as evidence_router
 from app.persona_routes import router as persona_router
-from app.core import access, auth, config, ghunt, imint, imint_context, report_pdf, store
+from app.core import access, audit, auth, config, ghunt, imint, imint_context, report_pdf, store
+from app.core.observations import observe
 from app.core.http import install_shared_ssl_context
 from app.core.icons import get_icon, purge_icons
 from app.core.inputs import parse_input
@@ -146,6 +148,7 @@ class SearchResponse(BaseModel):
     modules: list[str]
     results: list[Result]
     proposed_pivots: list[Pivot] = Field(default_factory=list)
+    history_id: int | None = None  # recherche rangée dans l'historique (journal d'audit, comparaison)
 
 
 def require_terms(request: Request) -> None:
@@ -157,6 +160,7 @@ def require_terms(request: Request) -> None:
 
 app.include_router(persona_router, dependencies=[Depends(require_terms)])
 app.include_router(dork_router, dependencies=[Depends(require_terms)])
+app.include_router(evidence_router, dependencies=[Depends(require_terms)])
 
 
 def _prepare(req: SearchRequest):
@@ -233,6 +237,13 @@ async def list_modules():
     ]
 
 
+def _apply_confirmations(results: list[Result], confirmations: dict) -> None:
+    for r in results:
+        c = confirmations.get(r.data.get("_id"))
+        if c:
+            r.confirmation, r.confirmation_reason = c["level"], c["reason"]
+
+
 def _count_levels(summary: dict[str, int], confirmations: dict) -> None:
     """Résumé gardé dans l'historique : nombre de comptes par niveau de confirmation."""
     for c in confirmations.values():
@@ -250,6 +261,8 @@ async def search(req: SearchRequest, request: Request):
     summary: dict[str, int] = {}
     started, t0 = time.time(), time.monotonic()
     proposed = []
+    journal: list[dict] = []
+    audit.search_log.set(journal)
     events = investigate(query, specs, app.state.client, only, hypothesis=req.hypothesis, record_health=True)
     async with aclosing(events):
         async for ev in events:
@@ -259,11 +272,14 @@ async def search(req: SearchRequest, request: Request):
                 results.extend(ev.payload["late_results"])
                 proposed = ev.payload["proposed_pivots"]
                 _count_levels(summary, ev.payload["confirmations"])
+                _apply_confirmations(results, ev.payload["confirmations"])
             elif ev.kind == "pivots":
                 modules += ev.payload["modules"]
     elapsed = round(time.monotonic() - t0, 2)
-    await store.history_add(session.sid, query.value, query.type.value, started, elapsed, summary)
-    return SearchResponse(query=query, modules=modules, results=results, proposed_pivots=proposed)
+    history_id = await store.history_add(session.sid, query.value, query.type.value, started, elapsed, summary,
+                                         journal, observe(results))
+    return SearchResponse(query=query, modules=modules, results=results, proposed_pivots=proposed,
+                          history_id=history_id)
 
 
 class SearchStream(StreamingResponse):
@@ -291,21 +307,28 @@ async def search_stream(req: SearchRequest, request: Request):
         loop = asyncio.get_running_loop()
         t0, started = loop.time(), time.time()
         summary: dict[str, int] = {}
+        journal: list[dict] = []
+        audit.search_log.set(journal)  # chaque exécution de module y ajoute son entrée (runner.py)
+        collected: list[Result] = []
         events = investigate(query, specs, app.state.client, only, hypothesis=req.hypothesis, record_health=True)
         async with aclosing(events):
             async for ev in events:
                 if ev.kind == "confirm":
                     _count_levels(summary, ev.payload["confirmations"])
+                    collected.extend(ev.payload["late_results"])
+                    _apply_confirmations(collected, ev.payload["confirmations"])
                     ev.payload["late_results"] = [r.model_dump(mode="json") for r in ev.payload["late_results"]]
                 if ev.kind == "module":
+                    collected.extend(ev.payload["results"])
                     yield json.dumps({"type": "module", "module": ev.payload["module"],
                                       "elapsed": round(loop.time() - t0, 2),
                                       "results": [r.model_dump(mode="json") for r in ev.payload["results"]]}) + "\n"
                 else:
                     yield json.dumps({"type": ev.kind, **ev.payload}) + "\n"
         elapsed = round(loop.time() - t0, 2)
-        await store.history_add(session.sid, query.value, query.type.value, started, elapsed, summary)
-        yield json.dumps({"type": "done", "elapsed": elapsed}) + "\n"
+        history_id = await store.history_add(session.sid, query.value, query.type.value, started, elapsed, summary,
+                                             journal, observe(collected))
+        yield json.dumps({"type": "done", "elapsed": elapsed, "history_id": history_id}) + "\n"
 
     return SearchStream(gen(), media_type="application/x-ndjson")
 

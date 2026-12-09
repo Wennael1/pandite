@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from collections import Counter
 from contextvars import ContextVar
 from urllib.parse import urlsplit
@@ -11,6 +12,7 @@ import aiohttp
 import httpx
 from curl_cffi.requests import AsyncSession
 
+from app.core.audit import complete_request, record_request
 from app.core.domains import registrable_domain
 
 GLOBAL_LIMIT = 40
@@ -103,15 +105,21 @@ def install_request_limits() -> None:
 
     async def send_httpx(client, request):
         release = await _acquire(request.extensions.get("sni_hostname") or request.url.host)
+        entry, t0 = None, time.monotonic()
         try:
             _observe(str(request.url))
+            entry = record_request(request.method, str(request.url))
             response = await send(client, request)
+            location = response.headers.get("location") if response.is_redirect else None
+            complete_request(entry, status=response.status_code, started=t0, ended=time.monotonic(),
+                             location=str(request.url.join(location)) if location else None)
             if response.is_closed:
                 release()
             else:
                 response.stream = _LimitedStream(response.stream, release)
             return response
-        except BaseException:
+        except BaseException as exc:
+            complete_request(entry, error=exc, started=t0, ended=time.monotonic())
             release()
             raise
 
@@ -119,6 +127,7 @@ def install_request_limits() -> None:
         release = await _acquire(req.url.host or "")
         try:
             _observe(str(req.url))
+            record_request(req.method, str(req.url))  # statut inconnu à ce niveau (connexion)
             connection = await connect(connector, req, traces, timeout)
             connection.add_callback(release)
             return connection
@@ -128,9 +137,19 @@ def install_request_limits() -> None:
 
     async def send_curl_async(session, method, url, params=None, **kwargs):
         release = await _acquire(urlsplit(url).hostname or "")
+        entry, t0 = None, time.monotonic()
         try:
-            _observe(str(httpx.URL(url, params=params)) if params else url)
-            return await curl_async(session, method, url, params=params, **kwargs)
+            full = str(httpx.URL(url, params=params)) if params else url
+            _observe(full)
+            entry = record_request(method, full)
+            response = await curl_async(session, method, url, params=params, **kwargs)
+            complete_request(entry, status=getattr(response, "status_code", None),
+                             final_url=str(getattr(response, "url", "") or "") or None,
+                             started=t0, ended=time.monotonic())
+            return response
+        except BaseException as exc:
+            complete_request(entry, error=exc, started=t0, ended=time.monotonic())
+            raise
         finally:
             release()
 

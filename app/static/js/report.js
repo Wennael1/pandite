@@ -54,7 +54,7 @@ function defaultEvidence(r) {
 function addToReport(r) {
   const q = state.query ? { value: state.query.value, type: state.query.type } : null;
   // date de collecte : celle de la recherche qui a produit le résultat (traçabilité)
-  report.items.set(reportKey(r), { result: r, query: q, at: r.collected_at || null });
+  report.items.set(reportKey(r), { result: r, query: q, at: r.collected_at || null, history_id: state.historyId });
 }
 function reportEntries() {
   return [...report.items.values()];

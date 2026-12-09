@@ -42,7 +42,7 @@ async function search(ev, pivot = null) {
   cardCache.clear(); // une autre recherche : les cartes gardées ne valent plus
   Object.assign(state, {
     query: null, modules: [], results: [], pivots: [], proposedPivots: [], incomplete: [], done: false,
-    cancelled: false, interrupted: false, elapsedFinal: null,
+    cancelled: false, interrupted: false, elapsedFinal: null, historyId: null,
     hypothesis: !!pivot || (state.hypothesis && state.query?.value === q),
     tabChosen: false, abort, shown: [], t0: performance.now(),
   });
@@ -132,7 +132,7 @@ function snapshot() {
     id: searchId(), value: state.query.value, type: state.query.type, hypothesis: state.hypothesis,
     at: new Date().toISOString(), counts: counts(), cancelled: state.cancelled, interrupted: state.interrupted,
     elapsed: state.elapsedFinal != null ? state.elapsedFinal : (performance.now() - state.t0) / 1000,
-    query: state.query, results: state.results, modules: state.modules,
+    query: state.query, results: state.results, modules: state.modules, historyId: state.historyId,
     pivots: state.pivots, proposedPivots: state.proposedPivots, incomplete: state.incomplete,
   };
 }
@@ -179,7 +179,7 @@ function restoreSnapshot(snap) {
     query: snap.query, results: snap.results || [], modules: snap.modules || [],
     pivots: snap.pivots || [], proposedPivots: snap.proposedPivots || [], incomplete: snap.incomplete || [], shown: [],
     done: true, hypothesis: !!snap.hypothesis, cancelled: !!snap.cancelled, interrupted: !!snap.interrupted, tabChosen: false, abort: null,
-    text: "", elapsedFinal: snap.elapsed, activeId: snap.id,
+    text: "", elapsedFinal: snap.elapsed, activeId: snap.id, historyId: snap.historyId || null,
   });
   $("#q").value = snap.query?.value || "";
   $("#filter").value = "";
@@ -310,6 +310,12 @@ function handle(msg) {
     scheduleRender();
   } else if (msg.type === "done") {
     state.elapsedFinal = msg.elapsed;
+    state.historyId = msg.history_id || null; // recherche rangée côté serveur : journal d'audit, comparaison
+    // éléments ajoutés au dossier pendant la recherche : rattachés à son journal
+    for (const it of report.items.values()) {
+      if (!it.history_id && it.query?.value === state.query?.value) it.history_id = state.historyId;
+    }
+    if (report.items.size) saveReport();
   }
 }
 

@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from datetime import datetime, timezone
 from typing import AsyncIterator
 
 import httpx
 
+from app.core import audit
 from app.core.id_dates import discord_created_at, explicit_created_at, github_created_at, x_created_at
 from app.core.models import Query, Result
 from app.core.registry import ModuleSpec
@@ -69,15 +71,30 @@ async def run_module(spec: ModuleSpec, query: Query, client: httpx.AsyncClient) 
     install_request_limits()
     urls: list[str] = []
     token = observed_urls.set(urls)
+    run: dict = {"requests": [], "requests_total": 0, "cache": []}
+    audit_token = audit.current_run.set(run)
+    started_at, t0 = audit.utc_now(), time.monotonic()
+    failure = None
     try:
         results = await asyncio.wait_for(spec.func(query, client), spec.timeout)
     except asyncio.TimeoutError:
-        results = [Result(module=spec.name, platform=spec.name, exists=None, error=f"timeout ({spec.timeout:g}s)")]
+        failure = f"timeout ({spec.timeout:g}s)"
+        results = [Result(module=spec.name, platform=spec.name, exists=None, error=failure)]
     except Exception as e:  # un module en échec ne doit pas faire tomber la recherche
         log.exception("échec du module %s", spec.name)
-        results = [Result(module=spec.name, platform=spec.name, exists=None, error=f"{type(e).__name__}: {e}")]
+        failure = f"{type(e).__name__}: {e}"[:300]
+        results = [Result(module=spec.name, platform=spec.name, exists=None, error=failure)]
+    except asyncio.CancelledError:  # recherche annulée : l'exécution interrompue reste au journal
+        if (journal := audit.search_log.get()) is not None:
+            entry = audit.entry_for(spec.name, audit.module_version(spec.func), query, started_at,
+                                    time.monotonic() - t0, [], run, "annulé")
+            entry["status"] = "cancelled"
+            journal.append(entry)
+        raise
     finally:
         observed_urls.reset(token)
+        audit.current_run.reset(audit_token)
+    duration = time.monotonic() - t0
 
     collected_at = datetime.now(timezone.utc)
     for r in results:
@@ -88,6 +105,10 @@ async def run_module(spec: ModuleSpec, query: Query, client: httpx.AsyncClient) 
             r.evidence_url = (_source_url(r.evidence_url) or _source_url(r.data.get("proof_url"))
                               or _source_url(observed) or _source_url(r.url))
     await _add_creation_dates(results, client)
+    journal = audit.search_log.get()
+    if journal is not None:
+        journal.append(audit.entry_for(spec.name, audit.module_version(spec.func), query, started_at, duration,
+                                       results, run, failure))
     return results
 
 

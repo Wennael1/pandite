@@ -3,9 +3,10 @@
 - cache : réponses réutilisées pendant un TTL, isolées par session lors d'une demande visiteur ;
 - quota : fenêtres de comptage pour ne jamais dépasser une limite d'API gratuite ;
 - site_health : sites toujours sans réponse (sautés un temps) et sites « non fiables » (témoin négatif) ;
-- history : requêtes passées (cible, type, durée, résumé), sans le détail des résultats ; chaque
-  visiteur ne voit que les siennes (rattachées à sa session). Conservées HISTORY_DAYS jours (RGPD,
-  minimisation), effaçables à tout moment par le visiteur (« Effacer mes données »).
+- history : requêtes passées (cible, type, durée, résumé), avec le journal d'audit de la collecte
+  (audit.py) et un relevé minimal des observations (clé stable, existe, niveau, URL, empreinte des données)
+  qui sert à comparer deux recherches ; chaque visiteur ne voit que les siennes (rattachées à sa session).
+  Conservées HISTORY_DAYS jours (RGPD, minimisation), effaçables à tout moment (« Effacer mes données »).
 
 sqlite3 est synchrone : les appels passent par asyncio.to_thread (une connexion par appel).
 """
@@ -21,6 +22,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from app.core.audit import record_cache_hit
 from app.core.config import DATA_DIR, HISTORY_DAYS
 from app.core.models import Result
 from app.core.sessions import current_session
@@ -81,6 +83,10 @@ def _connect() -> sqlite3.Connection:
                         # Les anciennes réponses n'ont pas de propriétaire fiable.
                         con.execute("DROP TABLE cache")
                     con.execute(CACHE_SCHEMA)
+                    history = {c[1] for c in con.execute("PRAGMA table_info(history)").fetchall()}
+                    for column in ("audit_json", "observations_json"):
+                        if column not in history:
+                            con.execute(f"ALTER TABLE history ADD COLUMN {column} TEXT")
                 _initialised.add(DB_PATH)
     return sqlite3.connect(DB_PATH, timeout=10)
 
@@ -136,7 +142,10 @@ def _cache_set(sid: str, module: str, key: str, value: Any, ttl: float) -> None:
 
 async def cache_get(module: str, key: str) -> Any:
     session = current_session()
-    return await run(_cache_get, session.sid if session else "", module, key)
+    value = await run(_cache_get, session.sid if session else "", module, key)
+    if value is not None:
+        record_cache_hit(module, key)  # journal d'audit : réponse relue, pas collectée à nouveau
+    return value
 
 
 async def cache_set(module: str, key: str, value: Any, ttl: float) -> None:
@@ -217,15 +226,36 @@ async def site_health() -> list[dict]:
 
 
 # --- historique ---
-def _history_add(sid: str, query: str, type_: str, started_at: float, duration: float, summary: dict) -> None:
+def _history_add(sid: str, query: str, type_: str, started_at: float, duration: float, summary: dict,
+                 audit: list | None, observations: list | None) -> int:
     with _connect() as con:
-        con.execute("INSERT INTO history (sid, query, type, started_at, duration, summary_json) VALUES (?, ?, ?, ?, ?, ?)",
-                    (sid, query, type_, started_at, duration, json.dumps(summary)))
+        cur = con.execute("INSERT INTO history (sid, query, type, started_at, duration, summary_json, audit_json, "
+                          "observations_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                          (sid, query, type_, started_at, duration, json.dumps(summary),
+                           json.dumps(audit or []), json.dumps(observations or [])))
         con.execute("DELETE FROM history WHERE started_at < ?", (time.time() - HISTORY_DAYS * 86400,))
+        return cur.lastrowid
 
 
-async def history_add(sid: str, query: str, type_: str, started_at: float, duration: float, summary: dict) -> None:
-    await _write(_history_add, sid, query, type_, started_at, duration, summary)
+async def history_add(sid: str, query: str, type_: str, started_at: float, duration: float, summary: dict,
+                      audit: list | None = None, observations: list | None = None) -> int:
+    return await _write(_history_add, sid, query, type_, started_at, duration, summary, audit, observations)
+
+
+def _history_get(sid: str, id_: int) -> dict | None:
+    with _connect() as con:
+        r = con.execute("SELECT id, query, type, started_at, duration, summary_json, audit_json, observations_json "
+                        "FROM history WHERE sid=? AND id=?", (sid, id_)).fetchone()
+    if not r:
+        return None
+    return {"id": r[0], "query": r[1], "type": r[2], "started_at": r[3], "duration": r[4],
+            "summary": json.loads(r[5] or "{}"), "audit": json.loads(r[6] or "[]"),
+            "observations": json.loads(r[7] or "[]")}
+
+
+async def history_get(sid: str, id_: int) -> dict | None:
+    """Une recherche de CE visiteur avec son journal et ses observations, None si elle n'est pas à lui."""
+    return await run(_history_get, sid, id_)
 
 
 def _history_list(sid: str, limit: int) -> list[dict]:

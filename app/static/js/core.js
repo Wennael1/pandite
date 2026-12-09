@@ -32,6 +32,7 @@ const state = {
   shown: [], // résultats dédupliqués pour l'affichage (Twitter/X fusionnés, etc.)
   history: [], // recherches de l'analyse en cours (persistées, vidées par « Nouvelle analyse »)
   activeId: "", // id de la recherche actuellement affichée
+  historyId: null, // id de la recherche dans l'historique du serveur (journal d'audit, comparaison)
 };
 
 // dossier d'enquête : éléments cochés accumulés à travers TOUTES les recherches
