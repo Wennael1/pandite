@@ -96,3 +96,12 @@ def test_fetch_image_refuses_private_addresses():
                 "file:///etc/passwd"):
         with pytest.raises(ValueError):
             asyncio.run(fetch_image(url))
+
+
+def test_image_page_file_picker_is_keyboard_reachable():
+    import re
+    from pathlib import Path
+    html = (Path(__file__).resolve().parents[1] / "app/static/image.html").read_text(encoding="utf-8")
+    tag = re.search(r'<input[^>]*id="img-file"[^>]*>', html).group(0)
+    assert " hidden" not in tag and "sr-only" in tag  # masqué visuellement, pas retiré de l'ordre de tabulation
+    assert 'for="img-file"' in html and 'id="img-extra"' in html
