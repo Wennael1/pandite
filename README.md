@@ -136,6 +136,25 @@ Dans `.env` :
 L'image contient Chromium (avis Google Maps, rapports PDF) et GHunt dans son propre Python 3.12. Les données (historique, sessions, cache) sont dans le volume Docker `pandite-data`.
 Pour un lancement manuel depuis un environnement Python existant, installez les dépendances à jour avec `python -m pip install -r requirements.txt` avant la première migration.
 
+### SearXNG et onglet Dorks
+
+Pour activer la recherche SearXNG, ajoutez ces réglages à votre `.env` :
+
+```dotenv
+PANDITE_SEARXNG_URL=http://searxng:8080
+SEARXNG_SECRET=<clé générée avec openssl rand -hex 32>
+```
+
+```sh
+docker compose --profile searxng up -d --build
+```
+
+Le service SearXNG communique avec PANDITE sur le réseau privé de Compose, sans port publié. Il accède aux moteurs publics en sortie, qui reçoivent les requêtes. Le réglage versionné dans `deploy/searxng/settings.yml` active la réponse JSON.
+
+L’onglet **Dorks** propose des modèles de présence publique et des liens vers les moteurs externes, ouverts par le navigateur. Après acceptation des conditions, le bouton **Rechercher avec SearXNG local** lance une seule requête via PANDITE. Le parcours de recherche automatique en lance au plus trois par cible. Seules les mentions de la cible dans un titre ou un extrait sont retenues, avec le niveau « possible ».
+
+Avec `PANDITE_SEARXNG_URL` vide, le module affiche « non configuré » et l’onglet permet toujours de construire, copier et ouvrir les requêtes dans les moteurs externes.
+
 ## Tests
 
 ```powershell

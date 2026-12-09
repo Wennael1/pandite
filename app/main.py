@@ -18,6 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from app.auth_routes import router as auth_router
+from app.dork_routes import router as dork_router
 from app.persona_routes import router as persona_router
 from app.core import access, auth, config, ghunt, imint, report_pdf, store
 from app.core.http import install_shared_ssl_context
@@ -153,6 +154,7 @@ def require_terms(request: Request) -> None:
 
 
 app.include_router(persona_router, dependencies=[Depends(require_terms)])
+app.include_router(dork_router, dependencies=[Depends(require_terms)])
 
 
 def _prepare(req: SearchRequest):
@@ -172,6 +174,11 @@ async def index():
 @app.get("/outils", include_in_schema=False)
 async def tools_page():
     return FileResponse(STATIC / "outils.html")
+
+
+@app.get("/dorks", include_in_schema=False)
+async def dorks_page():
+    return FileResponse(STATIC / "dorks.html")
 
 
 @app.get("/personas", include_in_schema=False)

@@ -1,0 +1,15 @@
+.dork-fields { border: 0; margin: 0; padding: 0; min-width: 0; }
+.dork-fields legend, .dorks h2 { font-size: 18px; font-weight: 600; margin: 0 0 16px; }
+.dork-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.dork-grid label { min-width: 0; }
+.dork-wide { grid-column: 1 / -1; }
+.dorks .field { display: block; width: 100%; margin-top: 4px; }
+.dorks textarea { padding: 10px 12px; height: auto; font-family: var(--mono); resize: vertical; }
+.dork-check { display: flex; align-items: end; gap: 8px; padding-block-end: 8px; }
+.dork-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+#dork-matches { padding-left: 20px; overflow-wrap: anywhere; }
+#dork-matches li + li { margin-top: 12px; }
+#dork-matches p { margin: 4px 0 0; }
+@media (max-width: 520px) {
+  .dork-grid { grid-template-columns: minmax(0, 1fr); }
+}

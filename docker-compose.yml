@@ -17,8 +17,27 @@ services:
       PANDITE_HISTORY_DAYS: ${PANDITE_HISTORY_DAYS:-30}
       PANDITE_SECRET_KEY: ${PANDITE_SECRET_KEY:-}
       PANDITE_MASTODON_INSTANCES: ${PANDITE_MASTODON_INSTANCES:-mastodon.social,mstdn.social,fosstodon.org}
+      PANDITE_SEARXNG_URL: ${PANDITE_SEARXNG_URL:-}
     volumes:
       - pandite-data:/data
+    networks: [backend]
+
+  searxng:
+    image: searxng/searxng
+    profiles: [searxng]
+    restart: unless-stopped
+    environment:
+      SEARXNG_SECRET: ${SEARXNG_SECRET:-}
+      FORCE_OWNERSHIP: "false"
+      GRANIAN_HOST: 0.0.0.0
+    volumes:
+      - ./deploy/searxng/settings.yml:/etc/searxng/settings.yml:ro
+    networks: [backend]
+
+networks:
+  backend:
+    # Réseau privé Compose. Les moteurs publics restent joignables en sortie.
+    driver: bridge
 
 volumes:
   pandite-data:

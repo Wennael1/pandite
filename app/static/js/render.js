@@ -363,7 +363,7 @@ function buildCard(r) {
   node.querySelector(".login-btn").hidden = b !== "action";
   node.querySelector(".via").textContent = r.via ? `via ${r.via}` : "";
   const cf = node.querySelector(".confirm");
-  cf.textContent = r.exists && r.confirmation && r.category === "account"
+  cf.textContent = r.exists && r.confirmation
     ? `${r.confirmation}${r.confirmation_reason ? " · " + r.confirmation_reason : ""}` : "";
   cf.classList.toggle("ok", isConfirmed(r) === 1);
   cf.classList.toggle("probable", r.confirmation === "probable");

@@ -9,7 +9,7 @@ from app.core.models import Result
 
 # infrastructure / renseignements : pas des comptes
 INFO_MODULES = {"dns_mx", "crtsh", "ip_info", "phone_info", "phone_arcep", "rdap", "exposure", "site_history",
-                "subdomains", "web_fingerprint", "name_companies"}  # un module mixte fixe lui-même category
+                "subdomains", "web_fingerprint", "name_companies", "searxng_dorks"}  # un module mixte fixe lui-même category
 LINK_MODULES = {"name_links", "phone_links", "domain_dorks"}
 
 # (fragment du message d'erreur en minuscules, cause) : le premier qui correspond gagne
