@@ -150,6 +150,27 @@ function journalBlocks(journals) {
   return blocks;
 }
 
+// ---------- exports CSV et Obsidian (mis en forme par le serveur, rien n'est collecté) ----------
+async function exportServer(kind) {
+  const redacted = $("#export-redacted").checked;
+  const payload = { query: state.query, results: state.results, reviews: reviewsFor(state.results), notes: dossier.notes || "" };
+  const body = { ...(redacted ? redactExport(payload) : payload), redacted };
+  const btn = $(kind === "csv" ? "#export-csv" : "#export-obsidian");
+  btn.disabled = true;
+  try {
+    const r = await fetch(`/api/export/${kind}`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    });
+    if (!r.ok) throw new Error(`erreur ${r.status}`);
+    const name = /filename="([^"]+)"/.exec(r.headers.get("Content-Disposition") || "")?.[1] || `osint.${kind === "csv" ? "csv" : "zip"}`;
+    saveBlob(await r.blob(), name);
+  } catch (e) {
+    fail(`Export ${kind === "csv" ? "CSV" : "Obsidian"} impossible : ${e.message}`);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 // relectures des résultats d'un ensemble (exports) : clé -> relecture
 function reviewsFor(results) {
   const out = {};

@@ -82,6 +82,8 @@ $("#tabs").addEventListener("keydown", (e) => {
 });
 $("#filter").addEventListener("input", (e) => { state.text = e.target.value; renderCards(); });
 $("#export").addEventListener("click", exportJson);
+$("#export-csv").addEventListener("click", () => exportServer("csv"));
+$("#export-obsidian").addEventListener("click", () => exportServer("obsidian"));
 $("#show-possible").addEventListener("change", (e) => { state.showPossible = e.target.checked; renderGraph(); });
 $("#rerun").addEventListener("click", () => search());
 

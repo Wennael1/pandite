@@ -22,7 +22,8 @@ const context = vm.createContext({
   fetch: async (url, opts = {}) => {
     calls.push({ url, method: opts.method || "GET", body: opts.body ? JSON.parse(opts.body) : null });
     const r = responses[`${opts.method || "GET"} ${url.split("?")[0]}`] || { status: 200, body: {} };
-    return { ok: r.status < 400, status: r.status, json: async () => r.body, blob: async () => new Blob([r.raw || ""]) };
+    return { ok: r.status < 400, status: r.status, json: async () => r.body, blob: async () => new Blob([r.raw || ""]),
+      headers: { get: (h) => (r.headers || {})[h] || null } };
   },
   document: {
     querySelector: (key) => key.startsWith('input[name="review-verdict"]') ? radios.find((x) => x.checked) : field(key),
@@ -30,7 +31,7 @@ const context = vm.createContext({
     createElement: (tag) => ({ tag, click() { calls.push({ download: this.download }); }, append() {}, classList: { add() {}, toggle() {} } }),
   },
 });
-for (const file of ["core", "render", "redaction", "report", "evidence"]) {
+for (const file of ["core", "search", "render", "redaction", "report", "evidence"]) {
   vm.runInContext(fs.readFileSync("app/static/js/" + file + ".js", "utf8"), context);
 }
 vm.runInContext("render = () => { globalThis.rendered = (globalThis.rendered || 0) + 1; }", context);
@@ -180,3 +181,27 @@ console.log(JSON.stringify(model.journals));
 """)
     text = json.dumps(out)
     assert "612345678" not in text and "***78" in text
+
+
+def test_export_server_sends_redacted_results_with_reviews():
+    out = run_node(f"""
+const r = {RESULT};
+r.data.bio = "joindre zoe.fictive@example.org";
+run("state").query = {{ type: "username", value: "fictif_42", raw: "fictif_42" }};
+run("state").results = [r];
+run("reviews").set(r.data._key, {{ verdict: "validated", reason: "écrit à zoe.fictive@example.org", note: "" }});
+field("#export-redacted").checked = true;
+run("saveBlob = (blob, name) => {{ globalThis.savedName = name; }}");
+responses["POST /api/export/csv"] = {{ status: 200, body: {{}}, raw: "x" }};
+await run("exportServer")("csv");
+const sent = calls[calls.length - 1];
+responses["POST /api/export/obsidian"] = {{ status: 500, body: {{}} }};
+await run("exportServer")("obsidian");
+console.log(JSON.stringify({{ sent, name: run("globalThis.savedName"), error: field("#error").textContent,
+  enabled: !field("#export-obsidian").disabled }}));
+""")
+    body = out["sent"]["body"]
+    assert out["sent"]["url"] == "/api/export/csv" and body["redacted"] is True
+    assert "zoe.fictive" not in str(body) and body["reviews"]["account|exemple.test|fictif_42"]["verdict"] == "validated"
+    assert out["name"] == "osint.csv"
+    assert "Obsidian impossible" in out["error"] and out["enabled"] is True

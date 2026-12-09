@@ -190,6 +190,7 @@ function restoreSnapshot(snap) {
   $("#error").hidden = true;
   $("#go").disabled = false;
   $("#export").disabled = false;
+  $("#export-csv").disabled = $("#export-obsidian").disabled = false;
   $("#cancel-btn").hidden = true;
   try { localStorage.setItem("pandite-active", state.activeId); } catch {}
   renderTime();
@@ -375,6 +376,7 @@ function finish() {
   renderTime();
   $("#go").disabled = false;
   $("#export").disabled = false;
+  $("#export-csv").disabled = $("#export-obsidian").disabled = false;
   $("#cancel-btn").hidden = true;
   $("#bar").classList.add("done");
   if (state.cancelled || state.interrupted) for (const m of state.modules) if (m.status === "running") m.status = "warn";

@@ -5,13 +5,15 @@ Aucune de ces routes ne contacte un site, sauf la capture de preuve, lancée exp
 """
 from __future__ import annotations
 
-from datetime import date
+import re
+from datetime import date, datetime, timezone
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Path, Query, Request, Response
 from pydantic import BaseModel, Field, model_validator
 
-from app.core import store
+from app.core import exports, store
+from app.core.models import Query as SearchQuery, Result
 from app.core.observations import compare
 
 router = APIRouter(prefix="/api")
@@ -105,3 +107,37 @@ async def dossier_delete(request: Request):
     """« Nouvelle analyse » : notes, cadrage et relectures du dossier sont effacés."""
     await store.dossier_delete(request.state.session.sid)
     return Response(status_code=204)
+
+
+# ---------- exports : CSV et Obsidian ----------
+
+class ExportBody(BaseModel):
+    """Résultats tels qu'affichés (déjà expurgés par l'interface si demandé) et leurs relectures."""
+    query: SearchQuery | None = None
+    results: list[Result] = Field(default_factory=list, max_length=20000)
+    reviews: dict[str, dict] = Field(default_factory=dict)
+    notes: str = Field("", max_length=20000)
+    redacted: bool = False
+
+
+def attachment(stem: str, ext: str) -> dict[str, str]:
+    """En-tête de téléchargement : nom ASCII sûr (cible incluse seulement hors export expurgé)."""
+    safe = re.sub(r"[^\w.@+-]", "_", stem, flags=re.ASCII)[:80] or "resultats"
+    day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    return {"Content-Disposition": f'attachment; filename="osint-{safe}-{day}.{ext}"'}
+
+
+def _stem(body: ExportBody) -> str:
+    return "expurge" if body.redacted or not body.query else body.query.value
+
+
+@router.post("/export/csv")
+async def export_csv(body: ExportBody):
+    return Response(exports.to_csv(body.query, body.results, body.reviews), media_type="text/csv; charset=utf-8",
+                    headers=attachment(_stem(body), "csv"))
+
+
+@router.post("/export/obsidian")
+async def export_obsidian(body: ExportBody):
+    data = exports.obsidian_vault(body.query, body.results, body.reviews, body.notes)
+    return Response(data, media_type="application/zip", headers=attachment(_stem(body) + "-obsidian", "zip"))
