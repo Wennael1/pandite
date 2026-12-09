@@ -1,11 +1,13 @@
 """Générateur d'identité fictive cohérente pour un sock puppet (personas v2).
 
-Tout est tiré au hasard, localement, dans de courtes listes embarquées (prénoms et noms parmi les plus
-courants du pays, villes réelles avec leur fuseau). Aucune donnée d'une personne réelle, aucune requête réseau.
+Tout est tiré au hasard, localement : prénom courant du pays, NOM DE FAMILLE INVENTÉ (syllabes de la langue,
+absent des listes de noms réels), ville réelle avec son fuseau. Aucune donnée d'une personne réelle, aucune
+requête réseau. Les pseudos et adresses suggérées dérivent du nom inventé, donc ne visent personne d'existant.
 Volontairement ABSENTS (décision du propriétaire, CLAUDE.md) : photo ou visage, téléphone, numéros officiels
 (sécurité sociale, pièce d'identité, carte bancaire, IBAN) et adresse postale complète. L'email n'est qu'une
 suggestion : l'utilisateur crée la boîte lui-même, à la main.
 """
+import re
 import secrets
 import string
 import unicodedata
@@ -144,6 +146,50 @@ _PROFILES = {
     },
 }
 
+
+# Noms de famille INVENTÉS, syllabe par syllabe, selon la langue : plausibles mais absents des listes de noms
+# réels (les listes "last" ci-dessus ne servent plus qu'à écarter un nom existant tiré par hasard).
+# Un prénom courant seul n'identifie personne ; c'est le couple prénom + nom courant qui désignait de vraies
+# personnes (homonymes) et des adresses email déjà prises.
+_SYLLABLES = {
+    "fr": (["B", "C", "D", "F", "G", "L", "M", "N", "P", "R", "S", "T", "V", "Br", "Ch", "Gr", "Tr", "Pl", "Fl"],
+           ["a", "e", "i", "o", "ou", "au", "é", "an", "on"],
+           ["l", "r", "v", "n", "s", "d", "t", "m"],
+           ["ard", "eau", "ier", "in", "et", "ac", "ot", "and", "ois", "elle", "ens", "aud", "enet", "ouin"]),
+    "en": (["B", "C", "D", "H", "M", "P", "R", "W", "St", "Th", "Br", "Gl", "Cr", "Fl"],
+           ["a", "e", "i", "o", "u", "ea", "oo", "ar", "or"],
+           ["l", "r", "n", "s", "d", "t", "m", "v"],
+           ["ton", "ley", "field", "wood", "more", "by", "well", "ford", "ham", "fell", "worth", "brook"]),
+    "de": (["B", "D", "F", "G", "H", "K", "L", "M", "R", "S", "W", "Br", "Kr", "Sch", "St", "Pf"],
+           ["a", "e", "i", "o", "u", "ei", "au", "ü", "ö", "ä"],
+           ["l", "r", "n", "s", "d", "t", "m", "b"],
+           ["mann", "berg", "er", "hof", "feld", "bach", "ner", "ling", "rich", "stein", "hardt", "wald"]),
+    "es": (["B", "C", "D", "G", "L", "M", "N", "P", "R", "S", "T", "V", "Br", "Cr", "Fr"],
+           ["a", "e", "i", "o", "u", "ue"],
+           ["l", "r", "n", "s", "d", "t", "m", "c"],
+           ["ez", "ano", "ero", "illa", "ado", "edo", "ales", "uena", "ondo", "ares", "iño"]),
+}
+
+
+VOWELS = "aeiouyéèêëàâäîïôöûüùñ"
+
+
+def invented_surname(lang: str, avoid: set[str] = frozenset()) -> str:
+    onsets, vowels, middles, endings = _SYLLABLES[lang]
+    known = {_ascii(n) for c in COUNTRIES.values() for n in c["last"]} | {_ascii(a) for a in avoid}
+    while True:
+        name = _rng.choice(onsets) + _rng.choice(vowels)
+        if _rng.random() < 0.5:  # deux ou trois syllabes
+            name += _rng.choice(middles) + _rng.choice(vowels)
+        ending = _rng.choice(endings)
+        if name[-1] in VOWELS and ending[0] in VOWELS:  # « Fe » + « ier » -> « Fel » + « ier »
+            name += _rng.choice(middles)
+        name = (name + ending)[:1].upper() + (name + ending)[1:].lower()
+        plain = _ascii(name)
+        if (4 <= len(name) <= 12 and plain not in known
+                and not re.search(f"[{VOWELS}]{{3}}", plain)):  # jamais trois voyelles d'affilée
+            return name
+
 FIELDS = ("gender", "first_name", "last_name", "birth_date", "city", "job", "studies", "background",
           "interests", "bio", "usernames", "email_suggestions", "password")
 
@@ -180,7 +226,7 @@ def generate(country: str = "FR", keep: dict | None = None, today: date | None =
     texts = _PROFILES[c["lang"]]
     gender = keep.get("gender") if keep.get("gender") in ("f", "m") else _rng.choice(("f", "m"))
     first = keep.get("first_name") or _rng.choice(c[gender])
-    last = keep.get("last_name") or _rng.choice(c["last"])
+    last = keep.get("last_name") or invented_surname(c["lang"])
     try:
         birth = date.fromisoformat(keep["birth_date"])
     except (KeyError, TypeError, ValueError):

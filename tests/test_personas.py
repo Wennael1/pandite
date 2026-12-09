@@ -45,7 +45,12 @@ def test_generated_identity_is_coherent(country):
     c = persona_gen.COUNTRIES[country]
     p = persona_gen.generate(country, today=FIXED)
     assert (p["city"], p["timezone"]) in c["cities"] and p["language"] == c["lang"]
-    assert p["first_name"] in c[p["gender"]] and p["last_name"] in c["last"]
+    assert p["first_name"] in c[p["gender"]]
+    # nom de famille inventé : jamais un des vrais noms courants embarqués, et prononçable
+    real = {persona_gen._ascii(n) for cc in persona_gen.COUNTRIES.values() for n in cc["last"]}
+    for _ in range(50):
+        last = persona_gen.invented_surname(c["lang"])
+        assert persona_gen._ascii(last) not in real and 4 <= len(last) <= 12 and last[0].isupper()
     born = date.fromisoformat(p["birth_date"])
     assert 24 <= p["age"] <= 52 and FIXED.year - born.year - ((FIXED.month, FIXED.day) < (born.month, born.day)) == p["age"]
     assert str(born.year) in p["background"] and p["city"] in p["bio"]
