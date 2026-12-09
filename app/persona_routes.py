@@ -1,40 +1,92 @@
-"""Fiches fictives générées localement et suivi par session."""
+"""Personas v2 : identité fictive complète, réutilisable sur plusieurs enquêtes, assistant de mise en place.
+
+Interdits (CLAUDE.md, décision du propriétaire) : création automatique de mail ou de compte, CAPTCHA / SMS,
+numéros jetables, numéros officiels (sécurité sociale, pièce d'identité, carte, IBAN), photo ou visage,
+engagement actif. Les modèles ci-dessous refusent tout champ non prévu (extra="forbid").
+"""
 from datetime import date
-from secrets import choice, token_hex
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Path, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.core import store
+from app.core import persona_gen, store
 
 router = APIRouter(prefix="/api/personas")
 PersonaId = Annotated[int, Path(ge=1, le=2**63 - 1)]
+Short = Annotated[str, Field(max_length=200)]
+Text = Annotated[str, Field(max_length=2000)]
+
+# étapes de l'assistant « Monter un sock puppet » (clés stables, textes dans personas.js)
+CHECKLIST = ("vm", "browser", "network", "locale", "identity", "mailbox", "phone", "password_manager",
+             "accounts", "aging", "consistency", "separation", "exposure")
 
 
-class Tracking(BaseModel):
+class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    objective: str = Field(min_length=1, max_length=500)
-    investigation: str = Field(default="", max_length=160)
-    end_date: date
 
 
-class JournalEntry(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    action: str = Field(min_length=1, max_length=500)
+class Profile(_Strict):
+    country: Literal[tuple(persona_gen.COUNTRIES)]  # type: ignore[valid-type]
+    country_label: Short = ""
+    language: Short = ""
+    timezone: Short = ""
+    gender: Literal["f", "m"]
+    first_name: Annotated[str, Field(min_length=1, max_length=80)]
+    last_name: Annotated[str, Field(min_length=1, max_length=80)]
+    birth_date: date
+    age: int = Field(default=0, ge=0, le=120)
+    city: Short = ""
+    job: Short = ""
+    studies: Short = ""
+    background: Text = ""
+    interests: list[Short] = Field(default_factory=list, max_length=12)
+    bio: Text = ""
+    usernames: list[Short] = Field(default_factory=list, max_length=12)
+    email_suggestions: list[Short] = Field(default_factory=list, max_length=12)
+    password: Short = ""
 
 
-def fictional_profile() -> dict:
-    place = choice(("Nébuleuse de Papier", "Lune Cartonnée", "Planète en Origami"))
-    role = choice(("Archiviste des nuages", "Cartographe des rêves", "Bibliothécaire des comètes"))
-    first_interest = choice(("Botanique imaginaire", "Cartes de mondes inventés", "Constellations de papier"))
-    second_interest = choice(("Météo des rêves", "Bestiaires de brume", "Minéraux de carton"))
-    return {
-        "name": f"FICTIF · {role} de la {place}",
-        "username": f"FICTIF{token_hex(5)[:9]}",
-        "bio": f"FICTIF · Compile des récits inventés sur la {place}.",
-        "interests": [f"FICTIF · {interest}" for interest in (first_interest, second_interest)],
-    }
+class Account(_Strict):
+    platform: Annotated[str, Field(min_length=1, max_length=80)]
+    handle: Short = ""
+    created: date | None = None
+    state: Literal["à créer", "actif", "suspendu", "banni", "supprimé"] = "à créer"
+
+
+class Persona(_Strict):
+    profile: Profile
+    email_created: Short = ""  # l'adresse que l'utilisateur a créée lui-même, à la main
+    accounts: list[Account] = Field(default_factory=list, max_length=60)
+    investigations: list[Short] = Field(default_factory=list, max_length=60)
+    checklist: dict[Literal[CHECKLIST], bool] = Field(default_factory=dict)  # type: ignore[valid-type]
+    notes: Annotated[str, Field(max_length=10000)] = ""
+    review_date: date | None = None
+    status: Literal["actif", "en pause", "retiré"] = "actif"
+
+    def stored(self) -> dict:
+        return {**self.model_dump(mode="json"), "version": 2}
+
+
+class GenerateRequest(_Strict):
+    country: Literal[tuple(persona_gen.COUNTRIES)] = "FR"  # type: ignore[valid-type]
+    keep: dict[str, str | list[str]] = Field(default_factory=dict)
+
+
+class JournalEntry(_Strict):
+    action: Annotated[str, Field(min_length=1, max_length=500)]
+
+
+@router.get("/countries")
+async def countries():
+    return [{"code": code, "label": c["label"]} for code, c in persona_gen.COUNTRIES.items()]
+
+
+@router.post("/generate")
+async def generate(body: GenerateRequest):
+    """Identité proposée, non enregistrée ; `keep` garde les champs déjà choisis."""
+    keep = {k: v for k, v in body.keep.items() if k in persona_gen.FIELDS}
+    return persona_gen.generate(body.country, keep)
 
 
 @router.get("")
@@ -43,9 +95,8 @@ async def list_personas(request: Request):
 
 
 @router.post("", status_code=201)
-async def create_persona(body: Tracking, request: Request):
-    return await store.persona_add(request.state.session.sid, fictional_profile(), body.objective,
-                                   body.investigation, body.end_date.isoformat())
+async def create_persona(body: Persona, request: Request):
+    return await store.persona_add(request.state.session.sid, body.stored())
 
 
 @router.get("/{persona_id}")
@@ -57,9 +108,8 @@ async def read_persona(persona_id: PersonaId, request: Request):
 
 
 @router.put("/{persona_id}")
-async def update_persona(persona_id: PersonaId, body: Tracking, request: Request):
-    updated = await store.persona_update(request.state.session.sid, persona_id, body.objective,
-                                         body.investigation, body.end_date.isoformat())
+async def update_persona(persona_id: PersonaId, body: Persona, request: Request):
+    updated = await store.persona_save(request.state.session.sid, persona_id, body.stored())
     if updated is None:
         raise HTTPException(404, "Persona introuvable.")
     return updated

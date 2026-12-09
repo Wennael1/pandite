@@ -17,68 +17,46 @@
 
   <main id="contenu" tabindex="-1" class="accounts toolbox personas">
     <h1 class="acc-title">Personas</h1>
-    <p class="sub">Générez et suivez des fiches fictives rattachées à ce navigateur.</p>
-    <section class="acc-card">
-      <div class="acc-head"><h2>Guide OPSEC</h2></div>
-      <ul class="steps">
-        <li>Utilisez un navigateur ou un profil dédié à l’enquête. Cloisonnez les sessions, les cookies et les données de navigation.</li>
-        <li>Utilisez une machine virtuelle dédiée si l’enquête demande un cloisonnement du système et des fichiers.</li>
-        <li>Ne mélangez jamais cet espace avec vos vrais comptes, vos sessions personnelles ou leur synchronisation.</li>
-        <li>Respectez les conditions générales d’utilisation des plateformes. N’interagissez jamais avec la cible.</li>
-        <li>Limitez-vous aux usages autorisés et respectez la vie privée et le cadre légal décrit dans les <a href="/mentions-legales">conditions de Pandite</a>.</li>
-      </ul>
-    </section>
+    <p class="sub">Identités fictives pour consulter des sources sans exposer vos vrais comptes. Un persona sert à plusieurs enquêtes ; tout reste attaché à ce navigateur.</p>
 
     <p id="persona-terms" class="warn" hidden><a href="/">Accepter les conditions d’utilisation sur la page de recherche</a></p>
     <p id="persona-status" role="status"></p>
 
+    <details class="acc-card persona-guide">
+      <summary><h2>Guide OPSEC</h2></summary>
+      <ul class="steps">
+        <li>Consultez d’abord <b>sans compte</b> : un persona ne sert que lorsqu’une source l’exige.</li>
+        <li>Une <b>machine virtuelle</b> et un <b>profil de navigateur</b> dédiés par persona ; jamais de synchronisation avec vos comptes.</li>
+        <li>Réseau, fuseau horaire et langue du système <b>cohérents avec le pays</b> du persona.</li>
+        <li>Aucune photo de personne réelle, aucun visage généré par IA (interdit par plusieurs plateformes et détecté).</li>
+        <li><b>Observer, ne jamais interagir</b> avec la cible : ni message, ni demande d’ami, ni « j’aime ».</li>
+        <li>Un persona viole souvent les CGU des plateformes (risque de bannissement) : à réserver aux enquêtes qui le justifient, dans le cadre des <a href="/mentions-legales">conditions de Pandite</a>.</li>
+      </ul>
+    </details>
+
     <section id="persona-create" class="acc-card" hidden>
-      <div class="acc-head"><h2>Générer une fiche FICTIF</h2></div>
-      <p class="muted">Utilisez des références internes sans données personnelles dans le suivi et le journal. La date de fin est incluse et calculée en UTC.</p>
-      <form class="tracking-form">
-        <button class="btn primary" type="submit">Générer et enregistrer</button>
-      </form>
+      <div class="acc-head"><h2>Nouveau persona</h2></div>
+      <p class="warn">Identité fictive : ne pas l’utiliser pour tromper une personne ni pour frauder. Pas de photo, de téléphone ni de numéro officiel.</p>
+      <div class="persona-gen-bar">
+        <label>Pays <select class="field" id="gen-country"></select></label>
+        <button class="btn primary" type="button" id="gen-go">Générer une identité</button>
+      </div>
+      <div id="gen-result" hidden>
+        <div class="persona-fields" id="gen-fields"></div>
+        <div class="persona-actions">
+          <button class="btn primary" type="button" id="gen-save">Enregistrer ce persona</button>
+        </div>
+      </div>
     </section>
 
     <section id="persona-saved" hidden>
-      <h2>Personas enregistrés</h2>
+      <h2>Mes personas</h2>
       <p id="persona-empty" class="muted" hidden>Aucun persona enregistré.</p>
-      <div id="persona-list"></div>
+      <div id="persona-list" class="persona-list"></div>
     </section>
 
-    <template id="tracking-fields">
-      <label>Objectif <textarea class="field" name="objective" rows="2" maxlength="500" required></textarea></label>
-      <label>Enquête liée <input class="field" name="investigation" type="text" maxlength="160" placeholder="Référence interne (facultative)"></label>
-      <label>Date de fin <input class="field" name="end_date" type="date" required></label>
-    </template>
-
-    <template id="persona-card">
-      <article class="acc-card">
-        <div class="acc-head"><h3 data-profile="name"></h3></div>
-        <dl class="persona-profile">
-          <dt>Pseudo FICTIF</dt><dd data-profile="username"></dd>
-          <dt>Bio FICTIF</dt><dd data-profile="bio"></dd>
-          <dt>Centres d’intérêt FICTIF</dt><dd data-profile="interests"></dd>
-        </dl>
-        <p class="warn" data-expired hidden>Date de fin dépassée.</p>
-        <form class="tracking-form">
-          <button class="btn" type="submit">Enregistrer le suivi</button>
-        </form>
-        <div class="persona-actions">
-          <button class="btn" data-search type="button">Vérifier le pseudo dans Pandite</button>
-          <button class="btn" data-delete type="button">Supprimer le persona</button>
-        </div>
-        <details>
-          <summary>Journal des actions</summary>
-          <ol class="steps" data-journal></ol>
-          <form class="journal-form">
-            <label>Action effectuée <input class="field" name="action" type="text" maxlength="500" required></label>
-            <button class="btn" type="submit">Ajouter au journal</button>
-          </form>
-        </details>
-      </article>
-    </template>
-    <noscript><p>Activez JavaScript pour générer et suivre les personas.</p></noscript>
+    <section id="persona-detail" class="acc-card" hidden aria-live="polite"></section>
+    <noscript><p>Activez JavaScript pour gérer les personas.</p></noscript>
   </main>
   <script type="module" src="/static/auth.js"></script>
   <script type="module" src="/static/personas.js"></script>

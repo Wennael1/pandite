@@ -52,7 +52,8 @@ CREATE TABLE IF NOT EXISTS history (id INTEGER PRIMARY KEY AUTOINCREMENT, sid TE
                                     started_at REAL, duration REAL, summary_json TEXT);
 CREATE TABLE IF NOT EXISTS personas (
     id INTEGER PRIMARY KEY AUTOINCREMENT, sid TEXT NOT NULL, profile_json TEXT NOT NULL,
-    objective TEXT NOT NULL, investigation TEXT NOT NULL, end_date TEXT NOT NULL, journal_json TEXT NOT NULL);
+    objective TEXT NOT NULL, investigation TEXT NOT NULL, end_date TEXT NOT NULL, journal_json TEXT NOT NULL,
+    data_json TEXT NOT NULL DEFAULT '{}');
 CREATE INDEX IF NOT EXISTS personas_sid ON personas (sid);
 """
 
@@ -72,6 +73,8 @@ def _connect() -> sqlite3.Connection:
                 with sqlite3.connect(DB_PATH, timeout=10) as con:
                     con.execute("PRAGMA journal_mode=WAL")
                     con.executescript(SCHEMA)
+                    if not any(c[1] == "data_json" for c in con.execute("PRAGMA table_info(personas)")):
+                        con.execute("ALTER TABLE personas ADD COLUMN data_json TEXT NOT NULL DEFAULT '{}'")
                     con.execute("BEGIN IMMEDIATE")
                     columns = con.execute("PRAGMA table_info(cache)").fetchall()
                     if columns and not any(c[1] == "sid" for c in columns):
@@ -238,15 +241,22 @@ async def history_list(sid: str, limit: int = 50) -> list[dict]:
 
 
 # --- personas ---
-_PERSONA_COLUMNS = "id, profile_json, objective, investigation, end_date, journal_json"
+# v2 : toute la fiche (identité, comptes, enquêtes, assistant, notes, date de revue) dans data_json.
+# Les colonnes objective / investigation / end_date viennent de la v1 : lues pour migrer les anciennes fiches.
+_PERSONA_COLUMNS = "id, profile_json, objective, investigation, end_date, journal_json, data_json"
 _JOURNAL_ENTRY = "json_object('at', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'action', ?)"
 
 
 def _persona(row: tuple) -> dict:
-    id_, profile, objective, investigation, end_date, journal = row
-    return {"id": id_, "profile": json.loads(profile), "objective": objective, "investigation": investigation,
-            "end_date": end_date, "expired": end_date < datetime.now(timezone.utc).date().isoformat(),
-            "journal": json.loads(journal)}
+    id_, profile, objective, investigation, end_date, journal, data = row
+    data = json.loads(data or "{}")
+    if not data:  # fiche v1
+        data = {"profile": json.loads(profile), "notes": objective,
+                "investigations": [investigation] if investigation else [], "review_date": end_date,
+                "accounts": [], "checklist": {}, "email_created": "", "status": "actif", "version": 1}
+    review = data.get("review_date") or ""
+    return {"id": id_, **data, "journal": json.loads(journal),
+            "review_due": bool(review) and review < datetime.now(timezone.utc).date().isoformat()}
 
 
 def _personas_list(sid: str) -> list[dict]:
@@ -269,32 +279,34 @@ async def persona_get(sid: str, id_: int) -> dict | None:
     return await run(_persona_get, sid, id_)
 
 
-def _persona_add(sid: str, profile: dict, objective: str, investigation: str, end_date: str) -> dict:
+def _persona_add(sid: str, data: dict) -> dict:
     with _connect() as con:
         row = con.execute(f"""
-            INSERT INTO personas (sid, profile_json, objective, investigation, end_date, journal_json)
-            VALUES (?, ?, ?, ?, ?, json_array({_JOURNAL_ENTRY}))
+            INSERT INTO personas (sid, profile_json, objective, investigation, end_date, journal_json, data_json)
+            VALUES (?, ?, '', '', '', json_array({_JOURNAL_ENTRY}), ?)
             RETURNING {_PERSONA_COLUMNS}
-        """, (sid, json.dumps(profile), objective, investigation, end_date, "Persona créé")).fetchone()
+        """, (sid, json.dumps(data["profile"]), "Persona créé", json.dumps(data))).fetchone()
     return _persona(row)
 
 
-async def persona_add(sid: str, profile: dict, objective: str, investigation: str, end_date: str) -> dict:
-    return await _write(_persona_add, sid, profile, objective, investigation, end_date)
+async def persona_add(sid: str, data: dict) -> dict:
+    return await _write(_persona_add, sid, data)
 
 
-def _persona_update(sid: str, id_: int, action: str, tracking: tuple[str, str, str] | None) -> dict | None:
-    fields = "objective=?, investigation=?, end_date=?, " if tracking is not None else ""
+def _persona_update(sid: str, id_: int, action: str, data: dict | None) -> dict | None:
+    # enregistrer en v2 vide les colonnes v1 : une fiche migrée n'est plus purgée sur son ancienne date de fin
+    fields = "data_json=?, profile_json=?, end_date='', " if data is not None else ""
+    values = (json.dumps(data), json.dumps(data["profile"])) if data is not None else ()
     with _connect() as con:
         row = con.execute(f"""
             UPDATE personas SET {fields}journal_json=json_insert(journal_json, '$[#]', {_JOURNAL_ENTRY})
             WHERE sid=? AND id=? RETURNING {_PERSONA_COLUMNS}
-        """, (*(tracking or ()), action, sid, id_)).fetchone()
+        """, (*values, action, sid, id_)).fetchone()
     return _persona(row) if row else None
 
 
-async def persona_update(sid: str, id_: int, objective: str, investigation: str, end_date: str) -> dict | None:
-    return await _write(_persona_update, sid, id_, "Suivi modifié", (objective, investigation, end_date))
+async def persona_save(sid: str, id_: int, data: dict, action: str = "Fiche modifiée") -> dict | None:
+    return await _write(_persona_update, sid, id_, action, data)
 
 
 async def persona_log(sid: str, id_: int, action: str) -> dict | None:
