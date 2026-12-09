@@ -17,6 +17,8 @@ $("#report-pick-confirmed").addEventListener("click", () => {
   for (const r of state.shown) if (bucket(r) === "confirmed") addToReport(r);
   updateReportBtn(); saveReport(); renderReportRows(); renderCards();
 });
+$("#review-save").addEventListener("click", saveReview);
+$("#review-close").addEventListener("click", () => $("#review-dialog").close());
 $("#search-form").addEventListener("submit", search);
 $("#cancel-btn").addEventListener("click", cancelSearch);
 $("#new-analysis").addEventListener("click", newAnalysis);
@@ -227,7 +229,8 @@ $("#history-close").addEventListener("click", () => $("#history-dialog").close()
 
 // lien direct : /?q=...&type=email
 const params = new URLSearchParams(location.search);
-termsAccepted.then(() => {
+termsAccepted.then(async () => {
+  await Promise.all([loadReviews(), loadDossier()]); // relectures et notes du dossier (serveur)
   // Restaurer la dernière recherche seulement après l'accord, car elle peut afficher des images externes.
   loadHistory(!params.get("q"));
   if (!state.history.length || params.get("q")) $("#q").focus();

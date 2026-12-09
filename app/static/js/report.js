@@ -12,6 +12,7 @@ function exportJson() {
     interrupted: state.interrupted,
     incomplete: state.incomplete,
     results: state.results,
+    reviews: reviewsFor(state.results), // relecture de l'analyste : validé / faux positif, motif, note
   };
   const blob = new Blob([JSON.stringify(redacted ? redactExport(payload) : payload, null, 2)], { type: "application/json" });
   const a = document.createElement("a");
@@ -43,12 +44,16 @@ const LEVEL_MEANING = {
 function defaultLevel(r) {
   if (r.category === "info") return "Info";
   const b = bucket(r);
+  if (b === "rejected") return "4 — Douteuse";
   if (b === "confirmed") return "1 — Confirmée";
   if (b === "probable") return "2 — Probablement vraie";
   if (b === "notfound") return "Trace / archive";
   return "3 — Possiblement vraie";
 }
 function defaultEvidence(r) {
+  const rv = reviewOf(r);
+  if (rv?.verdict === "false_positive") return `Faux positif : ${rv.reason}`;
+  if (rv?.verdict === "validated") return `Validé par l'analyste : ${rv.reason}`;
   return r.confirmation_reason || (r.via ? "via " + r.via : "") || "";
 }
 function addToReport(r) {
@@ -118,6 +123,7 @@ function openReport() {
   $("#rm-class").value = meta.class || "Interne — TLP:AMBER";
   $("#rm-summary").value = draftSummary(reportEntries(), targets);
   $("#rm-analysis").value = meta.analysis || "";
+  $("#rm-notes").value = dossier.notes || "";
   $("#rm-reco").value = meta.reco || [
     "Restreindre la visibilité des informations personnelles exposées.",
     "Dissocier les pseudonymes entre plateformes pour casser la chaîne de pivots.",
@@ -199,6 +205,8 @@ function reportModel() {
     reco: $("#rm-reco").value.trim(),
   };
   try { localStorage.setItem("pandite-report-meta", JSON.stringify(meta)); } catch {}
+  meta.notes = $("#rm-notes").value.trim();
+  if (meta.notes !== dossier.notes) { dossier.notes = meta.notes; saveDossier(); }
   const rows = [...$("#report-rows").querySelectorAll(".report-row")].map((row) => {
     const it = report.items.get(row.dataset.key);
     return it && {
@@ -207,6 +215,7 @@ function reportModel() {
       at: it.result.collected_at || it.at || null,
       level: row.querySelector(".report-row-level").value,
       evidence: row.querySelector(".report-row-ev").value.trim(),
+      review: reviewOf(it.result),
     };
   }).filter(Boolean);
   const model = { meta, rows };
@@ -338,7 +347,7 @@ function reportContent({ meta, rows }, { icons = new Map(), photo = null } = {})
       "Sources ouvertes uniquement : profils publics, DNS, certificats, archives web, annuaires. Aucune base de données volée, aucune connexion à un compte qui n'appartient pas à l'analyste.",
       "Recoupement : un compte n'est retenu avec une confiance élevée que si une source directe le rattache à la cible (Gravatar, GHunt, LastPass) ou si deux modules indépendants le trouvent sur la même plateforme. Une seule source ne suffit jamais à une conclusion.",
       "Pivots : les identifiants les mieux étayés peuvent être relancés automatiquement. La chaîne des relances est détaillée dans l'analyse.",
-      "Chaque ligne a été relue par l'analyste, qui en a fixé le niveau de confiance (échelle en annexe B) et la preuve du lien.",
+      "Chaque ligne a été relue par l'analyste, qui en a fixé le niveau de confiance (échelle en annexe) et la preuve du lien ; les résultats écartés comme faux positifs le sont avec leur motif.",
     ] },
     { h3: "Limites" },
     { ul: [
@@ -423,6 +432,9 @@ function reportContent({ meta, rows }, { icons = new Map(), photo = null } = {})
   if (meta.analysis) {
     analysis.push({ h3: "Analyse" }, ...meta.analysis.split(/\n{2,}/).map((p) => ({ p: p.trim() })));
   }
+  if (meta.notes) {
+    analysis.push({ h3: "Notes du dossier" }, ...meta.notes.split(/\n{2,}/).map((p) => ({ p: p.trim() })));
+  }
   if (analysis.length) sections.push({ title: "Analyse et hypothèses", blocks: analysis });
 
   // 5. recommandations
@@ -430,7 +442,7 @@ function reportContent({ meta, rows }, { icons = new Map(), photo = null } = {})
 
   // annexes
   const annexes = [
-    { title: "A. Journal des sources", blocks: [{ table: {
+    { title: "Journal des sources", blocks: [{ table: {
       head: ["Réf.", "Élément", "URL probante", "Module", "Collecte (UTC)", "Archives"],
       rows: items.map((x) => {
         const address = x.result.evidence_url === undefined ? x.result.url : x.result.evidence_url;
@@ -443,11 +455,17 @@ function reportContent({ meta, rows }, { icons = new Map(), photo = null } = {})
           archive ? { t: "Wayback", href: `https://web.archive.org/web/*/${archive}`, small: true } : "—"];
       }),
     } }] },
-    { title: "B. Échelle de confiance", blocks: [{ table: {
+    ...(items.some((x) => x.review) ? [{ title: "Relecture de l'analyste", blocks: [{ table: {
+      head: ["Réf.", "Élément", "Décision", "Motif", "Note"],
+      rows: items.filter((x) => x.review).map((x) => [ref(x), plat(x),
+        { validated: "Validé", false_positive: "Faux positif" }[x.review.verdict] || "Non tranché",
+        x.review.reason || "—", x.review.note || "—"]),
+    } }] }] : []),
+    { title: "Échelle de confiance", blocks: [{ table: {
       head: ["Niveau", "Confiance", "Signification"],
       rows: LEVELS.map((lv) => { const c = LEVEL_CLASS(lv); return [lv, [{ mark: c }, { t: CONFIDENCE[c] }], LEVEL_MEANING[c]]; }),
     } }] },
-    { title: "C. Lexique", blocks: [{ kv: [
+    { title: "Lexique", blocks: [{ kv: [
       ["OSINT", "Renseignement en sources ouvertes : informations publiques, accessibles sans autorisation particulière."],
       ["Pivot", "Identifiant découvert pendant l'enquête (pseudo, email) puis recherché à son tour."],
       ["Recoupement", "Confirmation d'un fait par une seconde source indépendante de la première."],
@@ -456,6 +474,7 @@ function reportContent({ meta, rows }, { icons = new Map(), photo = null } = {})
     ] }] },
   ];
 
+  annexes.forEach((a, i) => { a.title = `${String.fromCharCode(65 + i)}. ${a.title}`; });
   return { meta, subject, targets, sections, annexes, date: new Date().toLocaleString("fr-FR", { dateStyle: "long", timeStyle: "short" }) };
 }
 

@@ -3,6 +3,8 @@
 - cache : réponses réutilisées pendant un TTL, isolées par session lors d'une demande visiteur ;
 - quota : fenêtres de comptage pour ne jamais dépasser une limite d'API gratuite ;
 - site_health : sites toujours sans réponse (sautés un temps) et sites « non fiables » (témoin négatif) ;
+- reviews : relecture de l'analyste par résultat (validé / faux positif, motif, note), clé stable du résultat ;
+- dossier : notes du dossier et fiche de cadrage (objectif, base légale, consentement, destinataire, fin) ;
 - history : requêtes passées (cible, type, durée, résumé), avec le journal d'audit de la collecte
   (audit.py) et un relevé minimal des observations (clé stable, existe, niveau, URL, empreinte des données)
   qui sert à comparer deux recherches ; chaque visiteur ne voit que les siennes (rattachées à sa session).
@@ -57,6 +59,10 @@ CREATE TABLE IF NOT EXISTS personas (
     objective TEXT NOT NULL, investigation TEXT NOT NULL, end_date TEXT NOT NULL, journal_json TEXT NOT NULL,
     data_json TEXT NOT NULL DEFAULT '{}');
 CREATE INDEX IF NOT EXISTS personas_sid ON personas (sid);
+CREATE TABLE IF NOT EXISTS reviews (
+    sid TEXT NOT NULL, key TEXT NOT NULL, verdict TEXT, reason TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '', updated_at REAL NOT NULL, PRIMARY KEY (sid, key));
+CREATE TABLE IF NOT EXISTS dossier (sid TEXT PRIMARY KEY, data_json TEXT NOT NULL, updated_at REAL NOT NULL);
 """
 
 
@@ -105,6 +111,8 @@ def purge(now: float | None = None) -> None:
         con.execute("DELETE FROM history WHERE started_at < ?", (now - HISTORY_DAYS * 86400,))
         # La date de fin est incluse, jusqu'à la fin de la journée UTC.
         con.execute("DELETE FROM personas WHERE unixepoch(end_date) + 86400 < ?", (now - HISTORY_DAYS * 86400,))
+        con.execute("DELETE FROM reviews WHERE updated_at < ?", (now - HISTORY_DAYS * 86400,))
+        con.execute("DELETE FROM dossier WHERE updated_at < ?", (now - HISTORY_DAYS * 86400,))
         con.execute("DELETE FROM cache WHERE expires_at < ?", (now,))
         con.execute("DELETE FROM access_sessions WHERE expires_at <= ?", (now,))
         con.execute("DELETE FROM access_failures WHERE expires_at <= ?", (now,))
@@ -270,6 +278,63 @@ async def history_list(sid: str, limit: int = 50) -> list[dict]:
     return await run(_history_list, sid, limit)
 
 
+# --- relecture et dossier (preuve) ---
+def _reviews_list(sid: str) -> dict[str, dict]:
+    with _connect() as con:
+        rows = con.execute("SELECT key, verdict, reason, note, updated_at FROM reviews WHERE sid=?", (sid,)).fetchall()
+    return {r[0]: {"verdict": r[1], "reason": r[2], "note": r[3], "updated_at": r[4]} for r in rows}
+
+
+async def reviews_list(sid: str) -> dict[str, dict]:
+    """Relectures de CE visiteur, par clé stable de résultat."""
+    return await run(_reviews_list, sid)
+
+
+def _review_set(sid: str, key: str, verdict: str | None, reason: str, note: str) -> dict | None:
+    with _connect() as con:
+        if not verdict and not reason and not note:
+            con.execute("DELETE FROM reviews WHERE sid=? AND key=?", (sid, key))
+            return None
+        now = time.time()
+        con.execute("INSERT OR REPLACE INTO reviews VALUES (?, ?, ?, ?, ?, ?)", (sid, key, verdict, reason, note, now))
+    return {"verdict": verdict, "reason": reason, "note": note, "updated_at": now}
+
+
+async def review_set(sid: str, key: str, verdict: str | None, reason: str = "", note: str = "") -> dict | None:
+    """Enregistre (ou efface, si tout est vide) la relecture d'un résultat."""
+    return await _write(_review_set, sid, key, verdict, reason, note)
+
+
+def _dossier_get(sid: str) -> dict:
+    with _connect() as con:
+        row = con.execute("SELECT data_json, updated_at FROM dossier WHERE sid=?", (sid,)).fetchone()
+    return {**json.loads(row[0]), "updated_at": row[1]} if row else {}
+
+
+async def dossier_get(sid: str) -> dict:
+    return await run(_dossier_get, sid)
+
+
+def _dossier_save(sid: str, data: dict) -> None:
+    with _connect() as con:
+        con.execute("INSERT OR REPLACE INTO dossier VALUES (?, ?, ?)", (sid, json.dumps(data), time.time()))
+
+
+async def dossier_save(sid: str, data: dict) -> None:
+    await _write(_dossier_save, sid, data)
+
+
+def _dossier_delete(sid: str) -> None:
+    with _connect() as con:
+        con.execute("DELETE FROM dossier WHERE sid=?", (sid,))
+        con.execute("DELETE FROM reviews WHERE sid=?", (sid,))
+
+
+async def dossier_delete(sid: str) -> None:
+    """« Nouvelle analyse » : notes, cadrage et relectures du dossier en cours."""
+    await _write(_dossier_delete, sid)
+
+
 # --- personas ---
 # v2 : toute la fiche (identité, comptes, enquêtes, assistant, notes, date de revue) dans data_json.
 # Les colonnes objective / investigation / end_date viennent de la v1 : lues pour migrer les anciennes fiches.
@@ -357,6 +422,8 @@ def _session_delete(sid: str) -> None:
         con.execute("DELETE FROM history WHERE sid=?", (sid,))
         con.execute("DELETE FROM personas WHERE sid=?", (sid,))
         con.execute("DELETE FROM cache WHERE sid=?", (sid,))
+        con.execute("DELETE FROM reviews WHERE sid=?", (sid,))
+        con.execute("DELETE FROM dossier WHERE sid=?", (sid,))
         con.execute("DELETE FROM quota WHERE name=?", (f"github_search:{sid}",))
 
 

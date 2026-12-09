@@ -5,9 +5,11 @@ Aucune de ces routes ne contacte un site, sauf la capture de preuve, lancée exp
 """
 from __future__ import annotations
 
-from typing import Annotated
+from datetime import date
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, HTTPException, Path, Query, Request
+from fastapi import APIRouter, HTTPException, Path, Query, Request, Response
+from pydantic import BaseModel, Field, model_validator
 
 from app.core import store
 from app.core.observations import compare
@@ -40,3 +42,66 @@ async def history_compare(request: Request, old: Annotated[int, Query(ge=1, le=2
         a, b = b, a
     brief = lambda h: {k: h[k] for k in ("id", "query", "type", "started_at", "duration")}  # noqa: E731
     return {"old": brief(a), "new": brief(b), **compare(a["observations"], b["observations"])}
+
+
+# ---------- relecture : validé / faux positif avec motif, note par résultat ----------
+
+class Review(BaseModel):
+    key: str = Field(min_length=1, max_length=500)  # clé stable du résultat (observations.observation_key)
+    verdict: Literal["validated", "false_positive"] | None = None
+    reason: str = Field("", max_length=500)
+    note: str = Field("", max_length=5000)
+
+    @model_validator(mode="after")
+    def reason_required(self):
+        self.reason, self.note = self.reason.strip(), self.note.strip()
+        if self.verdict and not self.reason:
+            raise ValueError("indiquez le motif de la décision (ce qui la fonde)")
+        return self
+
+
+@router.get("/reviews")
+async def reviews(request: Request):
+    return await store.reviews_list(request.state.session.sid)
+
+
+@router.put("/reviews")
+async def review_put(body: Review, request: Request):
+    saved = await store.review_set(request.state.session.sid, body.key, body.verdict, body.reason, body.note)
+    return {"key": body.key, "review": saved}
+
+
+# ---------- dossier : notes et fiche de cadrage ----------
+
+class Framing(BaseModel):
+    objective: str = Field("", max_length=1000)  # ce que l'enquête cherche à établir
+    legal_basis: str = Field("", max_length=300)  # ex. consentement, intérêt légitime, exercice CTF
+    consent: str = Field("", max_length=500)  # comment et quand l'accord a été donné
+    recipient: str = Field("", max_length=300)  # à qui le rapport est remis
+    end_date: date | None = None  # au-delà, le dossier n'a plus lieu d'être conservé
+
+
+class Dossier(BaseModel):
+    notes: str = Field("", max_length=20000)
+    framing: Framing = Field(default_factory=Framing)
+
+
+@router.get("/dossier")
+async def dossier(request: Request):
+    data = await store.dossier_get(request.state.session.sid)
+    out = Dossier.model_validate({k: v for k, v in data.items() if k in ("notes", "framing")}).model_dump(mode="json")
+    out["expired"] = bool(out["framing"]["end_date"]) and out["framing"]["end_date"] < date.today().isoformat()
+    return out
+
+
+@router.put("/dossier")
+async def dossier_put(body: Dossier, request: Request):
+    await store.dossier_save(request.state.session.sid, body.model_dump(mode="json"))
+    return {"ok": True}
+
+
+@router.delete("/dossier")
+async def dossier_delete(request: Request):
+    """« Nouvelle analyse » : notes, cadrage et relectures du dossier sont effacés."""
+    await store.dossier_delete(request.state.session.sid)
+    return Response(status_code=204)

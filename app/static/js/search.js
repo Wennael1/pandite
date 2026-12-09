@@ -101,6 +101,7 @@ function newAnalysis() {
   state.abort?.abort();
   report.items.clear();
   try { localStorage.removeItem("pandite-report-items"); } catch {}
+  resetDossier();
   updateReportBtn();
   cardCache.clear(); // une autre recherche : les cartes gardées ne valent plus
   Object.assign(state, {

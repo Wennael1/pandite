@@ -56,6 +56,20 @@ function saveReport() {
   } catch {}
 })();
 
+// relecture de l'analyste (serveur, par session) : clé stable du résultat -> { verdict, reason, note }
+const reviews = new Map();
+const resultKey = (r) => r.data?._key || null;
+const reviewOf = (r) => (resultKey(r) && reviews.get(resultKey(r))) || null;
+const isRejected = (r) => reviewOf(r)?.verdict === "false_positive";
+async function loadReviews() {
+  try {
+    const r = await fetch("/api/reviews");
+    if (!r.ok) return;
+    reviews.clear();
+    for (const [k, v] of Object.entries(await r.json())) reviews.set(k, v);
+  } catch {}
+}
+
 // ---------- détection du type : demandée au serveur (une seule logique, app/core/inputs.py) ----------
 let detectTimer = null;
 let detectSeq = 0;
@@ -95,17 +109,18 @@ function bucket(r) {
   if (isLink(r)) return "links";
   if (r.exists === null) return r.status_detail === "action_required" ? "action" : "unknown";
   if (r.exists === false) return "notfound";
+  if (isRejected(r)) return "rejected"; // écarté par l'analyste : hors compteurs, graphe et fiche
   if (r.category === "info") return "info";
   if (r.confirmation === "confirmé") return "confirmed";
   return r.confirmation === "probable" ? "probable" : "possible";
 }
 const STATUS_TEXT = {
   confirmed: "Confirmé", probable: "Probable", possible: "Possible", info: "Info", links: "Lien", notfound: "Non trouvé",
-  action: "Action requise", unknown: "Sans réponse",
+  action: "Action requise", unknown: "Sans réponse", rejected: "Faux positif",
 };
 const STATUS_CLASS = {
   confirmed: "found", probable: "probable", possible: "possible", info: "info", links: "info", notfound: "notfound",
-  action: "unknown", unknown: "unknown",
+  action: "unknown", unknown: "unknown", rejected: "notfound",
 };
 
 // --- fusion des doublons (Twitter = X, etc.) ---
@@ -150,7 +165,7 @@ function mergeAccounts(rs, dom) {
     ...rep,
     platform: PLATFORM_NAME[dom] || rep.platform,
     module: modules.join(", "),
-    data: { ...data, _id: rep.data?._id, _group: rs[0].data?._id, _sources: agreements, _merged: rs.length },
+    data: { ...data, _id: rep.data?._id, _key: rep.data?._key, _group: rs[0].data?._id, _sources: agreements, _merged: rs.length },
   };
 }
 // renvoie les résultats avec les comptes en double fusionnés ; le reste intact

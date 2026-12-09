@@ -125,6 +125,8 @@
             <div class="stat probable"><dt>Probables</dt><dd id="s-probable">0</dd></div>
             <div class="stat possible"><dt>Possibles</dt><dd id="s-possible">0</dd></div>
             <div class="stat"><dt>Pistes</dt><dd id="s-links">0</dd></div>
+            <div class="stat validated"><dt>Validés</dt><dd id="s-validated">0</dd></div>
+            <div class="stat rejected"><dt>Faux positifs</dt><dd id="s-rejected">0</dd></div>
           </dl>
           <p class="muted" id="no-pivots">Aucun pivot pour l’instant.</p>
           <div class="pivots" id="pivots" hidden></div>
@@ -263,6 +265,9 @@
     </div>
     <div id="report-rows" class="report-rows"></div>
 
+    <label class="report-full">Notes du dossier
+      <textarea id="rm-notes" rows="3" maxlength="20000" placeholder="Notes de travail sur l'ensemble du dossier (gardées sur le serveur, reprises dans le rapport)"></textarea></label>
+
     <label class="report-full">Analyse (facultatif)
       <textarea id="rm-analysis" rows="3" placeholder="Vos déductions, avec leur niveau de confiance et ce qui reste à confirmer"></textarea></label>
 
@@ -275,6 +280,29 @@
       <button class="btn" id="report-preview" type="button">Aperçu</button>
       <button class="btn" id="report-md" type="button">Markdown</button>
       <button class="btn primary" id="report-pdf" type="button">Télécharger le PDF</button>
+    </div>
+  </dialog>
+
+  <dialog id="review-dialog" aria-labelledby="review-title">
+    <div class="dialog-head">
+      <h2 id="review-title">Relecture</h2>
+      <button class="btn small" id="review-close" type="button">Fermer</button>
+    </div>
+    <p class="muted" id="review-target"></p>
+    <fieldset class="review-verdict">
+      <legend>Décision de l'analyste</legend>
+      <label><input type="radio" name="review-verdict" value="" checked> Non tranché</label>
+      <label><input type="radio" name="review-verdict" value="validated"> Validé</label>
+      <label><input type="radio" name="review-verdict" value="false_positive"> Faux positif</label>
+    </fieldset>
+    <label class="report-full">Motif (obligatoire pour une décision)
+      <input id="review-reason" type="text" maxlength="500" placeholder="Ce qui fonde la décision : même avatar, lien dans la bio, homonyme…"></label>
+    <label class="report-full">Note
+      <textarea id="review-note" rows="3" maxlength="5000" placeholder="Remarque libre, gardée avec le dossier"></textarea></label>
+    <p class="muted">Gardé sur le serveur pour ce navigateur, effacé par « Nouvelle analyse », « Effacer mes données » ou après la durée de conservation.</p>
+    <p class="error" id="review-error" role="alert" hidden></p>
+    <div class="dialog-actions">
+      <button class="btn primary" id="review-save" type="button">Enregistrer</button>
     </div>
   </dialog>
 
@@ -297,21 +325,24 @@
       <div class="via created-at"></div>
       <dl class="data"></dl>
       <div class="err"></div>
+      <div class="review" hidden></div>
       <div class="card-actions">
         <button class="btn small pick" type="button" aria-pressed="false">+ Rapport</button>
+        <button class="btn small review-btn" type="button" title="Valider, écarter comme faux positif ou annoter ce résultat">Relire</button>
       </div>
       <a class="btn primary small login-btn" href="/comptes#google" hidden>Se connecter à Google</a>
     </article>
   </template>
 
   <script src="/static/image.js?v=19"></script>
-  <script src="/static/js/core.js?v=22"></script>
-  <script src="/static/js/search.js?v=22"></script>
-  <script src="/static/js/render.js?v=22"></script>
+  <script src="/static/js/core.js?v=23"></script>
+  <script src="/static/js/search.js?v=23"></script>
+  <script src="/static/js/render.js?v=23"></script>
   <script src="/static/js/graph.js?v=22"></script>
   <script src="/static/js/redaction.js?v=1"></script>
-  <script src="/static/js/report.js?v=22"></script>
-  <script src="/static/js/main.js?v=22"></script>
+  <script src="/static/js/report.js?v=23"></script>
+  <script src="/static/js/evidence.js?v=1"></script>
+  <script src="/static/js/main.js?v=23"></script>
   <script type="module" src="/static/auth.js"></script>
 </body>
 </html>

@@ -111,6 +111,8 @@
 .stat.confirmed dd { color: var(--confirmed); }
 .stat.probable dd { color: var(--probable); }
 .stat.possible dd { color: var(--possible); }
+.stat.validated dd { color: var(--confirmed); }
+.stat.rejected dd { color: var(--failure-text); }
 .synthesis .pivots { margin: var(--space-4) 0 0; }
 .synthesis .pivots-title { flex-basis: 100%; }
 .pivot-chip { flex-wrap: wrap; max-width: 100%; overflow-wrap: anywhere; }
@@ -133,6 +135,15 @@
 .card .evidence .link { text-decoration-color: currentColor; }
 .card .confirm.probable { color: var(--probable); }
 .card .pick[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
+.card .review { font-size: 12px; color: var(--text-2); overflow-wrap: anywhere; border-left: 2px solid var(--line-strong); padding-left: var(--space-2); }
+.card .review.validated { border-color: var(--confirmed); }
+.card .review.validated b { color: var(--confirmed); }
+.card .review.rejected { border-color: var(--failure); }
+.card .review.rejected b { color: var(--failure-text); }
+.card .review-note { color: var(--text-3); white-space: pre-wrap; }
+.card .card-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.review-verdict { display: flex; flex-wrap: wrap; gap: var(--space-4); border: 1px solid var(--line); border-radius: var(--radius-sm); margin: var(--space-3) 0; padding: var(--space-2) var(--space-3); }
+.review-verdict legend { font-size: 12px; color: var(--text-3); padding: 0 var(--space-1); }
 .card .data { grid-template-columns: minmax(0, max-content) minmax(45%, 1fr); overflow-wrap: anywhere; }
 .terms-dialog { border-top: 3px solid var(--accent); }
 .terms-dialog .error { margin-top: var(--space-4); }

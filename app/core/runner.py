@@ -12,6 +12,7 @@ import httpx
 from app.core import audit
 from app.core.id_dates import discord_created_at, explicit_created_at, github_created_at, x_created_at
 from app.core.models import Query, Result
+from app.core.observations import observation_key
 from app.core.registry import ModuleSpec
 from app.core.request_limits import install_request_limits, observed_urls
 from app.core.status import annotate
@@ -105,6 +106,8 @@ async def run_module(spec: ModuleSpec, query: Query, client: httpx.AsyncClient) 
             r.evidence_url = (_source_url(r.evidence_url) or _source_url(r.data.get("proof_url"))
                               or _source_url(observed) or _source_url(r.url))
     await _add_creation_dates(results, client)
+    for r in results:  # clé stable : relecture de l'analyste, comparaison entre recherches
+        r.data.setdefault("_key", observation_key(r))
     journal = audit.search_log.get()
     if journal is not None:
         journal.append(audit.entry_for(spec.name, audit.module_version(spec.func), query, started_at, duration,

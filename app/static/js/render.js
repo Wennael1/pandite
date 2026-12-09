@@ -10,7 +10,7 @@ function scheduleRender() {
 }
 
 function counts() {
-  const c = { confirmed: 0, probable: 0, possible: 0, info: 0, links: 0, notfound: 0, action: 0, unknown: 0 };
+  const c = { confirmed: 0, probable: 0, possible: 0, info: 0, links: 0, notfound: 0, action: 0, unknown: 0, rejected: 0 };
   for (const r of state.shown) c[bucket(r)]++;
   return c;
 }
@@ -43,6 +43,8 @@ function render() {
   $("#s-probable").textContent = c.probable;
   $("#s-possible").textContent = c.possible;
   $("#s-links").textContent = c.links;
+  $("#s-validated").textContent = state.shown.filter((r) => reviewOf(r)?.verdict === "validated").length;
+  $("#s-rejected").textContent = c.rejected;
 
   const finished = state.modules.filter((m) => m.status === "ok" || m.status === "warn").length;
   $("#bar").max = state.modules.length || 1;
@@ -155,7 +157,7 @@ function buildProfile() {
   let photo = null;
   const accounts = [];
   for (const r of state.shown) {
-    if (!r.exists || levelRank(r) === 0 || r.category !== "account") continue;
+    if (!r.exists || levelRank(r) === 0 || r.category !== "account" || isRejected(r)) continue;
     const d = r.data || {};
     NAME_KEYS.forEach((k) => add("Nom", d[k], r));
     Object.entries(FACT_KEYS).forEach(([k, label]) => add(label, d[k], r));
@@ -216,7 +218,7 @@ function renderProfile() {
 
 function renderTabs(c) {
   const n = { confirmed: c.confirmed, possible: c.probable + c.possible, info: c.info, links: c.links,
-    failures: c.notfound + c.unknown, all: state.shown.length };
+    failures: c.notfound + c.unknown + c.rejected, all: state.shown.length };
   for (const b of document.querySelectorAll(".tab")) {
     const f = b.dataset.filter;
     b.classList.toggle("active", f === state.tab);
@@ -232,7 +234,7 @@ function renderTabs(c) {
 function tabForResult(r) {
   const b = bucket(r);
   if (b === "probable") return "possible";
-  if (b === "notfound" || b === "unknown") return "failures";
+  if (b === "notfound" || b === "unknown" || b === "rejected") return "failures";
   return b;
 }
 
@@ -249,7 +251,7 @@ function matchesText(r) {
 }
 
 function visibleResults() {
-  const order = { action: 0, confirmed: 1, probable: 2, possible: 3, info: 4, links: 5, notfound: 6 };
+  const order = { action: 0, confirmed: 1, probable: 2, possible: 3, info: 4, links: 5, rejected: 6, notfound: 7 };
   return state.shown
     .filter((r) => bucket(r) !== "unknown") // les sans-réponse sont regroupés à part
     .filter((r) => state.tab === "all" || tabForResult(r) === state.tab)
@@ -353,7 +355,7 @@ function cardId(r) { return r.data?._id ? `card-${r.data._id}` : `card-${r.modul
 const cardCache = new Map();
 function cardSignature(r) {
   return [bucket(r), r.platform, r.module, r.url, r.confirmation, r.confirmation_reason, r.via, r.error, r.availability, r.evidence_url, r.collected_at, r.created_at,
-    r.data?._sources?.join(", "), Object.keys(r.data || {}).length].join("");
+    r.data?._sources?.join(", "), Object.keys(r.data || {}).length, JSON.stringify(reviewOf(r))].join("");
 }
 
 function buildCard(r) {
@@ -397,6 +399,18 @@ function buildCard(r) {
   cf.textContent = [availabilityLabel(r), r.confirmation_reason].filter(Boolean).join(" · ");
   cf.classList.toggle("ok", isConfirmed(r) === 1);
   cf.classList.toggle("probable", r.confirmation === "probable");
+  const rv = reviewOf(r), rvBox = node.querySelector(".review");
+  if (rv) {
+    rvBox.hidden = false;
+    rvBox.classList.toggle("validated", rv.verdict === "validated");
+    rvBox.classList.toggle("rejected", rv.verdict === "false_positive");
+    const label = { validated: "Validé", false_positive: "Faux positif" }[rv.verdict];
+    rvBox.replaceChildren(...[label && el("b", null, label), label && rv.reason && el("span", null, ` · ${rv.reason}`),
+      rv.note && el("div", "review-note", `Note : ${rv.note}`)].filter(Boolean));
+  }
+  const reviewBtn = node.querySelector(".review-btn");
+  reviewBtn.hidden = !resultKey(r) || isLink(r) || r.exists === null;
+  reviewBtn.addEventListener("click", () => openReview(node._result));
   const pick = node.querySelector(".pick");
   pick.addEventListener("click", () => {
     const key = reportKey(node._result);

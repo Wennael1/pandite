@@ -41,7 +41,7 @@ const context = vm.createContext({
     createElement: () => ({ click() { downloads[this.download] = blob; } }),
   },
 });
-for (const file of ["core", "render", "redaction", "report"]) {
+for (const file of ["core", "render", "redaction", "report", "evidence"]) {
   vm.runInContext(fs.readFileSync("app/static/js/" + file + ".js", "utf8"), context);
 }
 const original = vm.runInContext(`
