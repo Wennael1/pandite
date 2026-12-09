@@ -26,8 +26,9 @@ from app.core.registry import module
 from app.core.tasks import run_bounded
 
 DATA = Path(__file__).resolve().parent.parent / "resources" / "wmn-data.json"
-# hors périmètre : bases de fuites (HudsonRock = logs d'infostealers)
-EXCLUDED = {"HudsonRock"}
+# hors périmètre : bases de fuites (HudsonRock = logs d'infostealers) ;
+# faux positifs : StackOverflow cherche par nom affiché PARTIEL (inname=), pas par identifiant unique
+EXCLUDED = {"HudsonRock", "StackOverflow"}
 SITES: list[dict] = [s for s in json.loads(DATA.read_text(encoding="utf-8"))["sites"]
                      if s.get("valid", True) and s["name"] not in EXCLUDED]
 
