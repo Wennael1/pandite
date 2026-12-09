@@ -36,4 +36,4 @@ VOLUME ["/data"]
 EXPOSE 8765
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
   CMD python -c "import socket; socket.create_connection(('127.0.0.1', 8765), 3)"
-CMD ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8765"]
+CMD ["python", "-m", "app.server", "--host", "0.0.0.0"]

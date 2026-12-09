@@ -1,5 +1,6 @@
 """IMINT : EXIF, GPS, empreinte, API d'envoi (hors ligne : géocodage simulé)."""
 import asyncio
+import base64
 import io
 
 import pytest
@@ -62,6 +63,14 @@ def test_reverse_links_are_encoded():
     assert links["tineye"] == "https://tineye.com/search?url=https%3A%2F%2Fex.com%2Fa%20b.jpg%3Fx%3D1"
 
 
+def test_remote_image_preview_uses_downloaded_bytes():
+    result = asyncio.run(imint.analyze(jpeg_with_gps(), None, source_url="https://example.com/image.jpg"))
+    header, preview = result["preview"].split(",", 1)
+    assert header == "data:image/png;base64"
+    with Image.open(io.BytesIO(base64.b64decode(preview))) as img:
+        assert img.size == (64, 48) and not img.getexif()
+
+
 def test_upload_endpoint(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
@@ -76,17 +85,9 @@ def test_upload_endpoint(tmp_path, monkeypatch):
 
 
 def test_fetch_image_refuses_private_addresses():
-    import asyncio
-
-    import httpx
-    import pytest
-
     from app.core.imint import fetch_image
 
-    async def go(url):
-        async with httpx.AsyncClient() as c:
-            return await fetch_image(url, c)
     for url in ("http://127.0.0.1:8765/static/style.css", "http://192.168.1.1/a.jpg", "http://169.254.169.254/latest",
                 "file:///etc/passwd"):
         with pytest.raises(ValueError):
-            asyncio.run(go(url))
+            asyncio.run(fetch_image(url))

@@ -1,7 +1,6 @@
 """Stockage SQLite unique du serveur : cache, quotas, santé des sites, historique.
 
-- cache : réponses d'API réutilisées pendant un TTL (GitHub, XposedOrNot… limités par IP du serveur,
-  donc partagés entre tous les visiteurs) ;
+- cache : réponses réutilisées pendant un TTL, isolées par session lors d'une demande visiteur ;
 - quota : fenêtres de comptage pour ne jamais dépasser une limite d'API gratuite ;
 - site_health : sites toujours sans réponse (sautés un temps) et sites « non fiables » (témoin négatif) ;
 - history : requêtes passées (cible, type, durée, résumé), sans le détail des résultats ; chaque
@@ -22,12 +21,14 @@ from pathlib import Path
 from typing import Any
 
 from app.core.config import DATA_DIR, HISTORY_DAYS
+from app.core.sessions import current_session
 
 DB_PATH = Path(os.environ.get("PANDITE_DB", str(DATA_DIR / "pandite.db")))
 
+CACHE_SCHEMA = """CREATE TABLE IF NOT EXISTS cache (
+    sid TEXT NOT NULL, module TEXT, key TEXT, value_json TEXT, expires_at REAL,
+    PRIMARY KEY (sid, module, key))"""
 SCHEMA = """
-CREATE TABLE IF NOT EXISTS cache (module TEXT, key TEXT, value_json TEXT, expires_at REAL,
-                                  PRIMARY KEY (module, key));
 CREATE TABLE IF NOT EXISTS quota (name TEXT PRIMARY KEY, window_start REAL, count INTEGER);
 CREATE TABLE IF NOT EXISTS site_health (module TEXT, site TEXT, consecutive_unknown INTEGER DEFAULT 0,
                                         searches TEXT DEFAULT '[]', last_ok REAL, last_try REAL,
@@ -53,6 +54,12 @@ def _connect() -> sqlite3.Connection:
                 with sqlite3.connect(DB_PATH, timeout=10) as con:
                     con.execute("PRAGMA journal_mode=WAL")
                     con.executescript(SCHEMA)
+                    con.execute("BEGIN IMMEDIATE")
+                    columns = con.execute("PRAGMA table_info(cache)").fetchall()
+                    if columns and not any(c[1] == "sid" for c in columns):
+                        # Les anciennes réponses n'ont pas de propriétaire fiable.
+                        con.execute("DROP TABLE cache")
+                    con.execute(CACHE_SCHEMA)
                 _initialised.add(DB_PATH)
     return sqlite3.connect(DB_PATH, timeout=10)
 
@@ -75,27 +82,42 @@ async def run(fn, *args):
     return await asyncio.to_thread(fn, *args)
 
 
+async def _write(fn, *args):
+    task = asyncio.create_task(run(fn, *args))
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        # Le thread SQLite peut encore écrire après la déconnexion du navigateur.
+        await asyncio.gather(task, return_exceptions=True)
+        raise
+
+
 # --- cache ---
-def _cache_get(module: str, key: str) -> Any:
+def _cache_get(sid: str, module: str, key: str) -> Any:
     with _connect() as con:
-        row = con.execute("SELECT value_json, expires_at FROM cache WHERE module=? AND key=?", (module, key)).fetchone()
+        row = con.execute("SELECT value_json, expires_at FROM cache WHERE sid=? AND module=? AND key=?",
+                          (sid, module, key)).fetchone()
     if not row or row[1] < time.time():
         return None
     return json.loads(row[0])
 
 
-def _cache_set(module: str, key: str, value: Any, ttl: float) -> None:
+def _cache_set(sid: str, module: str, key: str, value: Any, ttl: float) -> None:
     with _connect() as con:
-        con.execute("INSERT OR REPLACE INTO cache VALUES (?, ?, ?, ?)",
-                    (module, key, json.dumps(value), time.time() + ttl))
+        con.execute("INSERT OR REPLACE INTO cache VALUES (?, ?, ?, ?, ?)",
+                    (sid, module, key, json.dumps(value), time.time() + ttl))
 
 
 async def cache_get(module: str, key: str) -> Any:
-    return await run(_cache_get, module, key)
+    session = current_session()
+    return await run(_cache_get, session.sid if session else "", module, key)
 
 
 async def cache_set(module: str, key: str, value: Any, ttl: float) -> None:
-    await run(_cache_set, module, key, value, ttl)
+    session = current_session()
+    if session:
+        ttl = min(ttl, HISTORY_DAYS * 86400)
+    await _write(_cache_set, session.sid if session else "", module, key, value, ttl)
 
 
 # --- quotas ---
@@ -115,7 +137,7 @@ def _take_quota(name: str, limit: int, per: float) -> bool:
 
 async def take_quota(name: str, limit: int, per: float) -> bool:
     """True si une requête est encore permise dans la fenêtre courante (et la compte)."""
-    return await run(_take_quota, name, limit, per)
+    return await _write(_take_quota, name, limit, per)
 
 
 # --- historique ---
@@ -127,7 +149,7 @@ def _history_add(sid: str, query: str, type_: str, started_at: float, duration: 
 
 
 async def history_add(sid: str, query: str, type_: str, started_at: float, duration: float, summary: dict) -> None:
-    await run(_history_add, sid, query, type_, started_at, duration, summary)
+    await _write(_history_add, sid, query, type_, started_at, duration, summary)
 
 
 def _history_list(sid: str, limit: int) -> list[dict]:
@@ -142,11 +164,13 @@ async def history_list(sid: str, limit: int = 50) -> list[dict]:
     return await run(_history_list, sid, limit)
 
 
-def _history_delete(sid: str) -> None:
+def _session_delete(sid: str) -> None:
     with _connect() as con:
         con.execute("DELETE FROM history WHERE sid=?", (sid,))
+        con.execute("DELETE FROM cache WHERE sid=?", (sid,))
+        con.execute("DELETE FROM quota WHERE name=?", (f"github_search:{sid}",))
 
 
-async def history_delete(sid: str) -> None:
-    """Droit à l'effacement : toutes les recherches de CE visiteur."""
-    await run(_history_delete, sid)
+async def session_delete(sid: str) -> None:
+    """Droit à l'effacement des données SQLite de ce visiteur."""
+    await _write(_session_delete, sid)

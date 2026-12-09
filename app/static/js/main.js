@@ -69,9 +69,13 @@ $("#rerun").addEventListener("click", () => search());
 // mode avancé : `wmn_all` (désactivé par défaut) remplace `wmn` ; null = modules actifs par défaut
 let allModules = [];
 function selectedModules() {
-  if (!$("#advanced").checked || !allModules.length) return null;
-  return allModules.filter((m) => (m.enabled || m.name === "wmn_all"))
-    .map((m) => m.name).filter((n) => n !== "wmn");
+  const advanced = $("#advanced").checked;
+  const fingerprint = $("#web-fingerprint").checked;
+  if ((!advanced && !fingerprint) || !allModules.length) return null;
+  return allModules.filter((m) =>
+    (m.enabled && !(advanced && m.name === "wmn")) ||
+    (advanced && m.name === "wmn_all") || (fingerprint && m.name === "web_fingerprint")
+  ).map((m) => m.name);
 }
 
 const INPUT_LABEL = { email: "Email", username: "Pseudo", phone: "Téléphone", ip: "IP", domain: "Domaine", name: "Nom", image: "Image" };
@@ -86,7 +90,7 @@ function showModules() {
     mods.forEach((m) => {
       const li = el("li", m.enabled ? "" : "off");
       li.append(el("b", null, m.name), el("span", null, ` — ${m.description || ""}`));
-      if (!m.enabled) li.append(el("span", "tag", " désactivé (mode avancé)"));
+      if (!m.enabled) li.append(el("span", "tag", " désactivé par défaut"));
       ul.append(li);
     });
     sec.append(ul);
@@ -114,6 +118,7 @@ function showTypeCounts(mods) {
 
 fetch("/api/modules").then((r) => r.json()).then((mods) => {
   allModules = mods;
+  $("#web-fingerprint").disabled = !mods.some((m) => m.name === "web_fingerprint");
   updateModuleCount();
   showTypeCounts(mods);
 }).catch(() => {});
@@ -166,16 +171,18 @@ $("#history-close").addEventListener("click", () => $("#history-dialog").close()
 
 // lien direct : /?q=...&type=email
 const params = new URLSearchParams(location.search);
-// restaure la dernière recherche au rafraîchissement (sauf si un lien direct ?q= lance une recherche)
-loadHistory(!params.get("q"));
-if (!state.history.length || params.get("q")) $("#q").focus();
-if (params.get("q")) {
-  $("#q").value = params.get("q");
-  const t = params.get("type");
-  if (t) document.querySelector(`.type[data-type="${CSS.escape(t)}"]`)?.click();
-  refreshDetected();
-  $("#search-form").requestSubmit();
-}
+termsAccepted.then(() => {
+  // Restaurer la dernière recherche seulement après l'accord, car elle peut afficher des images externes.
+  loadHistory(!params.get("q"));
+  if (!state.history.length || params.get("q")) $("#q").focus();
+  if (params.get("q")) {
+    $("#q").value = params.get("q");
+    const t = params.get("type");
+    if (t) document.querySelector(`.type[data-type="${CSS.escape(t)}"]`)?.click();
+    refreshDetected();
+    $("#search-form").requestSubmit();
+  }
+});
 
 // ---------- bandeau « connecter Google » (1re visite, tant que non connecté et non refusé) ----------
 (async () => {

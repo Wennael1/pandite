@@ -19,19 +19,38 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from app.core import config, ghunt, imint, report_pdf, store
+from app.core import access, config, ghunt, imint, report_pdf, store
 from app.core.http import install_shared_ssl_context
-from app.core.icons import get_icon
+from app.core.icons import get_icon, purge_icons
 from app.core.inputs import parse_input
 from app.core.models import InputType, Query, Result
 from app.core.registry import discover, modules_for
 from app.core.investigation import investigate
 from app.core.status import INFO_MODULES, LINK_MODULES
-from app.core.sessions import COOKIE, KEYS, Session, new_sid, set_current, valid_sid
+from app.core.sessions import COOKIE, KEYS, Session, SessionActivity, migrate_secrets, new_sid, set_current, valid_sid
 
 logging.basicConfig(level=logging.INFO)
 install_shared_ssl_context()
 STATIC = Path(__file__).parent / "static"
+PURGE_INTERVAL = 3600
+access.check_uvicorn_cli()
+
+
+def purge_expired() -> None:
+    store.purge()
+    purge_icons()
+
+
+async def periodic_purge(stop: asyncio.Event) -> None:
+    while True:
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=PURGE_INTERVAL)
+            return
+        except TimeoutError:
+            try:
+                await asyncio.to_thread(purge_expired)
+            except Exception:
+                logging.getLogger(__name__).exception("échec de la purge des données expirées")
 
 
 @asynccontextmanager
@@ -39,17 +58,26 @@ async def lifespan(app: FastAPI):
     # threads : DNS de httpx + modules synchrones (curl_cffi de user-scanner) ; 20 par défaut, affamé sinon
     executor = ThreadPoolExecutor(max_workers=128, thread_name_prefix="pandite")
     asyncio.get_running_loop().set_default_executor(executor)
-    discover()
-    store.init()
+    stop = asyncio.Event()
+    janitor = None
     try:
+        discover()
+        migrate_secrets()
+        store.init()
+        purge_icons(legacy=True)
+        janitor = asyncio.create_task(periodic_purge(stop))
         async with httpx.AsyncClient(timeout=15, follow_redirects=True) as client:
             app.state.client = client
             yield
     finally:
+        stop.set()
+        if janitor is not None:
+            await janitor
         executor.shutdown(wait=False, cancel_futures=True)
 
 
 app = FastAPI(title="PANDITE", lifespan=lifespan)
+app.add_middleware(SessionActivity)
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 
@@ -76,6 +104,10 @@ def password_ok(request: Request) -> bool:
 @app.middleware("http")
 async def session_cookie(request: Request, call_next):
     """Mot de passe d'accès éventuel, puis session par navigateur : ses comptes et clés ne servent qu'à lui."""
+    server = request.scope.get("server")
+    if (server and access.listener_ip(server[0]) is not None and not access.COMPOSE_LOOPBACK
+            and not access.is_loopback(server[0]) and not config.ACCESS_PASSWORD.strip()):
+        return Response("PANDITE_PASSWORD est obligatoire hors loopback.", status_code=503, headers=SECURITY_HEADERS)
     if not password_ok(request):
         return Response("Mot de passe requis.", status_code=401, media_type="text/plain; charset=utf-8",
                         headers={"WWW-Authenticate": 'Basic realm="PANDITE", charset="UTF-8"', **SECURITY_HEADERS})
@@ -84,8 +116,9 @@ async def session_cookie(request: Request, call_next):
     if is_new:
         sid = new_sid()
     request.state.session = Session(sid)
+    set_current(request.state.session)
     response = await call_next(request)
-    if is_new:
+    if is_new and not (request.method == "DELETE" and request.url.path == "/api/me"):
         response.set_cookie(COOKIE, sid, max_age=365 * 86400, httponly=True, samesite="lax")
     # pages et scripts : toujours revalidés, sinon le navigateur garde une ancienne interface après une mise à jour
     if request.url.path.startswith("/static/") or request.url.path in ("/", "/comptes", "/image", "/mentions-legales"):
@@ -129,13 +162,14 @@ async def index():
 
 
 @app.get("/api/icon/{domain}", include_in_schema=False)
-async def icon(domain: str):
-    got = await get_icon(domain, app.state.client)
+async def icon(domain: str, request: Request):
+    require_terms(request)
+    got = await get_icon(domain)
     if not got:
         raise HTTPException(status_code=404)
     data, media_type = got
     return Response(data, media_type=media_type, headers={
-        "Cache-Control": "public, max-age=604800",
+        "Cache-Control": "private, no-store",
         # un SVG tiers ouvert directement ne doit rien pouvoir exécuter sur notre origine
         "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
         "X-Content-Type-Options": "nosniff",
@@ -278,7 +312,7 @@ async def accept_terms(request: Request):
 async def erase_me(request: Request):
     """Droit à l'effacement : historique, clés, session Google et accord de CE navigateur."""
     session: Session = request.state.session
-    await store.history_delete(session.sid)
+    await store.session_delete(session.sid)
     session.erase()
     response = Response(status_code=204)
     response.delete_cookie(COOKIE)
@@ -311,6 +345,7 @@ class GoogleLogin(BaseModel):
 
 @app.post("/api/account/google")
 async def google_login(body: GoogleLogin, request: Request):
+    require_terms(request)
     if not body.token.strip():
         raise HTTPException(status_code=422, detail="collez le code GHunt Companion ou le jeton oauth2_4/…")
     result = await ghunt.login(request.state.session, body.token)
@@ -360,7 +395,7 @@ async def image_analysis(request: Request, file: UploadFile | None = File(None),
             data = await file.read(imint.MAX_BYTES + 1)
             return await imint.analyze(data, app.state.client)
         if url and url.startswith(("http://", "https://")):
-            data = await imint.fetch_image(url, app.state.client)
+            data = await imint.fetch_image(url)
             return await imint.analyze(data, app.state.client, source_url=url)
     except (ValueError, httpx.HTTPError) as e:
         raise HTTPException(status_code=422, detail=str(e))

@@ -1,5 +1,6 @@
 """Empreinte web : analyse des en-têtes / HTML (hors ligne) et parcours simulé du site."""
 import asyncio
+from contextlib import asynccontextmanager
 
 import httpx
 import pytest
@@ -46,14 +47,45 @@ def test_robots_and_security_txt():
 
 
 def _run(handler, monkeypatch, domain="ex.com"):
-    async def public(host):
-        return host.endswith("ex.com")
-    monkeypatch.setattr(wf, "_is_public_host", public)
-
-    async def go():
+    @asynccontextmanager
+    async def mock_stream(url, *, headers, timeout):
+        if httpx.URL(url).host not in {"ex.com", "www.ex.com"}:
+            raise wf.PublicURLRejected("hôte non public")
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as c:
-            return await wf.run(parse_input(domain), c)
-    return asyncio.run(go())
+            async with c.stream("GET", url, headers=headers, timeout=timeout) as response:
+                yield response
+
+    monkeypatch.setattr(wf, "public_stream", mock_stream)
+    return asyncio.run(wf.run(parse_input(domain), None))
+
+
+def test_opt_in_required(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    monkeypatch.setattr("app.core.sessions.DATA_DIR", tmp_path)
+    calls = []
+
+    async def fingerprint(domain):
+        calls.append(domain)
+        return {"titre": "Site de test"}
+
+    monkeypatch.setattr(wf, "fingerprint", fingerprint)
+    with TestClient(app) as c:
+        module = next(m for m in c.get("/api/modules").json() if m["name"] == "web_fingerprint")
+        assert not module["enabled"] and "contacte directement le site" in module["description"]
+        html = c.get("/").text
+        assert 'id="web-fingerprint" autocomplete="off" disabled' in html
+        c.post("/api/terms")
+        # Examiner la sélection par défaut sans lancer les autres modules de domaine.
+        from app.main import SearchRequest, _prepare
+        _, defaults, _ = _prepare(SearchRequest(query="example.com"))
+        assert "web_fingerprint" not in {m.name for m in defaults}
+        assert not calls
+        response = c.post("/api/search", json={"query": "example.com", "modules": ["web_fingerprint"]})
+        assert response.json()["modules"] == ["web_fingerprint"]
+        assert calls == ["example.com"]
 
 
 def test_run_follows_redirects_and_reads_standard_files(monkeypatch):

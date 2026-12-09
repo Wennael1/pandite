@@ -12,18 +12,82 @@ par l'API avant de lancer les modules) : aucune clé ne passe dans la requête n
 """
 from __future__ import annotations
 
+import asyncio
 import json
+import os
 import re
 import secrets
 import shutil
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+from cryptography.fernet import Fernet
+from starlette.requests import Request
+from starlette.responses import Response
 
 from app.core.config import DATA_DIR, TERMS_VERSION
 
 COOKIE = "pandite_sid"
 SID_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")  # token_urlsafe(32) ; empêche toute sortie du dossier
+ENCRYPTED = b"fernet:v1:"
+
+
+def _cipher() -> Fernet:
+    if key := os.environ.get("PANDITE_SECRET_KEY"):
+        try:
+            return Fernet(key.encode("ascii"))
+        except ValueError as exc:
+            raise RuntimeError("PANDITE_SECRET_KEY doit être une clé Fernet valide.") from exc
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    path = DATA_DIR / "secret.key"
+    if not path.exists():
+        # Publier un fichier complet sans écraser la clé créée par un autre processus.
+        with NamedTemporaryFile(dir=DATA_DIR, delete=False) as tmp:
+            tmp.write(Fernet.generate_key())
+        try:
+            os.link(tmp.name, path)
+        except FileExistsError:
+            pass
+        finally:
+            Path(tmp.name).unlink()
+    if os.name == "posix":
+        path.chmod(0o600)
+    return Fernet(path.read_bytes().strip())
+
+
+def _write_secret(path: Path, value: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    encrypted = ENCRYPTED + _cipher().encrypt(value)
+    with NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+        tmp.write(encrypted)
+    try:
+        Path(tmp.name).replace(path)
+    finally:
+        Path(tmp.name).unlink(missing_ok=True)
+
+
+def _read_secret(path: Path) -> bytes:
+    data = path.read_bytes()
+    if data.startswith(ENCRYPTED):
+        return _cipher().decrypt(data[len(ENCRYPTED):])
+    _write_secret(path, data)  # migration des installations existantes
+    return data
+
+
+def migrate_secrets() -> None:
+    _cipher()
+    root = DATA_DIR / "sessions"
+    root.mkdir(exist_ok=True, parents=True)
+    for folder in root.iterdir():
+        if valid_sid(folder.name):
+            session = Session(folder.name)
+            for path in (session._keys_file(), session.ghunt_creds):
+                try:
+                    _read_secret(path)
+                except FileNotFoundError:
+                    pass
 
 # clés acceptées dans « Mes comptes » : nom -> (libellé, page où la créer, ce qu'elle apporte).
 # Seulement les clés qu'un module utilise vraiment (github_email). Ajouter une clé ici en même temps
@@ -41,7 +105,7 @@ def new_sid() -> str:
 
 
 def valid_sid(sid: str | None) -> bool:
-    return bool(sid and SID_RE.match(sid))
+    return bool(sid and SID_RE.fullmatch(sid))
 
 
 @dataclass(frozen=True)
@@ -58,7 +122,7 @@ class Session:
 
     def keys(self) -> dict[str, str]:
         try:
-            return json.loads(self._keys_file().read_text(encoding="utf-8"))
+            return json.loads(_read_secret(self._keys_file()))
         except (FileNotFoundError, ValueError):
             return {}
 
@@ -73,8 +137,7 @@ class Session:
             keys[name] = value
         else:
             keys.pop(name, None)
-        self.dir.mkdir(parents=True, exist_ok=True)
-        self._keys_file().write_text(json.dumps(keys), encoding="utf-8")
+        _write_secret(self._keys_file(), json.dumps(keys).encode())
 
     # --- Google / GHunt ---
     @property
@@ -84,6 +147,12 @@ class Session:
     @property
     def ghunt_creds(self) -> Path:
         return self.ghunt_home / ".malfrats" / "ghunt" / "creds.m"
+
+    def load_ghunt_creds(self) -> str:
+        return _read_secret(self.ghunt_creds).decode()
+
+    def save_ghunt_creds(self, value: str) -> None:
+        _write_secret(self.ghunt_creds, value.encode())
 
     def google(self) -> dict | None:
         """{"email", "name"} si un compte Google est connecté, sinon None."""
@@ -119,7 +188,8 @@ class Session:
     # --- droit à l'effacement ---
     def erase(self) -> None:
         """Supprime tout ce que le serveur garde pour ce navigateur : clés, session Google, accord."""
-        shutil.rmtree(self.dir, ignore_errors=True)
+        if self.dir.exists():
+            shutil.rmtree(self.dir)
 
 
 _current: ContextVar[Session | None] = ContextVar("pandite_session", default=None)
@@ -132,3 +202,52 @@ def current_session() -> Session | None:
 def set_current(session: Session | None):
     """À appeler avant de lancer les modules ; les tâches créées ensuite héritent de la valeur."""
     return _current.set(session)
+
+
+@dataclass
+class _Activity:
+    count: int
+    idle: asyncio.Event
+    erasing: bool = False
+
+
+class SessionActivity:
+    """Un effacement attend la fin des requêtes en cours, y compris les flux de recherche."""
+
+    def __init__(self, app):
+        self.app = app
+        self.active: dict[str, _Activity] = {}
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or "/api/" not in scope["path"]:
+            await self.app(scope, receive, send)
+            return
+        sid = Request(scope).cookies.get(COOKIE)
+        if not valid_sid(sid):
+            await self.app(scope, receive, send)
+            return
+        activity = self.active.get(sid)
+        if activity is None:
+            activity = self.active[sid] = _Activity(0, asyncio.Event())
+        if activity.erasing:
+            await Response("Effacement de la session en cours.", status_code=409)(scope, receive, send)
+            return
+        erasing = scope["method"] == "DELETE" and scope["path"].endswith("/api/me")
+        try:
+            if erasing:
+                activity.erasing = True
+                if activity.count:
+                    await activity.idle.wait()
+            else:
+                activity.count += 1
+            await self.app(scope, receive, send)
+        finally:
+            if erasing:
+                activity.erasing = False
+            else:
+                activity.count -= 1
+            if not activity.count:
+                if activity.erasing:
+                    activity.idle.set()
+                else:
+                    self.active.pop(sid, None)

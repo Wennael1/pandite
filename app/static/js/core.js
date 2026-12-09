@@ -194,8 +194,11 @@ function fillAvatar(av, r) {
   const show = () => { av.textContent = ""; av.classList.add("has-img"); av.append(img); };
   img.onload = () => { iconState[d] = "ok"; show(); };
   img.onerror = () => { iconState[d] = "fail"; };
-  img.src = iconUrl(d);
-  if (iconState[d] === "ok") show(); // déjà en cache navigateur : pas de clignotement
+  termsAccepted.then(() => {
+    if (!av.isConnected) return;
+    img.src = iconUrl(d);
+    if (iconState[d] === "ok") show(); // déjà en cache navigateur : pas de clignotement
+  });
 }
 
 function el(tag, cls, text) {

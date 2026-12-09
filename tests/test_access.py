@@ -1,5 +1,8 @@
 """Mot de passe d'accès facultatif et en-têtes de sécurité (hors ligne)."""
 import base64
+import os
+import subprocess
+import sys
 
 import pytest
 from fastapi.testclient import TestClient
@@ -41,3 +44,32 @@ def test_security_headers_on_every_response(client):
         assert h["referrer-policy"] == "no-referrer", path
         assert h["x-content-type-options"] == "nosniff", path
         assert h["x-frame-options"] == "DENY", path
+
+
+@pytest.mark.parametrize(("args", "bind"), [
+    (["-m", "uvicorn", "app.main:app", "--host=0.0.0.0", "--lifespan", "off"], None),
+    (["-m", "uvicorn", "app.main:app"], "::"),
+    (["-m", "app.server", "--host", "0.0.0.0", "--compose"], "192.168.1.20"),
+])
+def test_non_loopback_startup_rejects_empty_password(args, bind):
+    env = {**os.environ, "PANDITE_PASSWORD": "", "UVICORN_HOST": "",
+           "PANDITE_BIND": bind or "127.0.0.1"}
+    if bind == "::":
+        env["UVICORN_HOST"] = bind
+    result = subprocess.run([sys.executable, *args], env=env, capture_output=True, text=True, timeout=10)
+    assert result.returncode != 0
+    assert "PANDITE_PASSWORD est obligatoire" in result.stderr
+
+
+@pytest.mark.parametrize(("bind", "password"), [("127.0.0.1", ""), ("192.168.1.20", "test-secret")])
+def test_compose_allows_local_or_password(monkeypatch, bind, password):
+    from app import server
+
+    calls = []
+    monkeypatch.setattr(server.uvicorn, "run", lambda *args, **kwargs: calls.append((args, kwargs)))
+    monkeypatch.setattr(sys, "argv", ["server", "--host", "0.0.0.0", "--compose"])
+    monkeypatch.setattr(server.access, "COMPOSE_LOOPBACK", False)
+    monkeypatch.setattr(config, "ACCESS_PASSWORD", password)
+    monkeypatch.setenv("PANDITE_BIND", bind)
+    server.main()
+    assert calls == [(("app.main:app",), {"host": "0.0.0.0", "port": 8765})]

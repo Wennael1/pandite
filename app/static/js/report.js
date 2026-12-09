@@ -230,6 +230,7 @@ function blobToDataUrl(blob) {
   });
 }
 async function fetchDataUrl(url, opts) {
+  await termsAccepted;
   const r = await fetch(url, opts);
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   const b = await r.blob();

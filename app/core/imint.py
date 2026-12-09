@@ -8,16 +8,18 @@ Une image republiée par un réseau social a presque toujours perdu son EXIF : c
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import io
 import warnings
-from urllib.parse import quote, urljoin, urlsplit
+from urllib.parse import quote, urljoin
 
 import httpx
-from PIL import ExifTags, Image
+from PIL import ExifTags, Image, ImageOps
 
 from app.core import store
 from app.core.http import PANDITE_UA
+from app.core.public_http import public_stream
 
 MAX_BYTES = 15 * 1024 * 1024
 Image.MAX_IMAGE_PIXELS = 50_000_000  # au-delà : erreur (bombe de décompression)
@@ -113,17 +115,11 @@ async def reverse_geocode(lat: float, lon: float, client: httpx.AsyncClient) -> 
     return address
 
 
-async def fetch_image(url: str, client: httpx.AsyncClient) -> bytes:
+async def fetch_image(url: str) -> bytes:
     """Téléchargement borné : chaque saut de redirection doit viser une adresse publique (pas 127.0.0.1,
     192.168.x, métadonnées cloud…), et le flux est coupé au-delà de 15 Mo."""
-    from app.core.icons import _is_public_host
     for _ in range(5):
-        parts = urlsplit(url)
-        if parts.scheme not in ("http", "https") or not parts.hostname:
-            raise ValueError("adresse invalide (http ou https attendu)")
-        if not await _is_public_host(parts.hostname):
-            raise ValueError("adresse refusée : elle ne pointe pas vers un serveur public")
-        async with client.stream("GET", url, headers=UA, timeout=20, follow_redirects=False) as r:
+        async with public_stream(url, headers=UA, timeout=20) as r:
             if r.is_redirect and "location" in r.headers:
                 url = urljoin(url, r.headers["location"])
                 continue
@@ -164,6 +160,13 @@ async def analyze(data: bytes, client: httpx.AsyncClient, source_url: str | None
         gps["maps"] = map_links(gps["lat"], gps["lon"])
     if source_url:
         out["reverse_search"] = reverse_search_links(source_url)
+        # L'aperçu utilise les octets déjà validés et téléchargés par le serveur.
+        img.thumbnail((480, 480))
+        preview = io.BytesIO()
+        thumbnail = ImageOps.exif_transpose(img).convert("RGBA")
+        thumbnail.info.clear()
+        thumbnail.save(preview, format="PNG")
+        out["preview"] = "data:image/png;base64," + base64.b64encode(preview.getvalue()).decode("ascii")
     else:
         out["notes"].append("Recherche inversée : déposez l'image vous-même sur Google Lens, Yandex, Bing ou "
                             "TinEye (liens ci-dessous), ou donnez une adresse d'image publique.")

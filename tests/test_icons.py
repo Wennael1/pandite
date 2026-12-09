@@ -1,6 +1,5 @@
 import asyncio
 
-import httpx
 import pytest
 
 from app.core import icons
@@ -12,10 +11,7 @@ def tmp_cache(tmp_path, monkeypatch):
 
 
 def _get(domain):
-    async def go():
-        async with httpx.AsyncClient() as c:
-            return await icons.get_icon(domain, c)
-    return asyncio.run(go())
+    return asyncio.run(icons.get_icon(domain))
 
 
 @pytest.mark.parametrize("d", ["localhost", "127.0.0.1", "a..b.com", "-x.com", "x.com/../etc", "exa mple.com"])

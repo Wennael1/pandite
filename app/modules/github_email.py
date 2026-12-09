@@ -8,6 +8,8 @@ Testé le 2026-11-30 : torvalds@linux-foundation.org -> torvalds ; adresse inven
 """
 from __future__ import annotations
 
+import hashlib
+
 import httpx
 
 from app.core import store
@@ -21,29 +23,34 @@ CACHE_TTL = 24 * 3600
 
 async def _search(email: str, client: httpx.AsyncClient) -> dict | None:
     """Réponse brute utile ({"total", "logins", "names"}) ou None si quota atteint."""
-    cached = await store.cache_get("github_email", email)
-    if cached is not None:
-        return cached
     session = current_session()
     token = session.key("github") if session else None
+    # Une déconnexion ou un changement de jeton ne réutilise pas les réponses du jeton précédent.
+    key = f"{hashlib.sha256(token.encode()).hexdigest()}:{email}" if token else email
+    cached = await store.cache_get("github_email", key)
+    if cached is not None:
+        return cached
     quota = (f"github_search:{session.sid}", 30) if token else ("github_search", 10)
     if not await store.take_quota(quota[0], quota[1], 60):
         return None
     headers = {"Accept": "application/vnd.github+json", "User-Agent": "pandite"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
-    r = await client.get(API, params={"q": f"author-email:{email}", "per_page": 5}, headers=headers, timeout=12)
+    r = await client.get(API, params={"q": f"author-email:{email} is:public", "per_page": 5}, headers=headers,
+                         timeout=12)
     if r.status_code in (403, 429):
         return None
     r.raise_for_status()
     d = r.json()
-    items = d.get("items") or []
+    repositories = [(item, item.get("repository") or {}) for item in d.get("items") or []]
+    items = [item for item, repo in repositories if repo.get("private") is False
+             and repo.get("visibility", "public") == "public"]
     out = {
-        "total": d.get("total_count", 0),
+        "total": len(items),
         "logins": sorted({(i.get("author") or {}).get("login") for i in items} - {None}),
         "names": sorted({((i.get("commit") or {}).get("author") or {}).get("name") for i in items} - {None, ""}),
     }
-    await store.cache_set("github_email", email, out, CACHE_TTL)
+    await store.cache_set("github_email", key, out, CACHE_TTL)
     return out
 
 

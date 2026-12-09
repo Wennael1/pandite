@@ -1,7 +1,7 @@
 """Connexion GHunt non interactive. Exécuté avec le Python de l'environnement GHunt (.venv-ghunt, Python 3.12).
 
-Usage : python ghunt_bridge.py login <chemin creds.m>   (le jeton est lu sur l'entrée standard)
-        python ghunt_bridge.py email <adresse>          (session lue dans $HOME/.malfrats/ghunt)
+Usage : python ghunt_bridge.py login          (jeton lu sur l'entrée standard)
+        python ghunt_bridge.py email <adresse> (session lue sur l'entrée standard)
 
 Le jeton accepté est soit le code base64 de l'extension GHunt Companion, soit le cookie
 `oauth_token` brut (commence par « oauth2_4/ »). Sortie : une ligne JSON {"ok": ..., ...}.
@@ -14,7 +14,6 @@ import base64
 import binascii
 import json
 import sys
-from pathlib import Path
 from urllib.parse import quote
 
 
@@ -32,27 +31,51 @@ def extract_oauth_token(raw: str) -> str:
     return token
 
 
-async def login(creds_path: Path, raw: str) -> dict:
+def memory_credentials(raw: str):
+    """Redirige le stockage de GHunt vers le flux du processus parent."""
+    from ghunt.errors import GHuntInvalidSession
+    from ghunt.objects.base import GHuntCreds
+
+    def load(creds, silent=False):
+        try:
+            data = json.loads(base64.b64decode(raw))
+            creds.cookies = data["cookies"]
+            creds.osids = data["osids"]
+            creds.android.master_token = data["android"]["master_token"]
+            creds.android.authorization_tokens = data["android"]["authorization_tokens"]
+            if not creds.are_creds_loaded():
+                raise ValueError
+        except (ValueError, KeyError, TypeError) as exc:
+            raise GHuntInvalidSession("Session GHunt invalide.") from exc
+
+    def save(creds, silent=False):
+        nonlocal raw
+        data = {"cookies": creds.cookies, "osids": creds.osids, "android": {
+            "master_token": creds.android.master_token,
+            "authorization_tokens": creds.android.authorization_tokens,
+        }}
+        raw = base64.b64encode(json.dumps(data).encode()).decode()
+
+    GHuntCreds.load_creds = load
+    GHuntCreds.save_creds = save
+    return lambda: raw
+
+
+async def login(oauth_token: str) -> dict:
     from ghunt.helpers import auth
     from ghunt.helpers.utils import get_httpx_client
     from ghunt.objects.base import GHuntCreds
 
-    oauth_token = extract_oauth_token(raw)
-    # GHunt réécrit creds.m dès ses premiers appels à Google (cache des jetons) : le dossier doit exister avant
-    creds_path.parent.mkdir(parents=True, exist_ok=True)
     client = get_httpx_client()
     try:
         master_token, _services, owner_email, owner_name = await auth.android_master_auth(client, oauth_token)
-        creds = GHuntCreds(str(creds_path))
+        creds = GHuntCreds()
         creds.android.master_token = master_token
         creds.android.authorization_tokens = {}
         creds.cookies = {"a": "a"}  # valeurs factices remplacées par gen_cookies_and_osids (comme `ghunt login`)
         creds.osids = {"a": "a"}
         await auth.gen_cookies_and_osids(client, creds)
         creds.save_creds(silent=True)
-    except BaseException:
-        creds_path.unlink(missing_ok=True)  # pas de session à moitié créée, qui ferait croire à une connexion
-        raise
     finally:
         await client.aclose()
     return {"ok": True, "email": owner_email, "name": owner_name}
@@ -177,14 +200,19 @@ async def email_with_retry(address: str, attempts: int = 2) -> dict:
 
 def main() -> None:
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
-    if cmd not in ("login", "email") or len(sys.argv) != 3:
-        print(json.dumps({"ok": False, "error": "usage : ghunt_bridge.py login <creds.m> | email <adresse>"}))
+    if (cmd, len(sys.argv)) not in (("login", 2), ("email", 3)):
+        print(json.dumps({"ok": False, "error": "usage : ghunt_bridge.py login | email <adresse>"}))
         sys.exit(2)
     try:
         if cmd == "login":
-            result = asyncio.run(login(Path(sys.argv[2]), sys.stdin.read()))
+            token = extract_oauth_token(sys.stdin.read())
+            credentials = memory_credentials("")
+            result = asyncio.run(login(token))
         else:
+            credentials = memory_credentials(sys.stdin.read())
             result = asyncio.run(email_with_retry(sys.argv[2]))
+        if credentials():
+            result["_credentials"] = credentials()
     except ValueError as e:
         result = {"ok": False, "status": "error", "error": str(e)}
     except Exception as e:  # erreurs GHunt / Google : renvoyées telles quelles à l'interface

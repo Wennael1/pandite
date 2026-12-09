@@ -46,8 +46,10 @@ window.imint = (() => {
   function render(d, { file, url }) {
     $("#img-result").hidden = false;
     const prev = $("#img-preview");
-    prev.src = url || (file ? URL.createObjectURL(file) : "");
-    prev.hidden = !prev.src;
+    const preview = url ? d.preview : file && URL.createObjectURL(file);
+    if (preview) prev.src = preview;
+    else prev.removeAttribute("src");
+    prev.hidden = !preview;
     const dl = $("#img-facts");
     dl.replaceChildren();
     fact(dl, "Format", `${d.format || "?"} · ${d.width}×${d.height} · ${Math.round(d.bytes / 1024)} Ko`);

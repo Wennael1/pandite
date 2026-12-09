@@ -28,9 +28,9 @@ import httpx
 
 from app.core import store
 from app.core.http import PANDITE_UA, get_with_retry
-from app.core.icons import _is_public_host
 from app.core.models import InputType, Pivot, Query, Result
 from app.core.profile_text import RELAY_DOMAINS, ROLE_LOCALS
+from app.core.public_http import is_public_host as _is_public_host
 from app.core.registry import module
 
 BOOTSTRAP = "https://data.iana.org/rdap/{kind}.json"

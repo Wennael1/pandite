@@ -34,7 +34,8 @@
         informations publiques</b> : profils publics, DNS, certificats, archives web, annuaires. Il ne contient aucune base
         de mots de passe ni base de données volée : pour les fuites, il n'affiche que le <b>nom</b> des fuites connues où
         apparaît une adresse. Il ne fait <b>aucun scan actif</b> de systèmes (ports, répertoires, vulnérabilités) et ne tente
-        aucune connexion à un compte qui n'est pas le vôtre.</p>
+        aucune connexion à un compte qui n'est pas le vôtre. L'empreinte web contacte directement le site si vous
+        cochez l'option correspondante.</p>
     </section>
 
     <section class="acc-card">
@@ -82,10 +83,11 @@
         <li><b>Historique des recherches</b> (sur le serveur) : la cible saisie, son type, la durée et le nombre de comptes
           trouvés, rattachés à ce navigateur seulement. Supprimé automatiquement au bout de
           <b><span id="history-days">30</span> jours</b>.</li>
-        <li><b>Cache</b> (sur le serveur) : réponses de certaines sources, gardées de quelques heures à 7 jours pour
-          ne pas les interroger en boucle, puis supprimées.</li>
+        <li><b>Cache</b> (sur le serveur) : réponses de certaines sources, icônes et adresses approximatives
+          issues de la position GPS d'une image. Ces données sont rattachées à votre session et suivent la même
+          durée maximale de conservation que l'historique.</li>
         <li><b>Vos clés et votre session Google</b> (sur le serveur) : uniquement si vous les saisissez dans « Mes comptes »,
-          jusqu'à ce que vous les supprimiez.</li>
+          et chiffrées jusqu'à ce que vous les supprimiez.</li>
         <li><b>Analyse en cours et rapport</b> (dans votre navigateur) : effacés par « Nouvelle analyse » ou par le bouton ci-dessous.</li>
         <li><b>Images analysées</b> : traitées en mémoire, jamais enregistrées.</li>
       </ul>
@@ -97,8 +99,8 @@
 
     <section class="acc-card">
       <h2>Effacer mes données</h2>
-      <p class="muted">Supprime l'historique de ce navigateur sur le serveur, les clés et la session Google enregistrées,
-        votre accord à ces conditions, et l'analyse gardée dans le navigateur.</p>
+      <p class="muted">Supprime l'historique et les caches de votre session sur le serveur, vos clés, votre session Google,
+        votre accord à ces conditions et le dossier gardé dans le navigateur.</p>
       <button class="btn" id="erase-btn" type="button">Effacer toutes mes données</button>
       <p class="muted" id="erase-done" hidden>Données effacées.</p>
     </section>

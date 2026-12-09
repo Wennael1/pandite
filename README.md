@@ -40,7 +40,7 @@ Le rapport d'investigation tiré du dossier, en aperçu avant téléchargement :
 - **Email** : Gravatar, GitHub (commits), clés PGP, Keybase, présence dans des fuites connues (noms des fuites seulement, jamais de mot de passe), GHunt pour les comptes Google (optionnel).
 - **Téléphone** : validation, opérateur d'origine, attribution ARCEP, liens de recherche.
 - **Nom** : entreprises et mandats, liens de recherche ciblés.
-- **Domaine / IP** : DNS et MX, RDAP/WHOIS, certificats (crt.sh), sous-domaines, empreinte web, historique du site, contacts (`security.txt`).
+- **Domaine / IP** : DNS et MX, RDAP/WHOIS, certificats (crt.sh), sous-domaines et historique du site. La case « Empreinte web » contacte directement le site pour lire ses technologies et ses fichiers publics (`robots.txt`, `security.txt`, sitemap).
 - **Image (IMINT / GEOINT)** : métadonnées EXIF, position GPS → adresse, liens de cartes, recherche inversée (Google Lens, Yandex, Bing, TinEye). Rien n'est enregistré.
 - **Moins de faux positifs** : un compte n'est « confirmé » que s'il est relié par une preuve (même email, preuve signée, lien croisé…). Les règles sont décrites dans [`app/core/investigation.py`](app/core/investigation.py).
 - **Rapport d'investigation** : synthèse, périmètre et méthode, faits établis avec chronologie, hypothèses à confirmer, recommandations, journal des sources (date de consultation et lien vers les archives web). Aperçu dans le navigateur, téléchargement en PDF ou en Markdown.
@@ -111,7 +111,7 @@ Sous Linux ou macOS, remplacez `.\.venv\Scripts\python.exe` par `.venv/bin/pytho
 ## Lancement
 
 ```powershell
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8765
+.\.venv\Scripts\python.exe -m app.server --host 127.0.0.1 --port 8765
 ```
 
 Puis ouvrez <http://127.0.0.1:8765>. Arrêt : Ctrl+C dans le terminal.
@@ -129,9 +129,11 @@ Dans `.env` :
 
 - `PANDITE_BIND` : l'adresse **LAN** du serveur (ex. `192.168.1.20`) pour ouvrir l'outil aux appareils du réseau local. Par défaut `127.0.0.1` (le serveur seulement). N'utilisez pas `0.0.0.0` sur une machine exposée à Internet.
 - `PANDITE_PASSWORD` : mot de passe demandé par le navigateur (le nom d'utilisateur est libre). **Indispensable** dès que l'outil est ouvert au réseau, sinon n'importe quel appareil connecté peut lancer des recherches. Il circule en clair sur le réseau local (HTTP) : ne réutilisez pas un mot de passe important.
-- `PANDITE_HISTORY_DAYS` : durée de conservation de l'historique (30 jours par défaut).
+- `PANDITE_HISTORY_DAYS` : durée maximale de conservation de l'historique et des caches par session (30 jours par défaut).
+- `PANDITE_SECRET_KEY` : clé Fernet facultative. Au premier lancement, PANDITE génère par défaut `secret.key` dans le répertoire de données (`data/` en local, `/data` dans Docker), avec les droits `0600` sous Unix. Conservez cette clé avec les données pour retrouver les clés API et les sessions Google après restauration.
 
 L'image contient Chromium (avis Google Maps, rapports PDF) et GHunt dans son propre Python 3.12. Les données (historique, sessions, cache) sont dans le volume Docker `pandite-data`.
+Pour un lancement manuel depuis un environnement Python existant, installez les dépendances à jour avec `python -m pip install -r requirements.txt` avant la première migration.
 
 ## Tests
 
@@ -145,16 +147,16 @@ L'image contient Chromium (avis Google Maps, rapports PDF) et GHunt dans son pro
 
 PANDITE ne lit que des informations **publiques**. Il ne contient aucune base de mots de passe, n'envoie rien à la personne recherchée (pas de réinitialisation de mot de passe ni de code de vérification) et ne contourne aucune connexion.
 
-PANDITE ne fait **aucun scan actif** : pas de scan de ports, de répertoires ni de vulnérabilités. Pour un domaine ou une IP, il ne lit que des sources publiques (DNS, RDAP, certificats, Shodan InternetDB, archives web).
+PANDITE utilise des sources publiques (DNS, RDAP, certificats, Shodan InternetDB, archives web). Le périmètre exclut les scans de ports, de répertoires et de vulnérabilités. L'empreinte web est désactivée par défaut. Une fois cochée, elle contacte directement le site et lit sa page d'accueil ainsi que ses fichiers publics standard.
 
 Rechercher une personne reste encadré par la loi (en France : RGPD, loi Informatique et Libertés, articles 226-18, 223-1-1, 226-4-1 et 323-1 du Code pénal…). Vous êtes responsable de l'usage que vous en faites : soi-même, personnes consentantes, CTF, exercices pédagogiques.
 
 Ce que l'application met en place :
 
-- **Accord obligatoire** : aucune recherche (ni analyse d'image) n'est possible avant d'avoir accepté les conditions d'utilisation. C'est le programme PANDITE lui-même (la partie Python qui fait les recherches) qui le vérifie, pas seulement la page web : il ne suffit pas de cacher la fenêtre d'accord. L'accord est redemandé quand les conditions changent (`TERMS_VERSION` dans [`app/core/config.py`](app/core/config.py)).
+- **Accord obligatoire** avant toute recherche, analyse d'image, récupération d'icône ou connexion à Google. Le serveur vérifie l'accord et le redemande quand les conditions changent (`TERMS_VERSION` dans [`app/core/config.py`](app/core/config.py)).
 - **Page [/mentions-legales](app/static/mentions-legales.html)** : usages autorisés et interdits, textes applicables, données gardées.
-- **Conservation limitée** : l'historique des recherches est supprimé au bout de 30 jours (`PANDITE_HISTORY_DAYS`), le cache expiré est purgé au démarrage.
-- **Droit à l'effacement** : bouton « Effacer toutes mes données » (page Mes comptes et page des conditions). Il supprime l'historique, les clés, la session Google, l'accord et l'analyse gardée dans le navigateur.
+- **Conservation limitée**. L'historique et les caches par session expirent au plus tard après 30 jours (`PANDITE_HISTORY_DAYS`). La purge tourne au démarrage puis toutes les heures.
+- **Droit à l'effacement**. Le bouton « Effacer toutes mes données » supprime l'historique, les caches de la session (y compris les adresses issues de l'analyse d'image), les clés, la session Google, l'accord et le dossier conservé dans le navigateur.
 
 ## Contribuer
 
