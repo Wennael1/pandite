@@ -61,3 +61,8 @@
 .security-form .field { display: block; width: 100%; margin-top: 4px; }
 .security-form .btn { justify-self: start; }
 .security-check { display: flex; align-items: center; gap: 8px; }
+
+.login-page { min-height: 100dvh; display: grid; place-items: center; }
+.login-page .login { width: 100%; padding: var(--space-4); }
+.login-page .acc-card { margin: 0; border-radius: var(--radius); }
+.login-brand { color: var(--accent); font-weight: 750; letter-spacing: .12em; }

@@ -11,11 +11,7 @@ function scheduleRender() {
 
 function counts() {
   const c = { confirmed: 0, probable: 0, possible: 0, info: 0, links: 0, notfound: 0, action: 0, unknown: 0 };
-  for (const r of state.shown) {
-    const b = bucket(r);
-    c[b]++;
-    if (b === "confirmed" && r.confirmation === "probable") c.probable++;
-  }
+  for (const r of state.shown) c[bucket(r)]++;
   return c;
 }
 
@@ -24,7 +20,7 @@ function defaultTab(c) {
   if (t === "name") return "links";
   if (["phone", "domain", "ip"].includes(t) && c.info) return "info";
   if (c.confirmed) return "confirmed";
-  if (c.possible) return "possible";
+  if (c.probable || c.possible) return "possible";
   return state.done ? "all" : "confirmed";
 }
 
@@ -44,16 +40,16 @@ function render() {
   const c = counts();
   if (!state.tabChosen) state.tab = defaultTab(c);
   $("#s-found").textContent = c.confirmed;
-  $("#s-found-label").textContent = c.probable ? `Confirmés · dont ${c.probable} probable${c.probable > 1 ? "s" : ""}` : "Confirmés";
+  $("#s-probable").textContent = c.probable;
   $("#s-possible").textContent = c.possible;
-  $("#s-notfound").textContent = c.notfound;
-  $("#s-unknown").textContent = c.unknown; // liens et actions ne sont pas des échecs
+  $("#s-links").textContent = c.links;
 
-  const total = state.modules.length || 1;
-  const finished = state.modules.filter((m) => m.status !== "running").length;
-  $("#bar").style.transform = `scaleX(${finished / total})`;
-  $("#bar").classList.toggle("done", state.done);
+  const finished = state.modules.filter((m) => m.status === "ok" || m.status === "warn").length;
+  $("#bar").max = state.modules.length || 1;
+  $("#bar").value = finished;
   $("#s-progress").textContent = `Modules ${finished}/${state.modules.length}`;
+  $("#module-details").hidden = !state.modules.length;
+  $("#no-pivots").hidden = !!(state.pivots.length || state.proposedPivots.length);
 
   renderModules();
   renderNotices();
@@ -74,7 +70,7 @@ function renderModules() {
   const row = $("#modules-row");
   row.replaceChildren(...state.modules.map((m) => {
     const c = el("span", `mod-chip ${m.status}`, m.name);
-    c.append(el("span", "t", m.elapsed != null ? fmtSec(m.elapsed) : "…"));
+    c.append(el("span", "t", m.elapsed != null ? fmtSec(m.elapsed) : m.status === "stopped" ? "interrompu" : "…"));
     return c;
   }));
 }
@@ -219,29 +215,44 @@ function renderProfile() {
 }
 
 function renderTabs(c) {
-  const n = { confirmed: c.confirmed, possible: c.possible, info: c.info, links: c.links, notfound: c.notfound,
-    all: state.shown.length };
+  const n = { confirmed: c.confirmed, possible: c.probable + c.possible, info: c.info, links: c.links,
+    failures: c.notfound + c.unknown, all: state.shown.length };
   for (const b of document.querySelectorAll(".tab")) {
     const f = b.dataset.filter;
     b.classList.toggle("active", f === state.tab);
     b.setAttribute("aria-selected", f === state.tab ? "true" : "false");
-    b.hidden = f !== "all" && f !== state.tab && !n[f]; // onglets vides masqués
+    b.tabIndex = f === state.tab ? 0 : -1;
     let s = b.querySelector(".c");
     if (!s) { s = el("span", "c"); b.append(s); }
     s.textContent = n[f];
   }
+  $("#result-panel").setAttribute("aria-labelledby", `tab-${state.tab}`);
+}
+
+function tabForResult(r) {
+  const b = bucket(r);
+  if (b === "probable") return "possible";
+  if (b === "notfound" || b === "unknown") return "failures";
+  return b;
+}
+
+function activateTab(tab) {
+  state.tab = tab;
+  state.tabChosen = true;
+  renderTabs(counts());
+  renderCards();
 }
 
 function matchesText(r) {
   const t = state.text.toLowerCase();
-  return !t || `${r.platform} ${r.module} ${r.url || ""}`.toLowerCase().includes(t);
+  return !t || `${r.platform} ${r.module} ${r.url || ""} ${r.evidence_url || ""}`.toLowerCase().includes(t);
 }
 
 function visibleResults() {
-  const order = { action: 0, confirmed: 1, possible: 2, info: 3, links: 4, notfound: 5 };
+  const order = { action: 0, confirmed: 1, probable: 2, possible: 3, info: 4, links: 5, notfound: 6 };
   return state.shown
     .filter((r) => bucket(r) !== "unknown") // les sans-réponse sont regroupés à part
-    .filter((r) => state.tab === "all" ? true : bucket(r) === state.tab)
+    .filter((r) => state.tab === "all" || tabForResult(r) === state.tab)
     .filter(matchesText)
     .sort((a, b) => order[bucket(a)] - order[bucket(b)] || levelRank(b) - levelRank(a)
       || a.platform.localeCompare(b.platform));
@@ -311,7 +322,7 @@ function renderData(dl, data) {
     if (k.startsWith("_")) continue; // champs internes (identifiant de résultat…)
     if (v == null || v === "" || (Array.isArray(v) && !v.length)) continue;
     dl.append(el("dt", null, FIELD_LABEL[k] || k));
-    const dd = el("dd");
+    const dd = el("dd", /^(username|e164|domain|ip|handle|fingerprint|sha256|id)$/.test(k) ? "identifier" : "");
     if (Array.isArray(v)) {
       const ul = el("ul");
       v.forEach((x) => { const li = el("li"); li.append(valueNode(x)); ul.append(li); });
@@ -329,7 +340,7 @@ function cardId(r) { return r.data?._id ? `card-${r.data._id}` : `card-${r.modul
 const cardCache = new Map();
 function cardSignature(r) {
   return [bucket(r), r.platform, r.module, r.url, r.confirmation, r.confirmation_reason, r.via, r.error, r.availability, r.evidence_url, r.collected_at, r.created_at,
-    Object.keys(r.data || {}).length].join("");
+    r.data?._sources?.join(", "), Object.keys(r.data || {}).length].join("");
 }
 
 function buildCard(r) {
@@ -340,17 +351,23 @@ function buildCard(r) {
   fillAvatar(node.querySelector(".avatar"), r);
   node.querySelector(".platform").textContent = r.platform;
   node.querySelector(".module").textContent = r.module;
-  const s = node.querySelector(".status");
-  s.textContent = availabilityLabel(r) || (b === "confirmed" && r.confirmation === "probable" ? "Probable" : STATUS_TEXT[b]);
-  s.classList.add(STATUS_CLASS[b]);
+  const sources = r.data?._sources || [];
+  if (sources.length > 1) node.querySelector(".sources").textContent = `Sources concordantes · ${sources.join(", ")}`;
+  const status = node.querySelector(".status");
+  status.textContent = STATUS_TEXT[b];
+  status.classList.add(STATUS_CLASS[b]);
   const url = r.url && safeUrl(r.url);
-  if (url) { const a = node.querySelector(".link"); a.href = url; a.textContent = url; }
-  const source = node.querySelector(".evidence-url");
   const evidence = r.evidence_url && safeUrl(r.evidence_url);
+  if (url && url !== evidence) {
+    const link = node.querySelector(".link");
+    link.href = url;
+    link.textContent = url;
+  }
   if (evidence) {
+    const source = node.querySelector(".evidence-url");
     source.href = evidence;
-    source.textContent = evidence === url ? "URL probante" : `Source · ${evidence}`;
-    source.hidden = false;
+    source.textContent = evidence;
+    node.querySelector(".evidence").hidden = false;
   }
   const time = node.querySelector(".collected-at");
   if (r.collected_at) {
@@ -364,23 +381,32 @@ function buildCard(r) {
   node.querySelector(".login-btn").hidden = b !== "action";
   node.querySelector(".via").textContent = r.via ? `via ${r.via}` : "";
   const cf = node.querySelector(".confirm");
-  cf.textContent = r.exists && r.confirmation
-    ? `${r.confirmation}${r.confirmation_reason ? " · " + r.confirmation_reason : ""}` : "";
+  cf.textContent = [availabilityLabel(r), r.confirmation_reason].filter(Boolean).join(" · ");
   cf.classList.toggle("ok", isConfirmed(r) === 1);
   cf.classList.toggle("probable", r.confirmation === "probable");
   const pick = node.querySelector(".pick");
-  pick.addEventListener("click", (e) => e.stopPropagation());
-  pick.addEventListener("change", () => {
+  pick.addEventListener("click", () => {
     const key = reportKey(node._result);
-    if (pick.checked) addToReport(node._result); else report.items.delete(key);
-    node.classList.toggle("picked", pick.checked);
-    updateReportBtn(); saveReport();
+    if (report.items.has(key)) report.items.delete(key);
+    else addToReport(node._result);
+    updateCardPick(node);
+    updateReportBtn();
+    saveReport();
   });
   if (!state.done) {  // arrivée en direct : un court fondu, une seule fois
     node.classList.add("enter");
     node.addEventListener("animationend", () => node.classList.remove("enter"), { once: true });
   }
   return node;
+}
+
+function updateCardPick(node) {
+  const selected = report.items.has(reportKey(node._result));
+  const pick = node.querySelector(".pick");
+  pick.textContent = selected ? "✓ Rapport" : "+ Rapport";
+  pick.setAttribute("aria-label", `Rapport — ${node._result.platform}`);
+  pick.setAttribute("aria-pressed", String(selected));
+  node.classList.toggle("picked", selected);
 }
 
 function renderCards() {
@@ -397,9 +423,7 @@ function renderCards() {
     }
     used.add(node);
     node._result = r;
-    const pick = node.querySelector(".pick");
-    pick.checked = report.items.has(reportKey(r));
-    node.classList.toggle("picked", pick.checked);
+    updateCardPick(node);
     return node;
   });
   // ne déplace que ce qui a changé de place
@@ -408,20 +432,19 @@ function renderCards() {
   renderUnknownGroups();
 
   const empty = $("#empty");
-  empty.hidden = list.length > 0;
+  empty.hidden = list.length > 0 || !$("#unknown-groups").hidden;
   if (!list.length) {
     const left = state.modules.filter((m) => m.status === "running").length;
     empty.textContent = !state.done ? `Recherche en cours… ${left} module${left > 1 ? "s" : ""} encore en attente.`
-      : state.tab === "confirmed" ? "Aucun compte confirmé. Regardez les onglets « Possibles » et « Tous »."
-      : "Aucun résultat.";
+      : state.text ? "Aucun résultat pour ce filtre." : "Aucun résultat dans cette catégorie.";
   }
 }
 
-// sans-réponse : repliés par module et par cause, en bas de « Tous » (ils ne noient plus la liste)
+// Sans réponse regroupés par module et par cause dans « Échecs » et « Tous ».
 function renderUnknownGroups() {
   const box = $("#unknown-groups");
   const unknown = state.shown.filter((r) => bucket(r) === "unknown" && matchesText(r));
-  box.hidden = state.tab !== "all" || !unknown.length;
+  box.hidden = !["all", "failures"].includes(state.tab) || !unknown.length;
   if (box.hidden) { box.replaceChildren(); return; }
   const groups = new Map();
   for (const r of unknown) {

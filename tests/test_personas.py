@@ -23,7 +23,8 @@ def browsers(tmp_path, monkeypatch):
 def test_personas_terms_and_navigation(browsers):
     owner, _ = browsers
     for page in ("/", "/outils", "/image", "/comptes", "/mentions-legales"):
-        assert 'href="/personas"' in owner.get(page).text
+        assert "/static/shell.js" in owner.get(page).text  # le menu commun est injecté par shell.js
+    assert '"/personas"' in owner.get("/static/shell.js").text
     page = owner.get("/personas")
     assert page.status_code == 200 and 'src="/static/auth.js"' in page.text and "Guide OPSEC" in page.text
     for method, path, body in (

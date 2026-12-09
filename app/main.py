@@ -98,6 +98,8 @@ PUBLIC_PATHS = {
     "/connexion", "/mentions-legales", "/api/connexion",
     "/static/style.css", "/static/comptes.css", "/static/theme.js", "/static/auth.js",
     "/static/connexion.js", "/static/legal.js",
+    "/static/theme.css", "/static/shell.js",
+    "/static/fonts/InterVariable.woff2", "/static/fonts/JetBrainsMonoVariable.woff2",
 }
 
 

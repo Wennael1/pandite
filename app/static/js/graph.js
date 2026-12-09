@@ -17,7 +17,20 @@ function trunc(s, n) { return s.length > n ? s.slice(0, n - 1) + "…" : s; }
 // opts.icon(domaine) -> adresse du logo ou null ; opts.maybe(r) -> trait pointillé (compte possible)
 function drawAccountNode(parent, r, x, y, angle, showLabel, opts) {
   const maybe = opts.maybe(r);
-  const node = svg("g", { class: `g-node${maybe ? " maybe" : ""}`, tabindex: 0 }, parent);
+  const name = `${r.platform} (${r.module})${r.confirmation ? " · " + r.confirmation : ""}`;
+  const confidence = maybe ? "maybe" : r.confirmation === "probable" ? "probable" : "";
+  const node = svg("g", { class: `g-node ${confidence}` }, parent);
+  if (opts.onSelect) {
+    node.setAttribute("role", "button");
+    node.setAttribute("aria-label", name);
+    node.setAttribute("tabindex", "0");
+    node.addEventListener("click", () => opts.onSelect(r));
+    node.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      opts.onSelect(r);
+    });
+  }
   svg("circle", { class: "g-ring", cx: x, cy: y, r: 23 }, node);
   svg("circle", { class: "g-dot", cx: x, cy: y, r: 18 }, node);
   const d = domainOf(r);
@@ -30,14 +43,12 @@ function drawAccountNode(parent, r, x, y, angle, showLabel, opts) {
     const img = svg("image", { href, x: x - 11, y: y - 11, width: 22, height: 22 }, node);
     img.addEventListener("error", () => { iconState[d] = "fail"; img.remove(); initial(); });
   } else initial();
-  svg("title", {}, node).textContent = `${r.platform} (${r.module})${r.confirmation ? " · " + r.confirmation : ""}`;
+  svg("title", {}, node).textContent = name;
   if (showLabel) {
     const right = Math.cos(angle) >= 0;
     const t = svg("text", { class: "g-label", x: x + (right ? 30 : -30), y: y + 5, "text-anchor": right ? "start" : "end" }, node);
     t.textContent = trunc(r.platform, 16);
   }
-  node.addEventListener("click", () => focusCard(r));
-  node.addEventListener("keydown", (e) => { if (e.key === "Enter") focusCard(r); });
 }
 
 // libellé court d'un pivot : « pseudo jdupont (début…) » -> « jdupont »
@@ -46,17 +57,18 @@ function pivotLabel(via) {
 }
 
 // graphe de la recherche affichée. Pendant la recherche, il se remplit en direct (les comptes
-// non encore recoupés en pointillé) ; une fois fini, seuls les confirmés, sauf « Afficher les possibles ».
+// non encore recoupés en pointillé), puis affiche les confirmés et probables par défaut.
 function renderGraph() {
   const withPossible = state.showPossible || !state.done;
-  const found = state.shown.filter((r) => bucket(r) === "confirmed" || (withPossible && bucket(r) === "possible"));
-  const anyAccount = state.shown.some((r) => ["confirmed", "possible"].includes(bucket(r)));
+  const accounts = state.shown.filter((r) => ["confirmed", "probable", "possible"].includes(bucket(r)));
+  const found = accounts.filter((r) => withPossible || bucket(r) !== "possible");
   // rien à relier : pas de graphe (domaine, téléphone… ou recherche finie sans compte)
-  $("#graph-panel").hidden = !anyAccount && (state.done || ["domain", "ip", "phone", "name"].includes(state.query?.type));
+  $("#graph-panel").hidden = !accounts.length && (state.done || ["domain", "ip", "phone", "name"].includes(state.query?.type));
   drawGraph($("#graph"), found, state.query ? state.query.value : "", {
     icon: iconUrl,
+    onSelect: focusCard,
     maybe: (r) => bucket(r) === "possible",
-    empty: state.done ? "Aucun compte confirmé" : "En attente des résultats…",
+    empty: state.done ? "Aucun compte confirmé ou probable" : "En attente des résultats…",
   });
 }
 
@@ -132,10 +144,13 @@ function drawGraph(g, found, label, opts) {
 }
 
 function focusCard(r) {
-  if (state.tab !== "all" && bucket(r) !== state.tab) { state.tab = bucket(r); state.tabChosen = true; render(); }
-  const c = document.getElementById(cardId(r));
-  if (!c) return;
-  c.scrollIntoView({ behavior: "smooth", block: "center" });
-  c.classList.add("flash");
-  setTimeout(() => c.classList.remove("flash"), 1200);
+  if (!matchesText(r)) {
+    state.text = "";
+    $("#filter").value = "";
+  }
+  activateTab(tabForResult(r));
+  const card = document.getElementById(cardId(r));
+  if (!card) return;
+  card.focus({ preventScroll: true });
+  card.scrollIntoView({ block: "center" });
 }

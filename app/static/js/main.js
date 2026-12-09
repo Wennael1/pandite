@@ -3,7 +3,6 @@
 
 // ---------- évènements ----------
 $("#report-btn").addEventListener("click", openReport);
-$("#report-nav").addEventListener("click", openReport);
 updateReportBtn(); // dossier gardé dans le navigateur : bouton à jour dès le chargement
 $("#report-close").addEventListener("click", () => $("#report-dialog").close());
 $("#report-preview").addEventListener("click", previewReport);
@@ -61,6 +60,18 @@ $("#tabs").addEventListener("click", (e) => {
   state.tabChosen = true;
   render();
 });
+// onglets au clavier (motif ARIA tablist) : flèches, Début, Fin ; les onglets masqués sont sautés
+$("#tabs").addEventListener("keydown", (e) => {
+  const tabs = [...$("#tabs").querySelectorAll(".tab")].filter((t) => !t.hidden);
+  const i = tabs.indexOf(document.activeElement);
+  if (i < 0) return;
+  const next = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 }[e.key];
+  if (next === undefined) return;
+  e.preventDefault();
+  const t = tabs[(next + tabs.length) % tabs.length];
+  t.click();
+  t.focus();
+});
 $("#filter").addEventListener("input", (e) => { state.text = e.target.value; renderCards(); });
 $("#export").addEventListener("click", exportJson);
 $("#show-possible").addEventListener("change", (e) => { state.showPossible = e.target.checked; renderGraph(); });
@@ -69,7 +80,7 @@ $("#rerun").addEventListener("click", () => search());
 // mode avancé : `wmn_all` (désactivé par défaut) remplace `wmn` ; null = modules actifs par défaut
 let allModules = [];
 function selectedModules() {
-  const advanced = $("#advanced").checked;
+  const advanced = $("#mode").value === "advanced";
   const fingerprint = $("#web-fingerprint").checked;
   if ((!advanced && !fingerprint) || !allModules.length) return null;
   return allModules.filter((m) =>
@@ -116,7 +127,7 @@ function showTypeCounts(mods) {
   }
 }
 
-fetch("/api/modules").then((r) => r.json()).then((mods) => {
+const modulesLoaded = fetch("/api/modules").then((r) => r.json()).then((mods) => {
   allModules = mods;
   $("#web-fingerprint").disabled = !mods.some((m) => m.name === "web_fingerprint");
   updateModuleCount();
@@ -151,12 +162,15 @@ $("#terms-accept").addEventListener("click", async () => {
   try {
     const r = await fetch("/api/terms", { method: "POST" });
     if (!r.ok) throw new Error();
+    $("#terms-error").hidden = true;
     markTermsAccepted();
     $("#terms-dialog").close();
     $("#error").hidden = true;
     $("#q").focus();
   } catch {
     $("#terms-accept").disabled = false;
+    $("#terms-error").textContent = "L'accord n'a pas pu être enregistré (serveur injoignable ?). Réessayez.";
+    $("#terms-error").hidden = false;
   }
 });
 fetch("/api/terms").then((r) => r.json()).then((t) => {
@@ -166,7 +180,20 @@ fetch("/api/terms").then((r) => r.json()).then((t) => {
 }).catch(() => {});
 
 // historique des recherches
-$("#history-btn").addEventListener("click", () => { renderHistory(); $("#history-dialog").showModal(); });
+// menu commun (shell.js) : /#historique, /#rapport et /#modules ouvrent les fenêtres correspondantes
+function openHistory() { renderHistory(); $("#history-dialog").showModal(); }
+const ROUTES = { "#historique": openHistory, "#rapport": openReport, "#modules": () => modulesLoaded.finally(showModules) };
+function route() {
+  const open = ROUTES[location.hash];
+  if (!open) return;
+  document.querySelectorAll("dialog[open]").forEach((d) => d.close());
+  open();
+}
+window.addEventListener("hashchange", route);
+// fermer la fenêtre efface l'ancre : un nouveau clic sur le menu la rouvre
+for (const id of ["#history-dialog", "#report-dialog", "#modules-dialog"])
+  $(id).addEventListener("close", () => { if (ROUTES[location.hash]) history.replaceState(null, "", location.pathname + location.search); });
+route();
 $("#history-close").addEventListener("click", () => $("#history-dialog").close());
 
 // lien direct : /?q=...&type=email
@@ -192,7 +219,7 @@ termsAccepted.then(() => {
   await termsAccepted; // une chose à la fois : d'abord l'accord, ensuite la proposition Google
   try {
     const acc = await (await fetch("/api/account")).json();
-    if (acc.google) $("#accounts-link").textContent = "Mes comptes · Google connecté";
+    if (acc.google) { const a = document.querySelector('.shell a[href="/comptes"] span'); if (a) a.textContent = "Mes comptes · Google"; }
     else if (acc.ghunt_available) $("#google-banner").hidden = false;
   } catch {}
 })();

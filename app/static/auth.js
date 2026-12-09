@@ -16,12 +16,12 @@ export async function authRequest(url = "/api/connexion", method = "GET", body) 
 
 export const authState = authRequest();
 
-const nav = document.querySelector(".topnav");
+const nav = document.querySelector(".shell-footer");
 if (nav) {
   authState.then((state) => {
     if (!state.enabled || !state.authenticated) return;
     const button = document.createElement("button");
-    button.className = "nav-btn";
+    button.className = "shell-link";
     button.type = "button";
     button.textContent = "Se déconnecter";
     button.addEventListener("click", async () => {

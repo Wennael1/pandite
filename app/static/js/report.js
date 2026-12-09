@@ -43,7 +43,8 @@ const LEVEL_MEANING = {
 function defaultLevel(r) {
   if (r.category === "info") return "Info";
   const b = bucket(r);
-  if (b === "confirmed") return r.confirmation === "probable" ? "2 — Probablement vraie" : "1 — Confirmée";
+  if (b === "confirmed") return "1 — Confirmée";
+  if (b === "probable") return "2 — Probablement vraie";
   if (b === "notfound") return "Trace / archive";
   return "3 — Possiblement vraie";
 }
@@ -58,14 +59,9 @@ function addToReport(r) {
 function reportEntries() {
   return [...report.items.values()];
 }
-// deux accès au même dossier : la barre du haut (toujours là) et la liste des résultats
 function updateReportBtn() {
-  const n = report.items.size;
-  for (const id of ["#report-count", "#report-nav-count"]) { const c = $(id); if (c) c.textContent = n; }
-  for (const id of ["#report-btn", "#report-nav"]) { const b = $(id); if (b) b.disabled = n === 0; }
-  const nav = $("#report-nav");
-  if (nav) nav.title = n ? `Rapport sur le dossier d'enquête : ${n} élément${n > 1 ? "s" : ""} coché${n > 1 ? "s" : ""}, toutes recherches confondues`
-    : "Cochez des résultats pour constituer le dossier du rapport";
+  $("#report-count").textContent = report.items.size;
+  $("#report-btn").disabled = report.items.size === 0;
 }
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -111,7 +107,6 @@ function draftSummary(entries, targets) {
 }
 
 function openReport() {
-  if (!report.items.size) return;
   let meta = {};
   try { meta = JSON.parse(localStorage.getItem("pandite-report-meta") || "{}"); } catch {}
   const targets = reportTargets();
@@ -129,7 +124,7 @@ function openReport() {
     "Sensibiliser la personne au risque d'ingénierie sociale lié à l'exposition croisée.",
   ].join("\n");
   $("#report-note").hidden = true;
-  $("#report-pick-confirmed").hidden = !state.shown.some((r) => bucket(r) === "confirmed");
+  $("#report-pick-confirmed").hidden = !state.shown.some((r) => ["confirmed", "probable"].includes(bucket(r)));
   renderReportRows();
   $("#report-dialog").showModal();
 }
@@ -138,12 +133,13 @@ function renderReportRows() {
   const box = $("#report-rows");
   const entries = reportEntries();
   $("#report-rows-count").textContent = entries.length;
+  for (const id of ["#report-preview", "#report-md", "#report-pdf"]) $(id).disabled = !entries.length;
   if (!entries.length) {
-    box.replaceChildren(el("p", "muted", "Aucun élément dans le dossier. Fermez, lancez des recherches et cochez les résultats qui concernent la personne : ils s'accumulent ici."));
+    box.replaceChildren(el("p", "muted", "Aucun élément dans le dossier. Fermez, lancez des recherches et ajoutez les résultats qui concernent la personne : ils s'accumulent ici."));
     return;
   }
   // regroupe par point d'entrée (recherche) pour montrer la corrélation entre sections
-  const order = { confirmed: 0, possible: 1, info: 2, notfound: 3 };
+  const order = { confirmed: 0, probable: 1, possible: 2, info: 3, notfound: 4 };
   const groups = new Map();
   for (const it of entries) {
     const g = it.query?.value || "Sans recherche associée";

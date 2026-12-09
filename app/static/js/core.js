@@ -60,6 +60,7 @@ let detectTimer = null;
 let detectSeq = 0;
 function refreshDetected() {
   clearTimeout(detectTimer);
+  const seq = ++detectSeq;
   const v = $("#q").value.trim();
   const out = $("#detected");
   if (state.forcedType === "image") { // pas de détection : fichier ou adresse d'image
@@ -67,8 +68,9 @@ function refreshDetected() {
     return;
   }
   if (!v) { out.textContent = state.forcedType ? TYPE_LABEL[state.forcedType] : "—"; out.title = ""; return; }
+  out.textContent = "…";
+  out.title = "";
   detectTimer = setTimeout(async () => {
-    const seq = ++detectSeq;
     const p = new URLSearchParams({ q: v });
     if (state.forcedType) p.set("type", state.forcedType);
     try {
@@ -76,7 +78,7 @@ function refreshDetected() {
       if (seq !== detectSeq) return; // réponse périmée : l'utilisateur a continué à taper
       out.textContent = d.type ? TYPE_LABEL[d.type] : "?";
       out.title = d.type ? `${d.value}${d.keyword ? " + " + d.keyword : ""}` : d.error || "";
-    } catch { /* serveur injoignable : on garde l'affichage précédent */ }
+    } catch { if (seq === detectSeq) out.textContent = "Indisponible"; }
   }, 150);
 }
 
@@ -88,20 +90,20 @@ const availabilityLabel = (r) => ({ taken: "Identifiant pris", available: "Dispo
 const levelRank = (r) => ({ "confirmé": 2, probable: 1 }[r.confirmation] || 0);
 const isLink = (r) => r.category === "link" || r.data?.kind === "search_link";
 
-// une seule case par résultat : confirmed | possible | info | links | notfound | action | unknown
 function bucket(r) {
   if (isLink(r)) return "links";
   if (r.exists === null) return r.status_detail === "action_required" ? "action" : "unknown";
   if (r.exists === false) return "notfound";
   if (r.category === "info") return "info";
-  return levelRank(r) > 0 ? "confirmed" : "possible";
+  if (r.confirmation === "confirmé") return "confirmed";
+  return r.confirmation === "probable" ? "probable" : "possible";
 }
 const STATUS_TEXT = {
-  confirmed: "Trouvé", possible: "Possible", info: "Info", links: "Lien", notfound: "Non trouvé",
+  confirmed: "Confirmé", probable: "Probable", possible: "Possible", info: "Info", links: "Lien", notfound: "Non trouvé",
   action: "Action requise", unknown: "Sans réponse",
 };
 const STATUS_CLASS = {
-  confirmed: "found", possible: "possible", info: "info", links: "info", notfound: "notfound",
+  confirmed: "found", probable: "probable", possible: "possible", info: "info", links: "info", notfound: "notfound",
   action: "unknown", unknown: "unknown",
 };
 
@@ -139,12 +141,15 @@ function mergeAccounts(rs, dom) {
   for (const r of sorted.filter((r) => r.exists === rep.exists)) for (const [k, v] of Object.entries(r.data || {})) {
     if (!k.startsWith("_") && (data[k] == null || data[k] === "")) data[k] = v;
   }
-  const modules = [...new Set(rs.map((r) => r.module.split(" ·")[0].split("(")[0].trim()))];
+  const sourceName = (r) => r.module.split(" ·")[0].split("(")[0].trim();
+  const modules = [...new Set(rs.map(sourceName))];
+  const agreements = [...new Set(rs.filter((r) => r.exists && !r.availability && !r.data?._availability_only
+    && sourceName(r) !== "user_scanner").map(sourceName))];
   return {
     ...rep,
     platform: PLATFORM_NAME[dom] || rep.platform,
     module: modules.join(", "),
-    data: { ...data, _id: rep.data?._id, _group: rs[0].data?._id, _sources: modules, _merged: rs.length },
+    data: { ...data, _id: rep.data?._id, _group: rs[0].data?._id, _sources: agreements, _merged: rs.length },
   };
 }
 // renvoie les résultats avec les comptes en double fusionnés ; le reste intact
@@ -184,7 +189,7 @@ const iconUrl = (d) => `/api/icon/${encodeURIComponent(d)}`;
 function fillAvatar(av, r) {
   av.textContent = r.platform.replace(/^(www\.|dns )/i, "").charAt(0);
   // logos seulement pour ce qui est trouvé : inutile de télécharger ceux des sites absents
-  if (!["confirmed", "possible", "info", "links"].includes(bucket(r))) return;
+  if (!["confirmed", "probable", "possible", "info", "links"].includes(bucket(r))) return;
   const d = domainOf(r);
   if (!d || iconState[d] === "fail") return;
   const img = new Image();
