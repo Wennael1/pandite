@@ -36,13 +36,18 @@ function renderKeys(acc) {
     input.placeholder = k.set ? "•••••••• (enregistrée)" : "collez la clé";
     const del = f.querySelector(".k-del");
     del.hidden = !k.set;
-    f.addEventListener("submit", async (e) => {
+    const err = f.querySelector(".k-error");
+    // chaque échec s'affiche sous la clé concernée (avant : rejet silencieux)
+    const attempt = async (method, body) => {
+      err.hidden = true;
+      try { await api(method, `/api/account/keys/${k.name}`, body); await load(); }
+      catch (ex) { err.textContent = `Échec : ${ex.message}`; err.hidden = false; }
+    };
+    f.addEventListener("submit", (e) => {
       e.preventDefault();
-      if (!input.value.trim()) return;
-      await api("PUT", `/api/account/keys/${k.name}`, { value: input.value });
-      load();
+      if (input.value.trim()) attempt("PUT", { value: input.value });
     });
-    del.addEventListener("click", async () => { await api("DELETE", `/api/account/keys/${k.name}`); load(); });
+    del.addEventListener("click", () => attempt("DELETE"));
     return f;
   }));
 }
@@ -84,6 +89,11 @@ $("#g-login").addEventListener("submit", async (e) => {
   }
 });
 
-$("#g-logout").addEventListener("click", async () => { await api("DELETE", "/api/account/google"); load(); });
+$("#g-logout").addEventListener("click", async () => {
+  const err = $("#g-logout-error");
+  err.hidden = true;
+  try { await api("DELETE", "/api/account/google"); await load(); }
+  catch (ex) { err.textContent = `Déconnexion impossible : ${ex.message}`; err.hidden = false; }
+});
 
 load().catch((e) => { $("#g-status").textContent = e.message; });

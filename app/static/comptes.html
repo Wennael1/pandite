@@ -32,6 +32,7 @@
       <div id="g-connected" hidden>
         <p>Connecté en tant que <b id="g-who"></b>.</p>
         <button class="btn" id="g-logout" type="button">Déconnecter</button>
+        <p class="error" id="g-logout-error" role="alert" hidden></p>
       </div>
 
       <div id="g-form">
@@ -127,10 +128,11 @@
         <button class="btn primary" type="submit">Enregistrer</button>
         <button class="btn k-del" type="button" hidden>Supprimer</button>
       </div>
+      <p class="error k-error" role="alert" hidden></p>
     </form>
   </template>
 
-  <script src="/static/comptes.js?v=3"></script>
+  <script src="/static/comptes.js?v=4"></script>
   <script type="module" src="/static/securite.js"></script>
   <script src="/static/legal.js?v=2"></script>
 </body>

@@ -90,7 +90,22 @@ function selectedModules() {
 }
 
 const INPUT_LABEL = { email: "Email", username: "Pseudo", phone: "Téléphone", ip: "IP", domain: "Domaine", name: "Nom", image: "Image" };
-function showModules() {
+// santé des sources sur 7 jours (/api/health/sites), agrégée par module
+async function moduleHealth() {
+  try {
+    const { sites } = await (await fetch("/api/health/sites")).json();
+    const by = {};
+    for (const s of sites) {
+      const h = (by[s.module] ||= { total: 0, success: 0, unknown: 0, error: 0, lat: 0 });
+      h.total += s.total; h.success += s.success; h.unknown += s.unknown; h.error += s.error;
+      h.lat += (s.avg_latency_ms || 0) * s.total;
+    }
+    return by;
+  } catch { return {}; }
+}
+
+async function showModules() {
+  const health = await moduleHealth();
   const order = ["email", "username", "phone", "domain", "ip", "name", "image"];
   const groups = order.map((t) => {
     const mods = allModules.filter((m) => m.inputs.includes(t));
@@ -102,6 +117,14 @@ function showModules() {
       const li = el("li", m.enabled ? "" : "off");
       li.append(el("b", null, m.name), el("span", null, ` — ${m.description || ""}`));
       if (!m.enabled) li.append(el("span", "tag", " désactivé par défaut"));
+      const h = health[m.name];
+      if (h && h.total) {
+        const rate = Math.round((100 * h.success) / h.total);
+        const tag = el("span", `tag health ${rate >= 80 ? "ok" : rate >= 50 ? "warn" : "bad"}`,
+          ` ${rate} % de réponses nettes · ${Math.round(h.lat / h.total)} ms`);
+        tag.title = `7 derniers jours : ${h.success} nettes, ${h.unknown} inconnues, ${h.error} erreurs sur ${h.total}`;
+        li.append(tag);
+      }
       ul.append(li);
     });
     sec.append(ul);

@@ -144,7 +144,8 @@ async def search(client: httpx.AsyncClient, query: Query, expressions: list[str]
     return list(results.values())
 
 
-@module(name=MODULE, inputs=set(TEMPLATES), timeout=24,
+# actif par défaut seulement si SearXNG est configuré : sinon il échouerait à chaque recherche
+@module(name=MODULE, inputs=set(TEMPLATES), timeout=24, enabled=bool(configured_url()),
         description="SearXNG : mentions publiques dans les titres ou extraits indexés")
 async def run(query: Query, client: httpx.AsyncClient) -> list[Result]:
     if not configured_url():
