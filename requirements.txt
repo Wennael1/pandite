@@ -8,3 +8,4 @@ maigret==0.6.6
 user-scanner==1.5.2.6  # version figée : on utilise ses briques internes (app/modules/user_scanner.py)
 playwright>=1.50  # avis Google Maps (app/core/maps.py) ; puis : python -m playwright install chromium
 python-multipart>=0.0.9  # envoi d'images (page Image)
+pillow>=11
