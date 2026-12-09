@@ -17,7 +17,11 @@ WORKDIR /app
 
 # 1. dépendances principales + Chromium (lecture des avis Google Maps publics)
 COPY requirements.txt ./
-RUN pip install -r requirements.txt \
+# libatomic1 : requis par le Node embarqué de Playwright, absent de l'image slim
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends libatomic1 \
+ && rm -rf /var/lib/apt/lists/* \
+ && pip install -r requirements.txt \
  && python -m playwright install --with-deps chromium
 
 # 2. GHunt (facultatif côté utilisateur, mais installé ici) dans un Python 3.12 géré par uv
