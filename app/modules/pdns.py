@@ -4,6 +4,8 @@ les noms qui ont pointé vers elle.
 Bases de résolutions observées par des tiers (aucune requête vers la cible) :
 - Mnemonic (api.mnemonic.no/pdns/v3/<domaine ou IP>, sans clé) : JSON, dates en millisecondes ;
   « firstSeenTimestamp » vaut parfois 0 (drapeau partialResult) : on prend alors createdTimestamp.
+  Débit limité par crédit : au-delà, HTTP 402 « resource.limit.exceeded » avec
+  metaData.millisUntilResourcesAvailable (quelques secondes, observé) : on attend une fois si c'est court.
 - Robtex (freeapi.robtex.com/pdns/forward/<domaine>, /pdns/reverse/<IP>, sans clé) : une ligne JSON par
   enregistrement (rrname, rrdata, rrtype, time_first, time_last en secondes, count), « [] » si rien.
 Les deux sont interrogées en parallèle ; un enregistrement vu par les deux est marqué « Mnemonic + Robtex »
@@ -28,7 +30,8 @@ from app.core.registry import module
 MNEMONIC = "https://api.mnemonic.no/pdns/v3/{q}"
 ROBTEX = "https://freeapi.robtex.com/pdns/{way}/{q}"
 HEADERS = {"Accept": "application/json", "User-Agent": PANDITE_UA}
-LIMIT = 200
+LIMIT = 100  # chaque réponse consomme un crédit proportionnel à sa taille (402 au-delà)
+MAX_WAIT = 8.0  # attente maximale acceptée sur un 402 Mnemonic (millisUntilResourcesAvailable)
 MAX_LIST = 60
 SHARED_HOSTING = 50  # au-delà, l'IP est un CDN / un hébergement mutualisé
 TTL = 24 * 3600
@@ -94,12 +97,17 @@ async def fetch_json(client: httpx.AsyncClient, source: str, label: str, url: st
     cached = await store.cache_get(source, url)
     if cached is not None:
         return cached, None
-    try:
-        r = await get_with_retry(client, url, timeout=20, headers=HEADERS)
-    except httpx.HTTPError as e:
-        return None, f"{label} injoignable ({type(e).__name__})"
-    if r.status_code == 429:
-        return None, f"{label} : quota dépassé (HTTP 429)"
+    for attempt in range(2):
+        try:
+            r = await get_with_retry(client, url, timeout=20, headers=HEADERS)
+        except httpx.HTTPError as e:
+            return None, f"{label} injoignable ({type(e).__name__})"
+        wait = mnemonic_wait(r) if r.status_code == 402 else None
+        if wait is None or wait > MAX_WAIT or attempt:
+            break
+        await asyncio.sleep(wait)  # Mnemonic : crédit de ressources épuisé pour quelques secondes
+    if r.status_code in (402, 429):
+        return None, f"{label} : quota dépassé (HTTP {r.status_code})"
     if r.status_code != 200:
         return None, f"{label} : HTTP {r.status_code}"
     try:
@@ -108,6 +116,15 @@ async def fetch_json(client: httpx.AsyncClient, source: str, label: str, url: st
         return None, f"{label} : réponse non JSON"
     await store.cache_set(source, url, data, TTL)
     return data, None
+
+
+def mnemonic_wait(r: httpx.Response) -> float | None:
+    """Secondes à attendre d'après une réponse 402 « resource.limit.exceeded » de Mnemonic."""
+    try:
+        ms = (r.json().get("metaData") or {}).get("millisUntilResourcesAvailable")
+    except (ValueError, AttributeError):
+        return None
+    return ms / 1000 if isinstance(ms, (int, float)) and ms >= 0 else None
 
 
 def parse_ndjson(text: str) -> dict:

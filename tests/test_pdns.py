@@ -119,6 +119,33 @@ def test_source_down_is_unknown():
     assert r.exists is None and "429" in r.error
 
 
+def test_mnemonic_402_waits_once_then_retries(monkeypatch):
+    from app.modules import pdns
+    waits = []
+
+    async def fake_sleep(s):
+        waits.append(s)
+    monkeypatch.setattr(pdns.asyncio, "sleep", fake_sleep)
+    calls = {"n": 0}
+    limited = {"responseCode": 402, "count": 0, "data": None, "metaData": {"millisUntilResourcesAvailable": 1500},
+               "messages": [{"messageTemplate": "resource.limit.exceeded"}]}
+
+    def handler(request):
+        if request.url.host == "api.mnemonic.no":
+            calls["n"] += 1
+            return httpx.Response(402, json=limited) if calls["n"] == 1 else httpx.Response(200, json=MNEMONIC_DOMAIN)
+        return httpx.Response(200, text="[]")
+    r = _run(D, InputType.DOMAIN, handler)
+    assert waits == [1.5] and r.exists is True and "Mnemonic" in r.data["sources"]
+
+    def long_wait(request):
+        if request.url.host == "api.mnemonic.no":
+            return httpx.Response(402, json={**limited, "metaData": {"millisUntilResourcesAvailable": 60000}})
+        return httpx.Response(200, text="[]")
+    r2 = _run("autre-invente.fr", InputType.DOMAIN, long_wait)
+    assert "Mnemonic : quota dépassé (HTTP 402)" in r2.data["sources_en_echec"]
+
+
 def test_private_ip_skipped():
     r = _run("192.168.1.10", None, lambda req: httpx.Response(500))
     assert r.exists is None and "privée" in r.error
