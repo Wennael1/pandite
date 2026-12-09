@@ -32,7 +32,7 @@ def test_instances_and_verified_links(monkeypatch):
         assert request.url.path == "/api/v1/accounts/lookup"
         assert request.url.params["acct"] == "panditezzq"
         return httpx.Response(200, json={
-            "uri": actor, "created_at": "2022-01-02T00:00:00.000Z",
+            "uri": actor, "created_at": "2022-01-02T00:00:00.000Z", "id": str(1641098096789 << 16 | 77),
             "fields": [
                 {"verified_at": "2022-02-01", "value": '<a rel="nofollow me" href="https://example.org/a">Lien</a>'},
                 {"verified_at": None, "value": '<a rel="me" href="https://example.org/b">Lien</a>'},
@@ -43,6 +43,7 @@ def test_instances_and_verified_links(monkeypatch):
     found, absent = lookup("Panditezzq", handler)
     assert found.exists is True
     assert found.data["created"] == "2022-01-02T00:00:00.000Z"
+    assert found.data["created_exact"] == "2022-01-02T04:34:56+00:00"
     assert found.data["verified_links"] == ["https://example.org/a"]
     assert absent.exists is False
 
@@ -77,5 +78,6 @@ def test_live_mastodon(monkeypatch):
     [known] = lookup("Mastodon")
     assert known.exists is True and known.data.get("created")
     assert "https://joinmastodon.org" in known.data["verified_links"]
+    assert "created_exact" not in known.data  # compte de 2016 : ID séquentiel, pas d'horodatage
     [missing] = lookup("panditezzq70851")
     assert missing.exists is False

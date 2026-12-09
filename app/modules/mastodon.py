@@ -10,6 +10,7 @@ from html.parser import HTMLParser
 import httpx
 
 from app.core.http import PANDITE_UA, get_with_retry
+from app.core.id_dates import mastodon_created_at
 from app.core.inputs import DOMAIN_RE
 from app.core.models import InputType, Query, Result
 from app.core.registry import module
@@ -96,6 +97,10 @@ async def inspect_instance(client: httpx.AsyncClient, host: str, username: str) 
     fields = profile.get("fields")
     data = {"created": profile.get("created_at"), "full_name": profile.get("display_name"),
             "avatar": profile.get("avatar_static"), "verified_links": verified_links(fields) if isinstance(fields, list) else []}
+    # l'API arrondit created_at au jour ; l'ID (snowflake) donne l'heure exacte de création
+    exact = mastodon_created_at(profile.get("id"))
+    if exact and isinstance(data["created"], str) and data["created"].startswith(exact.date().isoformat()):
+        data["created_exact"] = exact.isoformat(timespec="seconds")
     result.data.update({k: v for k, v in data.items() if v is not None})
     return result
 

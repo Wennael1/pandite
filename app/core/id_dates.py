@@ -4,6 +4,7 @@ Formats : https://docs.x.com/fundamentals/x-ids
 https://github.com/twitter-archive/snowflake/blob/snowflake-2010/src/main/scala/com/twitter/service/snowflake/IdWorker.scala
 https://docs.discord.com/developers/reference#snowflakes
 https://docs.github.com/en/rest/users/users#get-a-user-using-their-id
+https://github.com/mastodon/mastodon/blob/main/lib/mastodon/snowflake.rb (horodatage en ms << 16)
 """
 import re
 from datetime import datetime, timedelta, timezone
@@ -15,6 +16,8 @@ from app.core.http import PANDITE_UA, get_with_retry
 UNIX_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 DISCORD_EPOCH_MS = 1420070400000
 X_EPOCH_MS = 1288834974657
+# avant la migration Snowflake de Mastodon, les ID de comptes étaient séquentiels (1, 2, 3…)
+MASTODON_SNOWFLAKE_START = datetime(2016, 3, 1, tzinfo=timezone.utc)
 # https://devcommunity.x.com/t/migration-of-twitter-core-entities-to-64-bit-ids/56881
 X_USER_MIGRATION = datetime(2016, 2, 1, tzinfo=timezone.utc)
 
@@ -42,6 +45,15 @@ def x_created_at(user_id: int | str) -> datetime | None:
     """Date encodée par un ID de compte X postérieur à la migration Snowflake."""
     created = _snowflake_date(user_id, X_EPOCH_MS)
     return created if created is not None and created >= X_USER_MIGRATION else None
+
+
+def mastodon_created_at(account_id: int | str) -> datetime | None:
+    """Heure de création encodée par un ID de compte Mastodon local ; None pour un ID séquentiel ancien."""
+    number = _numeric_id(account_id)
+    if number is None:
+        return None
+    created = UNIX_EPOCH + timedelta(milliseconds=number >> 16)
+    return created if MASTODON_SNOWFLAKE_START <= created <= datetime.now(timezone.utc) else None
 
 
 async def github_created_at(account_id: int | str, client: httpx.AsyncClient) -> datetime | None:

@@ -93,3 +93,11 @@ def test_runner_attaches_creation_dates_without_using_legacy_ids():
 
     assert [r.created_at for r in asyncio.run(go())] == ["2024-01-02", None, "2024-01-02", "2023-02-01"]
     assert hits == ["/user/42"]
+
+
+def test_mastodon_snowflake():
+    number = (int(EXPECTED.timestamp() * 1000) << 16) | 940
+    assert id_dates.mastodon_created_at(str(number)) == EXPECTED
+    # ID séquentiel d'avant la migration Snowflake
+    assert id_dates.mastodon_created_at("13179") is None
+    assert id_dates.mastodon_created_at("abc") is None
