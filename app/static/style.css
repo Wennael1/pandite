@@ -215,29 +215,6 @@ dialog p { line-height: 1.6; margin: 0 0 12px; }
 .terms-check { display: flex; gap: 8px; align-items: flex-start; margin: 16px 0 0; font-size: 14px; cursor: pointer; }
 .terms-check input { margin-top: 4px; }
 
-.mod-group { margin-top: 16px; }
-.mod-group h3 { font-size: 13px; color: var(--text-2); margin: 0 0 8px; }
-.mod-group ul { margin: 0; padding-left: 16px; font-size: 13px; }
-.mod-group li { margin-bottom: 4px; }
-.mod-group li b { font-family: var(--mono); font-weight: 500; }
-.mod-group li.off { color: var(--text-3); }
-
-.history-list { display: flex; flex-direction: column; gap: 8px; max-height: 60vh; overflow-y: auto; }
-.history-row { display: flex; align-items: stretch; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
-.history-row.active { border-color: var(--accent); }
-.history-main { flex: 1; min-width: 0; text-align: left; background: none; border: none; cursor: pointer; padding: 8px 12px;
-  color: var(--text); font: inherit; }
-.history-main:hover { background: var(--raised); }
-.history-head { display: flex; align-items: center; gap: 8px; font-size: 14px; }
-.history-head b { font-family: var(--mono); font-weight: 500; overflow-wrap: anywhere; }
-.history-type { font-size: 12px; color: var(--text-3); }
-.history-badge { font-size: 11px; color: var(--danger); border: 1px solid currentColor; border-radius: 6px; padding: 0 6px; }
-.history-meta { font-size: 12px; color: var(--text-3); margin-top: 2px; }
-.history-rm, .report-row-rm { flex: none; display: flex; align-items: center; justify-content: center; border: none;
-  background: none; color: var(--text-3); cursor: pointer; padding: 0 12px; }
-.history-rm:hover, .report-row-rm:hover { color: var(--danger); background: var(--raised); }
-
-.report-dialog { max-width: 760px; }
 .report-meta { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; margin: 16px 0; }
 .report-meta label, .report-full { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--text-2); }
 .report-full { margin: 12px 0; }
@@ -246,20 +223,6 @@ dialog p { line-height: 1.6; margin: 0 0 12px; }
   background: var(--surface); color: var(--text); font: inherit; font-size: 14px;
 }
 .report-full textarea { height: auto; padding: 8px 12px; resize: vertical; }
-.report-head-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 20px 0 8px; }
-.report-head-row h3 { margin: 0; font-size: 15px; }
-.report-head-actions { display: flex; gap: 8px; }
-.report-rows { display: flex; flex-direction: column; gap: 8px; max-height: 320px; overflow-y: auto; }
-.report-group-label { font-size: 12px; font-weight: 500; color: var(--text-2); margin-top: 8px; }
-.report-group-label:first-child { margin-top: 0; }
-.report-row { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; background: var(--raised); }
-.report-row-head { display: flex; align-items: center; gap: 8px; min-height: 24px; }
-.report-row-head strong { font-size: 14px; font-weight: 500; }
-.report-row-url { flex: 1; min-width: 0; font-size: 12px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.report-row-rm { margin-left: auto; height: 24px; padding: 0 4px; border-radius: 6px; }
-.report-row-ctrls { display: flex; gap: 8px; margin-top: 8px; }
-.report-row-level { flex: none; width: auto; height: 32px; padding: 0 8px; font-size: 13px; }
-.report-row-ev { flex: 1; min-width: 0; height: 32px; font-size: 13px; }
 
 /* ---------- écrans étroits ---------- */
 @media (max-width: 860px) {

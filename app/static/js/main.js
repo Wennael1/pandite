@@ -2,24 +2,10 @@
 // Évènements et démarrage : chargé en dernier, une fois toutes les fonctions définies.
 
 // ---------- évènements ----------
-$("#report-btn").addEventListener("click", openReport);
+// le dossier se consulte et s'édite sur l'écran Rapport (/rapport) ; ici, seulement le compteur
+$("#report-btn").addEventListener("click", () => { location.href = "/rapport"; });
 updateReportBtn(); // dossier gardé dans le navigateur : bouton à jour dès le chargement
-$("#report-close").addEventListener("click", () => $("#report-dialog").close());
-$("#report-preview").addEventListener("click", previewReport);
-$("#report-pdf").addEventListener("click", downloadReport);
-$("#report-md").addEventListener("click", downloadMarkdown);
-$("#report-bundle").addEventListener("click", downloadBundle);
-$("#report-clear").addEventListener("click", () => {
-  if (!report.items.size || confirm("Vider tout le dossier d'enquête (toutes les recherches) ?")) {
-    report.items.clear(); updateReportBtn(); saveReport(); renderReportRows(); renderCards();
-  }
-});
-$("#report-pick-confirmed").addEventListener("click", () => {
-  for (const r of state.shown) if (bucket(r) === "confirmed") addToReport(r);
-  updateReportBtn(); saveReport(); renderReportRows(); renderCards();
-});
 $("#review-save").addEventListener("click", saveReview);
-$("#fr-end").addEventListener("change", showFramingExpiry);
 $("#review-close").addEventListener("click", () => $("#review-dialog").close());
 $("#search-form").addEventListener("submit", search);
 $("#cancel-btn").addEventListener("click", cancelSearch);
@@ -100,53 +86,6 @@ function selectedModules() {
   ).map((m) => m.name);
 }
 
-const INPUT_LABEL = { email: "Email", username: "Pseudo", phone: "Téléphone", ip: "IP", domain: "Domaine", name: "Nom", company: "Entreprise / SIREN", image: "Image" };
-// santé des sources sur 7 jours (/api/health/sites), agrégée par module
-async function moduleHealth() {
-  try {
-    const { sites } = await (await fetch("/api/health/sites")).json();
-    const by = {};
-    for (const s of sites) {
-      const h = (by[s.module] ||= { total: 0, success: 0, unknown: 0, error: 0, lat: 0 });
-      h.total += s.total; h.success += s.success; h.unknown += s.unknown; h.error += s.error;
-      h.lat += (s.avg_latency_ms || 0) * s.total;
-    }
-    return by;
-  } catch { return {}; }
-}
-
-async function showModules() {
-  const health = await moduleHealth();
-  const order = ["email", "username", "phone", "domain", "ip", "name", "company", "image"];
-  const groups = order.map((t) => {
-    const mods = allModules.filter((m) => m.inputs.includes(t));
-    if (!mods.length) return document.createTextNode("");
-    const sec = el("section", "mod-group");
-    sec.append(el("h3", null, `${INPUT_LABEL[t]} (${mods.filter((m) => m.enabled).length} actifs)`));
-    const ul = el("ul");
-    mods.forEach((m) => {
-      const li = el("li", m.enabled ? "" : "off");
-      li.append(el("b", null, m.name), el("span", null, ` — ${m.description || ""}`));
-      if (!m.enabled) li.append(el("span", "tag", " désactivé par défaut"));
-      const h = health[m.name];
-      if (h && h.total) {
-        const rate = Math.round((100 * h.success) / h.total);
-        const tag = el("span", `tag health ${rate >= 80 ? "ok" : rate >= 50 ? "warn" : "bad"}`,
-          ` ${rate} % de réponses nettes · ${Math.round(h.lat / h.total)} ms`);
-        tag.title = `7 derniers jours : ${h.success} nettes, ${h.unknown} inconnues, ${h.error} erreurs sur ${h.total}`;
-        li.append(tag);
-      }
-      ul.append(li);
-    });
-    sec.append(ul);
-    return sec;
-  });
-  $("#modules-list").replaceChildren(...groups);
-  $("#modules-dialog").showModal();
-}
-$("#module-count").addEventListener("click", showModules);
-$("#modules-close").addEventListener("click", () => $("#modules-dialog").close());
-
 // nombre de modules actifs par type, affiché dans les choix de type
 function showTypeCounts(mods) {
   for (const b of document.querySelectorAll(".type[data-type]")) {
@@ -161,7 +100,7 @@ function showTypeCounts(mods) {
   }
 }
 
-const modulesLoaded = fetch("/api/modules").then((r) => r.json()).then((mods) => {
+fetch("/api/modules").then((r) => r.json()).then((mods) => {
   allModules = mods;
   $("#web-fingerprint").disabled = !mods.some((m) => m.name === "web_fingerprint");
   updateModuleCount();
@@ -182,54 +121,8 @@ document.addEventListener("keydown", (e) => {
 
 refreshDetected();
 
-// conditions d'utilisation : accord obligatoire avant la première recherche (vérifié aussi par le serveur)
-let markTermsAccepted;
-const termsAccepted = new Promise((resolve) => { markTermsAccepted = resolve; });
-function showTerms() {
-  const d = $("#terms-dialog");
-  if (!d.open) d.showModal();
-}
-$("#terms-dialog").addEventListener("cancel", (e) => e.preventDefault()); // Échap ne contourne pas l'accord
-$("#terms-check").addEventListener("change", (e) => { $("#terms-accept").disabled = !e.target.checked; });
-$("#terms-accept").addEventListener("click", async () => {
-  $("#terms-accept").disabled = true;
-  try {
-    const r = await fetch("/api/terms", { method: "POST" });
-    if (!r.ok) throw new Error();
-    $("#terms-error").hidden = true;
-    markTermsAccepted();
-    $("#terms-dialog").close();
-    $("#error").hidden = true;
-    $("#q").focus();
-  } catch {
-    $("#terms-accept").disabled = false;
-    $("#terms-error").textContent = "L'accord n'a pas pu être enregistré (serveur injoignable ?). Réessayez.";
-    $("#terms-error").hidden = false;
-  }
-});
-fetch("/api/terms").then((r) => r.json()).then((t) => {
-  if (t.history_days) $("#terms-days").textContent = t.history_days;
-  if (t.accepted) markTermsAccepted();
-  else showTerms();
-}).catch(() => {});
-
-// historique des recherches
-// menu commun (shell.js) : /#historique, /#rapport et /#modules ouvrent les fenêtres correspondantes
-function openHistory() { renderHistory(); loadCompareChoices(); $("#history-dialog").showModal(); }
-$("#compare-go").addEventListener("click", runCompare);
-const ROUTES = { "#historique": openHistory, "#rapport": openReport, "#modules": () => modulesLoaded.finally(showModules) };
-function route() {
-  const open = ROUTES[location.hash];
-  if (!open) return;
-  document.querySelectorAll("dialog[open]").forEach((d) => d.close());
-  open();
-}
-window.addEventListener("hashchange", route);
-// fermer la fenêtre efface l'ancre : un nouveau clic sur le menu la rouvre
-for (const id of ["#history-dialog", "#report-dialog", "#modules-dialog"])
-  $(id).addEventListener("close", () => { if (ROUTES[location.hash]) history.replaceState(null, "", location.pathname + location.search); });
-route();
-$("#history-close").addEventListener("click", () => $("#history-dialog").close());
+// conditions d'utilisation : voir terms.js (commun aux écrans Enquête, Historique, Rapport)
+termsAccepted.then(() => { $("#error").hidden = true; });
 
 // lien direct : /?q=...&type=email
 const params = new URLSearchParams(location.search);
@@ -237,7 +130,7 @@ termsAccepted.then(async () => {
   await Promise.all([loadReviews(), loadDossier(), loadCaptures()]); // relectures, notes et captures (serveur)
   // Restaurer la dernière recherche seulement après l'accord, car elle peut afficher des images externes.
   loadHistory(!params.get("q"));
-  if (!state.history.length || params.get("q")) $("#q").focus();
+  if (!state.activeId || params.get("q")) $("#q").focus();
   if (params.get("q")) {
     $("#q").value = params.get("q");
     const t = params.get("type");

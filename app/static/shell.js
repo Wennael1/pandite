@@ -1,13 +1,22 @@
 (() => {
+  // anciennes adresses (fenêtres de l'écran Enquête) : redirigées vers les écrans qui les remplacent
+  const OLD_ANCHORS = { "#historique": "/historique", "#rapport": "/rapport", "#modules": "/modules" };
+  const redirectOldAnchor = () => {
+    if (location.pathname !== "/" || !OLD_ANCHORS[location.hash]) return false;
+    location.replace(OLD_ANCHORS[location.hash]);
+    return true;
+  };
+  if (redirectOldAnchor()) return;
+  window.addEventListener("hashchange", redirectOldAnchor); // ancre tapée sur l'écran Enquête déjà ouvert
   const links = [
     ["Enquête", "/", "search", true],
-    ["Historique", "/#historique", "history", true],
-    ["Rapport", "/#rapport", "report", true],
+    ["Historique", "/historique", "history", true],
+    ["Rapport", "/rapport", "report", true],
     ["Dorks", "/dorks", "code", true],
     ["Outils", "/outils", "tools", true],
     ["Personas", "/personas", "people"],
     ["Image", "/image", "image"],
-    ["Modules", "/#modules", "modules"],
+    ["Modules", "/modules", "modules"],
     ["Mes comptes", "/comptes", "user"],
   ];
   const paths = {
@@ -25,7 +34,8 @@
     more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
   };
   const icon = (name, size = 18) => `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name]}</svg>`;
-  const link = ([label, href, name, primary]) => `<a class="shell-link" href="${href}"${primary ? " data-primary" : ""}>${icon(name)}<span>${label}</span></a>`;
+  const badge = (href) => href === "/rapport" ? ' <span class="shell-count" id="shell-report-count" hidden></span>' : "";
+  const link = ([label, href, name, primary]) => `<a class="shell-link" href="${href}"${primary ? " data-primary" : ""}>${icon(name)}<span>${label}${badge(href)}</span></a>`;
   const skip = document.createElement("a");
   skip.className = "skip-link";
   skip.href = "#contenu";
@@ -71,17 +81,26 @@
 
   function markCurrent() {
     const current = nav.querySelectorAll("a.shell-link");
-    const path = location.pathname + location.hash;
-    const active = [...current].find((item) => item.getAttribute("href") === path ||
-      (location.pathname !== "/" && item.getAttribute("href") === location.pathname))
-      || (location.pathname === "/" ? current[0] : null);
+    const active = [...current].find((item) => item.getAttribute("href") === location.pathname) || null;
     for (const item of current) {
-      if (item === active) item.setAttribute("aria-current", item.hash ? "location" : "page");
+      if (item === active) item.setAttribute("aria-current", "page");
       else item.removeAttribute("aria-current");
     }
-    if (extra.contains(active)) more.setAttribute("aria-current", "location");
+    if (extra.contains(active)) more.setAttribute("aria-current", "page");
     else more.removeAttribute("aria-current");
   }
-  window.addEventListener("hashchange", markCurrent);
   markCurrent();
+
+  // nombre d'éléments du dossier d'enquête (gardé dans ce navigateur), à côté de « Rapport »
+  function showReportCount() {
+    const out = nav.querySelector("#shell-report-count");
+    let n = 0;
+    try { n = JSON.parse(localStorage.getItem("pandite-report-items") || "[]").length; } catch {}
+    out.textContent = n;
+    out.hidden = !n;
+    out.setAttribute("aria-label", `${n} élément${n > 1 ? "s" : ""} dans le dossier`);
+  }
+  showReportCount();
+  window.addEventListener("storage", (e) => { if (e.key === "pandite-report-items") showReportCount(); });
+  window.addEventListener("pandite:dossier", showReportCount);
 })();

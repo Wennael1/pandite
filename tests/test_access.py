@@ -65,7 +65,7 @@ def test_no_password_by_default_and_first_setup(client):
 
 
 def test_protected_pages_redirect_and_apis_return_json(protected):
-    for path in ("/", "/image", "/comptes", "/docs", "/static/index.html"):
+    for path in ("/", "/image", "/comptes", "/historique", "/rapport", "/modules", "/docs", "/static/index.html"):
         response = protected.get(path, follow_redirects=False)
         assert response.status_code == 303
         assert response.headers["location"] == "/connexion"

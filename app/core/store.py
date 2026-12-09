@@ -95,9 +95,10 @@ def _connect() -> sqlite3.Connection:
                         con.execute("DROP TABLE cache")
                     con.execute(CACHE_SCHEMA)
                     history = {c[1] for c in con.execute("PRAGMA table_info(history)").fetchall()}
-                    for column in ("audit_json", "observations_json"):
+                    for column, kind in (("audit_json", "TEXT"), ("observations_json", "TEXT"),
+                                         ("cancelled", "INTEGER NOT NULL DEFAULT 0")):
                         if column not in history:
-                            con.execute(f"ALTER TABLE history ADD COLUMN {column} TEXT")
+                            con.execute(f"ALTER TABLE history ADD COLUMN {column} {kind}")
                 _initialised.add(DB_PATH)
     return sqlite3.connect(DB_PATH, timeout=10)
 
@@ -241,19 +242,21 @@ async def site_health() -> list[dict]:
 
 # --- historique ---
 def _history_add(sid: str, query: str, type_: str, started_at: float, duration: float, summary: dict,
-                 audit: list | None, observations: list | None) -> int:
+                 audit: list | None, observations: list | None, cancelled: bool = False) -> int:
     with _connect() as con:
         cur = con.execute("INSERT INTO history (sid, query, type, started_at, duration, summary_json, audit_json, "
-                          "observations_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                          "observations_json, cancelled) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                           (sid, query, type_, started_at, duration, json.dumps(summary),
-                           json.dumps(audit or []), json.dumps(observations or [])))
+                           json.dumps(audit or []), json.dumps(observations or []), int(cancelled)))
         con.execute("DELETE FROM history WHERE started_at < ?", (time.time() - HISTORY_DAYS * 86400,))
         return cur.lastrowid
 
 
 async def history_add(sid: str, query: str, type_: str, started_at: float, duration: float, summary: dict,
-                      audit: list | None = None, observations: list | None = None) -> int:
-    return await _write(_history_add, sid, query, type_, started_at, duration, summary, audit, observations)
+                      audit: list | None = None, observations: list | None = None, cancelled: bool = False) -> int:
+    """Range une recherche ; `cancelled` : arrêtée avant la fin (résultats partiels, comptes non confirmés)."""
+    return await _write(_history_add, sid, query, type_, started_at, duration, summary, audit, observations,
+                        cancelled)
 
 
 def _history_get(sid: str, id_: int) -> dict | None:
@@ -274,14 +277,24 @@ async def history_get(sid: str, id_: int) -> dict | None:
 
 def _history_list(sid: str, limit: int) -> list[dict]:
     with _connect() as con:
-        rows = con.execute("SELECT id, query, type, started_at, duration, summary_json FROM history "
+        rows = con.execute("SELECT id, query, type, started_at, duration, summary_json, cancelled FROM history "
                            "WHERE sid=? ORDER BY id DESC LIMIT ?", (sid, limit)).fetchall()
     return [{"id": r[0], "query": r[1], "type": r[2], "started_at": r[3], "duration": r[4],
-             "summary": json.loads(r[5] or "{}")} for r in rows]
+             "summary": json.loads(r[5] or "{}"), "cancelled": bool(r[6])} for r in rows]
 
 
 async def history_list(sid: str, limit: int = 50) -> list[dict]:
     return await run(_history_list, sid, limit)
+
+
+def _history_delete(sid: str, id_: int) -> bool:
+    with _connect() as con:
+        return con.execute("DELETE FROM history WHERE sid=? AND id=?", (sid, id_)).rowcount > 0
+
+
+async def history_delete(sid: str, id_: int) -> bool:
+    """Supprime une recherche de CE visiteur (et son journal) ; False si elle n'est pas à lui."""
+    return await _write(_history_delete, sid, id_)
 
 
 # --- relecture et dossier (preuve) ---

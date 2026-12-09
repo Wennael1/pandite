@@ -48,6 +48,8 @@ async function search(ev, pivot = null) {
   });
   updateReportBtn(); // le dossier d'enquête est conservé entre les recherches
   clearInterval(state.timer);
+  state.activeId = "";
+  try { localStorage.removeItem("pandite-active"); } catch {}
 
   let res;
   try {
@@ -118,15 +120,20 @@ function newAnalysis() {
   $("#go").disabled = false;
   $("#cancel-btn").hidden = true;
   selectType(""); // revient sur « Auto » (réinitialise aussi l'image et le détecteur)
-  state.history = [];
+  // les recherches gardées restent rouvrables depuis l'écran Historique ; aucune n'est plus affichée ici
   state.activeId = "";
-  try { localStorage.removeItem("pandite-history"); localStorage.removeItem("pandite-active"); } catch {}
-  updateHistoryBtn();
+  try { localStorage.removeItem("pandite-active"); } catch {}
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
-// ---------- historique des recherches (persisté, survit au rafraîchissement) ----------
-function searchId() { return `${state.query.type || "auto"}:${state.query.value}`; }
+// ---------- recherches gardées dans ce navigateur (pour « Rouvrir » sans relancer) ----------
+// La liste qui fait foi est celle du serveur (GET /api/history, écran Historique) : elle donne la date, la cible,
+// les compteurs, la durée et l'état annulé, mais pas les résultats complets. Ceux-ci restent ici, dans
+// localStorage, rattachés à la recherche du serveur par son id (historyId).
+const SNAPSHOTS_KEPT = 20;
+function searchId() {
+  return state.historyId ? `h${state.historyId}` : `${state.query.type || "auto"}:${state.query.value}:${Date.now()}`;
+}
 
 function snapshot() {
   return {
@@ -138,17 +145,16 @@ function snapshot() {
   };
 }
 
-// enregistre la recherche terminée en tête d'historique (sans doublon) + la marque active
+// enregistre la recherche terminée en tête (sans doublon) + la marque active
 function pushHistory() {
   if (!state.query) return;
   const snap = snapshot();
   state.activeId = snap.id;
-  state.history = [snap, ...state.history.filter((h) => h.id !== snap.id)];
+  state.history = [snap, ...state.history.filter((h) => h.id !== snap.id)].slice(0, SNAPSHOTS_KEPT);
   saveHistory();
-  updateHistoryBtn();
 }
 
-// persiste l'historique ; en cas de quota dépassé, réduit jusqu'à ce que ça passe
+// persiste les recherches ; en cas de quota dépassé, réduit jusqu'à ce que ça passe
 function saveHistory() {
   for (let keep = state.history.length; keep >= 0; keep--) {
     try {
@@ -160,15 +166,35 @@ function saveHistory() {
   }
 }
 
-function loadHistory(restore = true) {
+function readSnapshots() {
   try {
-    state.history = JSON.parse(localStorage.getItem("pandite-history") || "[]");
-    state.activeId = localStorage.getItem("pandite-active") || "";
-  } catch { state.history = []; }
-  updateHistoryBtn();
-  if (restore && state.history.length) {
-    restoreSnapshot(state.history.find((h) => h.id === state.activeId) || state.history[0]);
-  }
+    return { list: JSON.parse(localStorage.getItem("pandite-history") || "[]"),
+      active: localStorage.getItem("pandite-active") || "" };
+  } catch { return { list: [], active: "" }; }
+}
+
+// recherche active (celle affichée sur l'écran Enquête), ou null
+function activeSnapshot() {
+  const { list, active } = readSnapshots();
+  return (active && list.find((h) => h.id === active)) || null;
+}
+
+// recherche gardée ici qui correspond à une ligne de l'historique du serveur : même id, sinon (recherche
+// annulée, sans id) même cible terminée à deux minutes près
+function snapshotFor(row, list) {
+  const byId = list.find((h) => h.historyId === row.id);
+  if (byId) return byId;
+  const end = (row.started_at + (row.duration || 0)) * 1000;
+  return list.find((h) => !h.historyId && h.value === row.query && (h.type || "") === row.type
+    && Math.abs(new Date(h.at).getTime() - end) < 120000) || null;
+}
+
+function loadHistory(restore = true) {
+  const { list, active } = readSnapshots();
+  state.history = list;
+  state.activeId = active;
+  const snap = restore && active && list.find((h) => h.id === active);
+  if (snap) restoreSnapshot(snap);
 }
 
 // réaffiche une recherche enregistrée sans relancer les modules
@@ -183,6 +209,8 @@ function restoreSnapshot(snap) {
     text: "", elapsedFinal: snap.elapsed, activeId: snap.id, historyId: snap.historyId || null,
   });
   $("#q").value = snap.query?.value || "";
+  $("#r-query").textContent = (snap.query?.value || "") + (snap.query?.keyword ? ` + ${snap.query.keyword}` : "");
+  $("#r-type").textContent = `${TYPE_LABEL[snap.query?.type] || ""} · ${(snap.modules || []).length} module(s)`;
   $("#filter").value = "";
   $("#results").hidden = false;
   $("#img-result").hidden = true;
@@ -195,96 +223,6 @@ function restoreSnapshot(snap) {
   try { localStorage.setItem("pandite-active", state.activeId); } catch {}
   renderTime();
   render();
-  updateHistoryBtn();
-}
-
-function updateHistoryBtn() {
-  const n = state.history.length;
-  const c = $("#history-count");
-  if (c) c.textContent = n;
-  const btn = $("#history-btn");
-  if (btn) btn.disabled = n === 0;
-}
-
-function renderHistory() {
-  const box = $("#history-list");
-  if (!state.history.length) {
-    box.replaceChildren(el("p", "muted", "Aucune recherche dans cette analyse."));
-    return;
-  }
-  box.replaceChildren(...state.history.map((h) => {
-    const row = el("div", "history-row" + (h.id === state.activeId ? " active" : ""));
-    const main = el("button", "history-main");
-    main.type = "button";
-    const head = el("div", "history-head");
-    head.append(el("span", "history-type", TYPE_LABEL[h.type] || h.type || "Auto"));
-    head.append(el("b", null, h.value));
-    if (h.cancelled || h.interrupted) head.append(el("span", "history-badge", h.cancelled ? "annulée" : "interrompue"));
-    const meta = el("div", "history-meta");
-    const c = h.counts || {};
-    const when = new Date(h.at).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" });
-    meta.textContent = `${c.confirmed || 0} confirmés · ${c.possible || 0} possibles · ${when}`;
-    main.append(head, meta);
-    main.addEventListener("click", () => { restoreSnapshot(h); $("#history-dialog").close(); });
-    const rm = el("button", "history-rm");
-    rm.innerHTML = ICON_X;
-    rm.type = "button"; rm.title = "Retirer de l'historique"; rm.setAttribute("aria-label", rm.title);
-    rm.addEventListener("click", (e) => {
-      e.stopPropagation();
-      state.history = state.history.filter((x) => x.id !== h.id);
-      saveHistory(); updateHistoryBtn(); renderHistory();
-    });
-    row.append(main, rm);
-    return row;
-  }));
-}
-
-// ---------- comparaison de deux recherches (historique du serveur) ----------
-const COMPARE_GROUPS = [
-  ["appeared", "Apparus"], ["disappeared", "Disparus (absence constatée)"], ["changed", "Changés"],
-  ["unreachable", "Sans réponse cette fois (rien n'est conclu)"], ["not_rerun", "Non relancés"],
-];
-async function loadCompareChoices() {
-  let rows = [];
-  try { rows = await (await fetch("/api/history")).json(); } catch {}
-  const label = (h) => `${TYPE_LABEL[h.type] || h.type} · ${h.query} · ${new Date(h.started_at * 1000).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })}`;
-  for (const [id, pick] of [["#compare-old", 1], ["#compare-new", 0]]) {
-    const sel = $(id);
-    sel.replaceChildren(...rows.map((h) => { const o = el("option", null, label(h)); o.value = h.id; return o; }));
-    if (rows[pick]) sel.value = rows[pick].id;
-  }
-  $("#compare-go").disabled = rows.length < 2;
-  if (rows.length < 2) $("#compare-out").replaceChildren(el("p", "muted", "Il faut au moins deux recherches dans l'historique du serveur."));
-}
-async function runCompare() {
-  const out = $("#compare-out");
-  const p = new URLSearchParams({ old: $("#compare-old").value, new: $("#compare-new").value });
-  out.replaceChildren(el("p", "muted", "Comparaison…"));
-  let d;
-  try {
-    const r = await fetch(`/api/history/compare?${p}`);
-    d = await r.json();
-    if (!r.ok) throw new Error(typeof d.detail === "string" ? d.detail : `erreur ${r.status}`);
-  } catch (e) { out.replaceChildren(el("p", "error", `Comparaison impossible : ${e.message}`)); return; }
-  const parts = [el("p", "muted", `${d.unchanged} inchangé(s).`)];
-  for (const [k, title] of COMPARE_GROUPS) {
-    if (!d[k].length) continue;
-    parts.push(el("h3", null, `${title} (${d[k].length})`));
-    const ul = el("ul");
-    for (const o of d[k]) {
-      const li = el("li");
-      li.append(el("b", null, o.platform));
-      if (o.url && safeUrl(o.url)) li.append(" ", valueNode(o.url));
-      if (o.cause) li.append(el("span", "muted", ` · ${CAUSE_LABEL[o.cause] || o.cause}`));
-      for (const c of o.changes || []) {
-        const short = (v) => v == null ? "—" : String(v).length > 40 ? String(v).slice(0, 12) + "…" : String(v);
-        li.append(el("span", "muted", ` · ${c.field} : ${short(c.before)} → ${short(c.after)}`));
-      }
-      ul.append(li);
-    }
-    parts.push(ul);
-  }
-  out.replaceChildren(...parts);
 }
 
 // lit un flux NDJSON ligne par ligne et appelle onMsg(objet) pour chacune
@@ -324,7 +262,9 @@ async function readStream(res, onMsg) {
 function updateModuleCount() {
   if (!allModules.length) return;
   const n = allModules.filter((m) => m.enabled).length;
-  $("#module-count").textContent = `${n} module${n > 1 ? "s" : ""} actif${n > 1 ? "s" : ""}`;
+  const link = $("#module-count"); // lien vers l'écran Modules
+  link.textContent = `${n} module${n > 1 ? "s" : ""} actif${n > 1 ? "s" : ""}`;
+  link.hidden = false;
 }
 
 function handle(msg) {
@@ -392,5 +332,6 @@ function finish() {
 function fail(msg) {
   $("#error").textContent = msg;
   $("#error").hidden = false;
-  $("#go").disabled = false;
+  const go = $("#go"); // absent hors de l'écran Enquête
+  if (go) go.disabled = false;
 }

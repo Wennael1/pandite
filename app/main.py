@@ -9,10 +9,12 @@ from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import aclosing, asynccontextmanager
 from pathlib import Path
+from typing import Annotated
 
 import httpx
 from anyio import CancelScope
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import Path as PathParam, Query as QueryParam
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -192,6 +194,21 @@ async def personas_page():
     return FileResponse(STATIC / "personas.html")
 
 
+@app.get("/historique", include_in_schema=False)
+async def history_page():
+    return FileResponse(STATIC / "historique.html")
+
+
+@app.get("/rapport", include_in_schema=False)
+async def report_page():
+    return FileResponse(STATIC / "rapport.html")
+
+
+@app.get("/modules", include_in_schema=False)
+async def modules_page():
+    return FileResponse(STATIC / "modules.html")
+
+
 @app.get("/api/tools")
 async def tools_catalog(request: Request):
     return request.app.state.tools
@@ -222,17 +239,26 @@ async def detect(q: str, type: InputType | None = None):
     return {"type": query.type, "value": query.value, "keyword": query.keyword}
 
 
+def _account_need(m) -> dict | None:
+    """Compte ou clé du visiteur dont le module se sert (page Modules : lien vers « Mes comptes »)."""
+    if not m.account:
+        return None
+    label = "Compte Google" if m.account == "google" else KEYS.get(m.account, (m.account,))[0]
+    return {"name": m.account, "label": label, "required": not m.account_optional}
+
+
 @app.get("/api/modules")
 async def list_modules():
     return [
         {"name": m.name, "inputs": sorted(i.value for i in m.inputs), "enabled": m.enabled,
          "timeout": m.timeout, "description": m.description,
-         "category": "link" if m.name in LINK_MODULES else "info" if m.name in INFO_MODULES else "account"}
+         "category": "link" if m.name in LINK_MODULES else "info" if m.name in INFO_MODULES else "account",
+         "account": _account_need(m)}
         for m in discover().values()
     ] + [
         # analyse d'image : traitement à part (POST /api/image), listé ici pour que l'interface l'affiche
         {"name": name, "inputs": ["image"], "enabled": True, "timeout": 30, "description": desc,
-         "category": "info"}
+         "category": "info", "account": None}
         for name, desc in imint.COMPONENTS
     ]
 
@@ -302,29 +328,27 @@ async def search_stream(req: SearchRequest, request: Request):
 
     async def gen():
         set_current(session)  # le générateur tourne hors du contexte de la requête
-        yield json.dumps({"type": "start", "query": query.model_dump(mode="json"),
-                          "modules": [s.name for s in specs]}) + "\n"
         loop = asyncio.get_running_loop()
         t0, started = loop.time(), time.time()
         summary: dict[str, int] = {}
         journal: list[dict] = []
         audit.search_log.set(journal)  # chaque exécution de module y ajoute son entrée (runner.py)
         collected: list[Result] = []
-        events = investigate(query, specs, app.state.client, only, hypothesis=req.hypothesis, record_health=True)
-        async with aclosing(events):
-            async for ev in events:
-                if ev.kind == "confirm":
-                    _count_levels(summary, ev.payload["confirmations"])
-                    collected.extend(ev.payload["late_results"])
-                    _apply_confirmations(collected, ev.payload["confirmations"])
-                    ev.payload["late_results"] = [r.model_dump(mode="json") for r in ev.payload["late_results"]]
-                if ev.kind == "module":
-                    collected.extend(ev.payload["results"])
-                    yield json.dumps({"type": "module", "module": ev.payload["module"],
-                                      "elapsed": round(loop.time() - t0, 2),
-                                      "results": [r.model_dump(mode="json") for r in ev.payload["results"]]}) + "\n"
-                else:
-                    yield json.dumps({"type": ev.kind, **ev.payload}) + "\n"
+        finished = False
+        try:
+            yield json.dumps({"type": "start", "query": query.model_dump(mode="json"),
+                              "modules": [s.name for s in specs]}) + "\n"
+            async with aclosing(_stream_events(query, specs, only, req.hypothesis, loop, t0, summary, collected)) as lines:
+                async for line in lines:
+                    yield line
+            finished = True
+        finally:
+            if not finished:
+                # Recherche annulée (navigateur fermé, bouton Annuler) : rangée quand même, marquée « annulée ».
+                with CancelScope(shield=True):
+                    await store.history_add(session.sid, query.value, query.type.value, started,
+                                            round(loop.time() - t0, 2), summary, journal, observe(collected),
+                                            cancelled=True)
         elapsed = round(loop.time() - t0, 2)
         history_id = await store.history_add(session.sid, query.value, query.type.value, started, elapsed, summary,
                                              journal, observe(collected))
@@ -333,15 +357,42 @@ async def search_stream(req: SearchRequest, request: Request):
     return SearchStream(gen(), media_type="application/x-ndjson")
 
 
+async def _stream_events(query, specs, only, hypothesis, loop, t0, summary, collected):
+    """Lignes NDJSON `module`, `pivots` et `confirm` d'une enquête (voir search_stream)."""
+    events = investigate(query, specs, app.state.client, only, hypothesis=hypothesis, record_health=True)
+    async with aclosing(events):
+        async for ev in events:
+            if ev.kind == "confirm":
+                _count_levels(summary, ev.payload["confirmations"])
+                collected.extend(ev.payload["late_results"])
+                _apply_confirmations(collected, ev.payload["confirmations"])
+                ev.payload["late_results"] = [r.model_dump(mode="json") for r in ev.payload["late_results"]]
+            if ev.kind == "module":
+                collected.extend(ev.payload["results"])
+                yield json.dumps({"type": "module", "module": ev.payload["module"],
+                                  "elapsed": round(loop.time() - t0, 2),
+                                  "results": [r.model_dump(mode="json") for r in ev.payload["results"]]}) + "\n"
+            else:
+                yield json.dumps({"type": ev.kind, **ev.payload}) + "\n"
+
+
 @app.get("/api/health/sites")
 async def health_sites():
     return {"days": store.SITE_HEALTH_DAYS, "sites": await store.site_health()}
 
 
 @app.get("/api/history")
-async def history(request: Request):
-    """Recherches passées de CE navigateur seulement."""
-    return await store.history_list(request.state.session.sid)
+async def history(request: Request, limit: Annotated[int, QueryParam(ge=1, le=500)] = 50):
+    """Recherches passées de CE navigateur seulement (les plus récentes d'abord)."""
+    return await store.history_list(request.state.session.sid, limit)
+
+
+@app.delete("/api/history/{history_id}", status_code=204)
+async def history_delete(history_id: Annotated[int, PathParam(ge=1, le=2**63 - 1)], request: Request):
+    """Supprime une recherche de l'historique de CE navigateur (et son journal d'audit)."""
+    if not await store.history_delete(request.state.session.sid, history_id):
+        raise HTTPException(status_code=404, detail="recherche introuvable")
+    return Response(status_code=204)
 
 
 class ReportPdfRequest(BaseModel):

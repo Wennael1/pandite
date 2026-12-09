@@ -37,7 +37,9 @@ const state = {
 
 // dossier d'enquête : éléments cochés accumulés à travers TOUTES les recherches
 // (pseudo, email, téléphone, domaine, nom, image) pour un rapport corrélé.
-// Chaque entrée : clé -> { result, query:{value,type} }. Persisté dans ce navigateur.
+// Chaque entrée : clé -> { result, query:{value,type}, at, history_id, level?, evidence? } ; level et evidence :
+// saisis par l'analyste sur l'écran Rapport (absents = valeurs par défaut). L'ordre de la Map est celui du
+// rapport. Persisté dans ce navigateur.
 const report = { items: new Map() };
 function reportKey(r) {
   if (r.data?._group) return "id:" + r.data._group;
@@ -47,6 +49,7 @@ function saveReport() {
   try {
     const arr = [...report.items.entries()].map(([k, v]) => [k, v]);
     localStorage.setItem("pandite-report-items", JSON.stringify(arr));
+    window.dispatchEvent(new Event("pandite:dossier")); // compteur du menu (shell.js)
   } catch {}
 }
 (function loadReport() {
