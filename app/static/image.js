@@ -115,6 +115,34 @@ window.imint = (() => {
     return m ? `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}` : "";
   }
 
+  // champs lieu + heure préremplis depuis l'analyse ; onSubmit(body) reçoit {lat, lon, when, offset}
+  function momentForm(d, label, onSubmit) {
+    const cap = d.capture || {};
+    let whenValue = exifToLocal(cap.local), offValue = cap.offset || "";
+    if (!cap.offset && cap.utc) { whenValue = exifToLocal(cap.utc); offValue = "+00:00"; }
+    const form = el("form", "img-actions");
+    const [l1, lat] = input("Latitude", { type: "number", step: "any", min: -90, max: 90, required: true, value: d.gps?.lat ?? "" });
+    const [l2, lon] = input("Longitude", { type: "number", step: "any", min: -180, max: 180, required: true, value: d.gps?.lon ?? "" });
+    const [l3, when] = input("Date et heure locales", { type: "datetime-local", required: true, value: whenValue });
+    const [l4, off] = input("Décalage UTC", { type: "text", placeholder: "+02:00", pattern: "[+\\-]\\d{2}:\\d{2}", required: true,
+      value: offValue, size: 6 });
+    const go = el("button", "btn", label);
+    go.type = "submit";
+    const err = el("p", "error");
+    err.hidden = true;
+    form.append(l1, l2, l3, l4, go);
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      err.hidden = true;
+      go.disabled = true;
+      try {
+        await onSubmit({ lat: +lat.value, lon: +lon.value, when: when.value, offset: off.value.trim() });
+      } catch (ex) { err.textContent = ex.message; err.hidden = false; }
+      finally { go.disabled = false; }
+    });
+    return { form, err };
+  }
+
   function sunFacts(s) {
     const dl = el("dl", "facts");
     fact(dl, "Instant (UTC)", s.utc);
@@ -149,24 +177,9 @@ window.imint = (() => {
     if (d.sun) out.append(sunFacts(d.sun), sunCourse(d.sun));
     else sec.append(el("p", null, d.gps ? "Heure UTC inconnue (pas de fuseau ni d'heure GPS) : saisissez une hypothèse ci-dessous."
       : "Pas de position GPS : saisissez un lieu et une heure supposés pour comparer avec les ombres de la photo."));
-    const form = el("form", "img-actions");
-    const [l1, lat] = input("Latitude", { type: "number", step: "any", min: -90, max: 90, required: true, value: d.gps?.lat ?? "" });
-    const [l2, lon] = input("Longitude", { type: "number", step: "any", min: -180, max: 180, required: true, value: d.gps?.lon ?? "" });
-    const [l3, when] = input("Date et heure locales", { type: "datetime-local", required: true, value: exifToLocal(cap.local) });
-    const [l4, off] = input("Décalage UTC", { type: "text", placeholder: "+02:00", pattern: "[+\\-]\\d{2}:\\d{2}", required: true,
-      value: cap.offset || "", size: 6 });
-    const go = el("button", "btn", "Calculer");
-    go.type = "submit";
-    const err = el("p", "error");
-    err.hidden = true;
-    form.append(l1, l2, l3, l4, go);
-    form.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      err.hidden = true;
-      try {
-        const s = await postJSON("/api/image/sun", { lat: +lat.value, lon: +lon.value, when: when.value, offset: off.value.trim() });
-        out.replaceChildren(sunFacts(s), sunCourse(s));
-      } catch (ex) { err.textContent = ex.message; err.hidden = false; }
+    const { form, err } = momentForm(d, "Calculer", async (body) => {
+      const s = await postJSON("/api/image/sun", body);
+      out.replaceChildren(sunFacts(s), sunCourse(s));
     });
     sec.append(out, form, err, hint(d.sun?.note || "Calcul astronomique local (aucune requête) : un indice à comparer avec les ombres, pas une preuve de l'heure."));
   }
@@ -215,6 +228,30 @@ window.imint = (() => {
       fact(dl, "Correspond", t.differs ? "non (à examiner)" : "oui");
       sec.append(img, dl, hint(t.note));
     }
+  }
+
+  // météo historique Open-Meteo : requête externe seulement sur clic
+  function renderWeather(d) {
+    const sec = section("Météo historique au lieu et à l'heure de la photo");
+    sec.append(el("p", null, "Sur demande uniquement : les coordonnées et la date (jamais l'image) sont envoyées à Open-Meteo."));
+    const out = el("div");
+    const { form, err } = momentForm(d, "Obtenir la météo", async (body) => {
+      const w = await postJSON("/api/image/weather", body);
+      if (w.error) throw new Error(w.error);
+      const dl = el("dl", "facts");
+      fact(dl, "Heure retenue (UTC)", w.hour_utc);
+      fact(dl, "Temps", w.weather);
+      fact(dl, "Température", w.temperature_c != null ? `${w.temperature_c} °C` : null);
+      fact(dl, "Nuages", w.cloud_cover_pct != null ? `${w.cloud_cover_pct} %` : null);
+      fact(dl, "Précipitations", w.precipitation_mm != null ? `${w.precipitation_mm} mm${w.snowfall_cm ? ` (neige ${w.snowfall_cm} cm)` : ""}` : null);
+      fact(dl, "Humidité", w.humidity_pct != null ? `${w.humidity_pct} %` : null);
+      fact(dl, "Vent", w.wind_kmh != null ? `${w.wind_kmh} km/h${w.wind_direction_deg != null ? `, venant de ${w.wind_direction_deg}°` : ""}` : null);
+      const day = w.day_utc || {};
+      fact(dl, `Journée UTC du ${day.date}`, day.tmin_c != null ? `${day.tmin_c} à ${day.tmax_c} °C · ${day.precipitation_mm} mm` : null);
+      fact(dl, "Point de grille", w.grid ? `${w.grid.lat}, ${w.grid.lon} · ${w.grid.elevation_m} m` : null);
+      out.replaceChildren(dl, hint(w.note));
+    });
+    sec.append(form, err, out);
   }
 
   // envoie un fichier OU une adresse d'image ; renvoie le JSON d'analyse (ou lève une erreur lisible)
@@ -266,6 +303,7 @@ window.imint = (() => {
     if (extra) {
       extra.replaceChildren();
       renderSun(d);
+      renderWeather(d);
       renderMeta(d.meta);
       renderForensics(d.forensics);
     }

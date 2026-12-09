@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 from app.auth_routes import router as auth_router
 from app.dork_routes import router as dork_router
 from app.persona_routes import router as persona_router
-from app.core import access, auth, config, ghunt, imint, report_pdf, store
+from app.core import access, auth, config, ghunt, imint, imint_context, report_pdf, store
 from app.core.http import install_shared_ssl_context
 from app.core.icons import get_icon, purge_icons
 from app.core.inputs import parse_input
@@ -482,5 +482,16 @@ async def image_sun(req: ImageMoment, request: Request):
     require_terms(request)
     try:
         return imint.sun_at(req.lat, req.lon, _moment(req))
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+
+
+@app.post("/api/image/weather")
+async def image_weather(req: ImageMoment, request: Request):
+    """Météo historique (Open-Meteo) au lieu / à l'heure de la photo : requête externe, sur clic seulement."""
+    require_terms(request)
+    when = _moment(req)
+    try:
+        return await imint_context.weather(req.lat, req.lon, when, app.state.client)
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
