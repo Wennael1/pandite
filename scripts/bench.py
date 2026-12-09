@@ -12,7 +12,7 @@ import json
 import secrets
 import time
 
-import httpx
+from httpx import Client
 
 DEFAULT_TARGETS = [f"zq.{secrets.token_hex(5)}@gmail.com", "beau@dentedreality.com.au"]
 
@@ -21,10 +21,10 @@ def cause(r: dict) -> str:
     return r.get("status_detail") or "sans détail"  # rempli par le serveur (app/core/status.py)
 
 
-def run(base: str, target: str) -> dict:
+def run(client: Client, target: str) -> dict:
     t0 = time.perf_counter()
     results, timeouts = [], []
-    with httpx.stream("POST", f"{base}/api/search/stream", json={"query": target}, timeout=300) as resp:
+    with client.stream("POST", "/api/search/stream", json={"query": target}, timeout=300) as resp:
         resp.raise_for_status()
         for line in resp.iter_lines():
             m = json.loads(line)
@@ -56,8 +56,10 @@ def main() -> None:
     ap.add_argument("--url", default="http://127.0.0.1:8765")
     ap.add_argument("targets", nargs="*")
     args = ap.parse_args()
-    for t in args.targets or DEFAULT_TARGETS:
-        print(json.dumps(run(args.url, t), ensure_ascii=False))
+    with Client(base_url=args.url) as client:
+        client.post("/api/terms").raise_for_status()
+        for target in args.targets or DEFAULT_TARGETS:
+            print(json.dumps(run(client, target), ensure_ascii=False))
 
 
 if __name__ == "__main__":

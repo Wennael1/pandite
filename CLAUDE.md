@@ -40,8 +40,10 @@ Extension v2 (décidée le 2026-11-30 avec le propriétaire) — objectif : anal
 Environnement :
 - Passation (pour reprendre avec une autre IA) : notes-internes/HANDOFF.md, plan complet notes-internes/PLAN_DEBAT.md, fiches de tâches notes-internes/tasks/ (dossier local, ignoré par git).
 - Tests : `.\.venv\Scripts\python.exe -m pytest -q` (hors ligne, ~5 s) ; `-m live` pour les tests qui interrogent de vrais sites. Banc de bout en bout (serveur lancé) : `python -m scripts.bench` ; évaluation sur les cas de TP : `python -m scripts.eval_tp` (cas dans data/tp_cases.json, LOCAL et ignoré par git).
+- Sous Linux : `.venv/bin/python -m pytest -q` pour les tests hors ligne, `.venv/bin/python -m scripts.bench` pour le banc de bout en bout et `.venv/bin/python -m scripts.eval_tp` pour les cas de TP.
 - Plan de finition issu du débat multi-agents du 2026-11-30 (15 tâches) : socle (boucle asyncio, annulation, tests) -> confiance serveur (confirm, pivots, causes) -> interface -> SQLite -> couverture (GitHub, XposedOrNot, Maigret, ancres) -> santé des sites -> réglages/Dockerfile -> export/nom/RDAP.
 - Dev : Windows 11, PowerShell, à la racine du dépôt, venv local `.venv` (Python 3.13). Lancer via `.\.venv\Scripts\python.exe`.
+- Dev sous Linux : à la racine du dépôt, créer le venv avec `python3 -m venv .venv`, puis lancer Python via `.venv/bin/python`.
 - Prod : Docker sur serveur Debian (image python slim Debian). Pas de dépendance spécifique Windows.
 
 État des moteurs (vérifié le 2026-11-16, test réel sous Python 3.13) :

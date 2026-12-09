@@ -1,6 +1,9 @@
 """Cadre légal : conditions d'utilisation, conservation limitée, droit à l'effacement (hors ligne)."""
 import asyncio
+import json
+import sys
 import time
+from contextlib import nullcontext
 
 import pytest
 from fastapi.testclient import TestClient
@@ -26,6 +29,21 @@ def test_search_refused_until_terms_accepted(client):
     assert client.get("/api/terms").json()["accepted"] is True
     # accord accepté : la requête passe la garde (422 = entrée refusée, pas 403)
     assert client.post("/api/search", json={"query": "!!", "type": "username"}).status_code == 422
+
+
+def test_bench_accepts_terms_and_reuses_session(client, monkeypatch, capsys):
+    from scripts import bench
+
+    targets = ["pseudo-invente-a", "pseudo-invente-b"]
+    monkeypatch.setattr(sys, "argv", ["bench", *targets])
+    monkeypatch.setattr(bench, "Client", lambda **kwargs: nullcontext(client))
+    monkeypatch.setattr("app.main.modules_for", lambda *args: [])  # aucune requête externe
+
+    bench.main()
+
+    assert [json.loads(line)["target"] for line in capsys.readouterr().out.splitlines()] == targets
+    assert client.get("/api/terms").json()["accepted"] is True
+    assert {row["query"] for row in client.get("/api/history").json()} == set(targets)
 
 
 def test_plain_search_is_recorded_in_history(client):
