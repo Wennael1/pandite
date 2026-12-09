@@ -92,7 +92,7 @@ def test_availability_check_is_never_sole_support():
 
 def test_same_account_as_confirmed_anchor():
     # pivot fort déclaré pour x.com, mais trouvé sur github.com : confirmé seulement si GitHub est aussi déclaré
-    c = lv([R("gravatar", "GitHub", domain="github.com", username="beaulebens", origin="email", _id="g"),
+    c = lv([R("gravatar", "GitHub", domain="github.com", username="beaulebens", origin="email", verified_by_gravatar=True, _id="g"),
             R("wmn · beaulebens", "GitHub (User)", domain="github.com", username="beaulebens", origin="pivot",
               pivot_strong=True, pivot_domain="x.com", _id="w"),
             R("wmn · beaulebens", "Vimeo", domain="vimeo.com", username="beaulebens", origin="pivot",
@@ -134,18 +134,23 @@ def test_investigate_relaunches_pivots():
     assert relaunched[0].confirmation == "possible"
 
 
-def test_gravatar_slug_is_a_guess_and_short_guesses_are_dropped():
+def test_gravatar_only_relaunches_verified_accounts():
     from app.modules.gravatar import pivots as gpivots
-    entry = {"preferredUsername": "beau",
-             "accounts": [{"name": "X", "domain": "x.com", "username": "beaulebens", "url": "https://x.com/beaulebens"}]}
-    piv = gpivots(entry)
-    q = parse_input("beau@dentedreality.com.au")
-    got = inv.collect_pivots(q, [R("gravatar", "Gravatar", pivots=piv)])
-    assert [p.value for p in got] == ["beaulebens"]  # « beau » : supposition trop courte, non relancée
-    assert got[0].strong and got[0].domain == "x.com"
+    entry = {"preferredUsername": "alice",
+             "accounts": [
+                 {"name": "X", "domain": "x.com", "username": "alice_x", "verified": True},
+                 {"name": "GitHub", "domain": "github.com", "username": "alice_git"},
+                 {"name": "Vimeo", "domain": "vimeo.com", "username": "alice_v", "verified": "false"},
+             ]}
+    q = parse_input("alice.example@example.com")
+    rows = [R("gravatar", "Gravatar", pivots=gpivots(entry), origin="email", _id="g")]
+    got = inv.collect_pivots(q, rows)
+    assert [(p.value, p.domain) for p in got] == [("alice_x", "x.com")]
+    assert [p.value for p in inv.proposed_pivots(q, rows)] == ["alice", "alice_git", "alice_v", "alice.example"]
+    assert lv(rows)["g"] == "possible"
 
 
-def _run_with(email_results, user_results):
+def _run_with(email_results, user_results, *, hypothesis=False):
     async def email_mod(q, client):
         return email_results
 
@@ -159,20 +164,24 @@ def _run_with(email_results, user_results):
         orig = inv.modules_for
         inv.modules_for = lambda t, only=None: [user_spec] if t is InputType.USERNAME else []
         try:
-            return [ev async for ev in inv.investigate(parse_input("jean.dupont42@nowhere.invalid"), [email_spec], None)]
+            q = parse_input("jean.dupont42@nowhere.invalid")
+            return [ev async for ev in inv.investigate(q, [email_spec], None, hypothesis=hypothesis)]
         finally:
             inv.modules_for = orig
     return asyncio.run(go())
 
 
 def test_relaunch_only_shows_found_and_counts_the_rest():
-    events = _run_with([], [Result(module="fake_user", platform="A", exists=True, domain="a.com"),
+    pivot = Pivot(type=InputType.USERNAME, value="autre_pseudo", source="profil vérifié")
+    events = _run_with([R("fake_email", "Source", pivots=[pivot])],
+                       [Result(module="fake_user", platform="A", exists=True, domain="a.com"),
                             Result(module="fake_user", platform="B", exists=False, domain="b.com"),
                             Result(module="fake_user", platform="C", exists=None, domain="c.com")])
     shown = [r for e in events if e.kind == "module" for r in e.payload["results"] if r.via]
     assert [r.platform for r in shown] == ["A"]
     pivot = events[-1].payload["pivots"][0]
-    assert pivot["value"] == "jean.dupont42" and pivot["strong"] is False
+    assert pivot["value"] == "autre_pseudo" and pivot["strong"] is True
+    assert events[-1].payload["proposed_pivots"][0]["value"] == "jean.dupont42"
     assert pivot["counts"] == {"found": 1, "notfound": 1, "unknown": 1, "total": 3}
 
 
@@ -214,7 +223,31 @@ def test_breach_alone_is_not_an_account_but_corroborated_breach_is():
     assert lv(both) == {"x": "confirmé", "u": "confirmé"}
 
 
-def test_keybase_proof_confirms_same_account_elsewhere():
-    proof = R("keybase", "GitHub", domain="github.com", username="alice", origin="username", keybase_proof=True, _id="p")
-    other = R("wmn", "GitHub", domain="github.com", username="alice", origin="username", _id="w")
-    assert lv([proof, other]) == {"p": "probable", "w": "confirmé"}
+def test_keybase_proof_requires_an_attached_profile():
+    proof = R("keybase", "GitHub", domain="github.com", username="alice_git", origin="username",
+              keybase_proof=True, keybase_username="alice", _id="p")
+    other = R("wmn", "GitHub", domain="github.com", username="alice_git", origin="username", _id="w")
+    profile = R("keybase", "Keybase", domain="keybase.io", username="alice", origin="username",
+                _lookup_username="ALICE", _id="k")
+    assert lv([proof, other]) == {"p": "possible", "w": "possible"}
+    assert lv([proof, other, profile]) == {"p": "confirmé", "w": "confirmé", "k": "possible"}
+    profile.data.update(_origin="pivot", _pivot_strong=True, _pivot_domain="x.com")
+    assert lv([proof, other, profile])["w"] == "possible"
+    profile.data["_pivot_domain"] = "keybase.io"
+    assert lv([proof, other, profile])["w"] == "confirmé"
+    profile.data["_pivot_strong"] = False
+    assert lv([proof, other, profile])["w"] == "possible"
+
+
+def test_guess_never_runs_automatically_or_becomes_an_anchor():
+    guess = Pivot(type=InputType.USERNAME, value="suggestion", source="profil déclaratif", strong=False)
+    email = R("gravatar", "Gravatar", domain="gravatar.com", pivots=[guess])
+    events = _run_with([email], [])
+    assert [e.kind for e in events] == ["module", "confirm"]
+    assert {p["value"] for p in events[-1].payload["proposed_pivots"]} == {"suggestion", "jean.dupont42"}
+
+    strong = Pivot(type=InputType.USERNAME, value="autre_pseudo", source="profil")
+    email = R("gravatar", "GitHub", domain="github.com", verified_by_gravatar=True, pivots=[strong])
+    events = _run_with([email], [], hypothesis=True)
+    assert [e.kind for e in events] == ["module", "confirm"]
+    assert email.confirmation == "possible" and not email.pivots[0].strong

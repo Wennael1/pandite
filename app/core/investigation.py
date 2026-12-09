@@ -3,40 +3,38 @@
 1. Les modules du type d'entrée tournent (vague 1).
 2. Les identifiants découverts (pivots : pseudos des comptes liés, etc.) sont relancés sur les
    modules de pseudo (vague 2), au plus MAX_PIVOTS, les plus fiables d'abord.
-3. Chaque compte trouvé reçoit un niveau (règles arbitrées par le débat multi-agents du 2026-11-30) :
-   - « confirmé » : (a) source directe pour l'email cherché (GHunt, LastPass, profil Gravatar, compte lié
-     vérifié par Gravatar) ; (c) deux sources liées à l'email sur la même plateforme ; (e) relance d'un pseudo
-     sur la plateforme où il a été déclaré, ou même compte (plateforme + pseudo) qu'un résultat confirmé ;
-   - « probable » : compte lié non vérifié par Gravatar ; ou même pseudo trouvé par deux modules
-     indépendants sur la même plateforme (b) : le compte existe, sans preuve qu'il appartient à la cible ;
-   - « possible » : une seule source indirecte ; toujours pour un pseudo deviné (début d'adresse) (f) ;
-     une fuite seule (XposedOrNot, data.breach_only) n'est jamais un compte : non corroborée, elle reste dans l'info.
-   - (g) preuve Keybase signée : le compte prouvé est confirmé, la preuve elle-même est probable.
-   (d) une source sans pseudo (user-scanner, GHunt) ne soutient jamais une relance de pseudo.
+3. Les sources directes et recoupements déterminent le niveau de chaque compte.
+   Les pivots faibles sont proposés. Une signature lie un compte à un profil
+   Keybase et sa portée dépend du rattachement de ce profil à la cible.
 """
 from __future__ import annotations
 
 import asyncio
 import itertools
 import re
+from uuid import uuid4
+from contextlib import aclosing
 from dataclasses import dataclass, field
 from typing import AsyncIterator
 from urllib.parse import urlsplit
 
 import httpx
 
+from app.core import store
 from app.core.avatars import AvatarHash, avatar_url, fingerprint_urls
+from app.core.domains import registrable_domain
 from app.core.inputs import parse_input
 from app.core.models import InputType, Pivot, Query, Result
 from app.core.registry import ModuleSpec, modules_for
 from app.core.runner import iter_modules
 from app.core.status import INFO_MODULES, LINK_MODULES, annotate
+from app.core.tasks import cancel_and_wait
 
 MAX_PIVOTS = 4
 MAX_HOPS = 2  # relances de relances : 2 sauts au plus
 MAX_PIVOTS_LATER_HOPS = 3
 # le service répond directement pour l'email cherché : pas besoin d'une 2e source
-DIRECT_MODULES = {"ghunt", "gravatar", "lastpass", "github_email", "pgp_keys"}
+DIRECT_MODULES = {"ghunt", "lastpass", "github_email", "pgp_keys"}
 # sources qui testent l'email lui-même (et non un pseudo)
 EMAIL_LINKED = {"user_scanner", "ghunt", "lastpass", "gravatar", "github_email", "xposedornot", "pgp_keys"}
 # modules d'infrastructure ou d'information : pas des comptes, pas de confirmation
@@ -73,11 +71,7 @@ def base_domain(host: str | None) -> str | None:
     for suffix in SHARED_HOSTING:
         if host.endswith("." + suffix):
             return host
-    parts = host.split(".")
-    if len(parts) >= 3 and len(parts[-2]) <= 3 and len(parts[-1]) == 2:  # co.uk, com.br…
-        base = ".".join(parts[-3:])
-    else:
-        base = ".".join(parts[-2:])
+    base = registrable_domain(host)
     return DOMAIN_ALIASES.get(base, base)
 
 
@@ -95,27 +89,36 @@ def email_local_pivot(query: Query) -> Pivot | None:
     return Pivot(type=InputType.USERNAME, value=local, source="début de l'adresse email", strong=False)
 
 
-def valid_guess(value: str) -> bool:
-    """Un pseudo deviné (pivot faible) n'est relancé que s'il est assez distinctif."""
-    return value.lower() not in GENERIC_LOCAL_PARTS and bool(LOCAL_PART_RE.match(value))
-
-
 def collect_pivots(query: Query, results: list[Result], limit: int = MAX_PIVOTS) -> list[Pivot]:
-    # pivots forts (comptes déclarés) toujours ; pivots faibles seulement s'ils sont assez distinctifs
-    # (le pseudo Gravatar « beau » relancé partout donnait ~30 comptes d'homonymes)
     found = [p for r in results if r.exists for p in r.pivots
-             if p.type is InputType.USERNAME and (p.strong or valid_guess(p.value))]
-    local = email_local_pivot(query)
-    if local:
-        found.append(local)
+             if p.type is InputType.USERNAME and p.strong]
     seen = {query.value.lower()} if query.type is InputType.USERNAME else set()
     unique: list[Pivot] = []
-    for p in sorted(found, key=lambda p: not p.strong):  # les pivots fiables d'abord
+    for p in found:
         key = p.value.lower()
         if key not in seen:
             seen.add(key)
             unique.append(p)
     return unique[:limit]
+
+
+def proposed_pivots(query: Query, results: list[Result]) -> list[Pivot]:
+    established = {(p.type, p.value.casefold()) for r in results if r.exists for p in r.pivots if p.strong}
+    seen = established | {(query.type, query.value.casefold())}
+    candidates = [p for r in results if r.exists for p in r.pivots if not p.strong]
+    if local := email_local_pivot(query):
+        candidates.append(local)
+    proposed = []
+    for p in candidates:
+        key = (p.type, p.value.casefold())
+        if key not in seen:
+            try:
+                parse_input(p.value, p.type)
+            except ValueError:
+                continue
+            seen.add(key)
+            proposed.append(p)
+    return proposed
 
 
 MAX_EMAIL_PIVOTS = 2
@@ -152,6 +155,27 @@ def is_account(r: Result) -> bool:
             and r.category in (None, "account"))
 
 
+def _declared_for_site(r: Result) -> bool:
+    return bool(r.data.get("_origin") == "pivot" and r.data.get("_pivot_strong")
+                and r.data.get("_pivot_domain") and base_domain(r.data["_pivot_domain"]) == result_domain(r))
+
+
+def _keybase_profile_attached(r: Result) -> bool:
+    if r.data.get("keybase_proof") or result_domain(r) != "keybase.io" or not _username(r):
+        return False
+    if base_module(r) == "pgp_keys" and r.data.get("_origin") == "email":
+        return bool(r.data.get("found_by"))
+    if base_module(r) != "keybase":
+        return False
+    value = r.data.get("_lookup_username")
+    return bool(value and _username(r) == value.lower().lstrip("@")
+                and (r.data.get("_origin") == "username" or _declared_for_site(r)))
+
+
+def _availability_only(r: Result) -> bool:
+    return r.availability is not None or bool(r.data.get("_availability_only"))
+
+
 def confirm(results: list[Result], avatar_hashes: dict[str, AvatarHash] | None = None) -> dict[str, dict]:
     """id du résultat -> {"level": confirmé|probable|possible, "reason": texte}."""
     accounts = [r for r in results if is_account(r)]
@@ -160,32 +184,27 @@ def confirm(results: list[Result], avatar_hashes: dict[str, AvatarHash] | None =
     def set_(r: Result, level: str, reason: str) -> None:
         out[r.data["_id"]] = {"level": level, "reason": reason}
 
-    # passe 1 : sources directes (a), relances sur la plateforme où le pseudo a été déclaré (e)
+    attached_keybase = {_username(r) for r in accounts if _keybase_profile_attached(r)}
+    # Sources directes et rattachement à la plateforme où le pseudo a été déclaré.
     for r in accounts:
         mod, origin = base_module(r), r.data.get("_origin")
-        if origin == "email" and mod in DIRECT_MODULES:
-            if mod == "gravatar" and r.data.get("verified_by_gravatar") is False:
-                set_(r, PROBABLE, "compte déclaré sur le profil Gravatar, non vérifié par Gravatar")
+        if origin == "pivot" and not r.data.get("_pivot_strong"):
+            set_(r, POSSIBLE, "pseudo proposé : rattachement à vérifier")
+        elif r.data.get("keybase_proof"):
+            kb = str(r.data.get("keybase_username") or "").lower()
+            if kb in attached_keybase and result_domain(r) and _username(r):
+                set_(r, CONFIRMED, "preuve signée par le profil Keybase rattaché à la cible")
             else:
-                set_(r, CONFIRMED, f"source directe pour l'email ({mod})")
-        elif origin == "pivot" and r.data.get("_pivot_type") == "email" and mod in DIRECT_MODULES:
-            # l'email a été publié par la personne, mais rien ne prouve encore que c'est la cible elle-même
+                set_(r, POSSIBLE, "preuve signée par un profil Keybase dont le rattachement reste à vérifier")
+        elif mod == "gravatar" and r.data.get("verified_by_gravatar") is not True:
+            level = PROBABLE if r.data.get("verified_by_gravatar") is False else POSSIBLE
+            set_(r, level, "profil ou compte déclaré sur Gravatar, sans vérification du compte")
+        elif origin == "email" and (mod in DIRECT_MODULES or mod == "gravatar"):
+            set_(r, CONFIRMED, f"source directe pour l'email ({mod})")
+        elif origin == "pivot" and r.data.get("_pivot_type") == "email" and (mod in DIRECT_MODULES or mod == "gravatar"):
             set_(r, PROBABLE, f"source directe pour un email publié ({r.data.get('_pivot_source')})")
-        elif (origin == "pivot" and r.data.get("_pivot_strong") and r.data.get("_pivot_domain")
-              and base_domain(r.data["_pivot_domain"]) == result_domain(r)):
+        elif _declared_for_site(r) and not _availability_only(r):
             set_(r, CONFIRMED, f"pseudo déclaré pour cette plateforme ({r.data.get('_pivot_source')})")
-    anchors = [r for r in accounts if out.get(r.data["_id"], {}).get("level") == CONFIRMED]
-
-    # (g) preuve Keybase signée : la plateforme et le pseudo d'un résultat sont prouvés par une signature
-    kb_proofs = {(result_domain(r), _username(r)) for r in accounts if r.data.get("keybase_proof")}
-    for r in accounts:
-        if r.data["_id"] in out or r.data.get("keybase_proof"):
-            continue
-        if _username(r) and (result_domain(r), _username(r)) in kb_proofs:
-            set_(r, CONFIRMED, "confirmé (preuve Keybase signée pour ce compte)")
-    for r in accounts:  # la preuve elle-même : liée au compte Keybase, pas encore à la cible
-        if r.data.get("keybase_proof") and r.data["_id"] not in out:
-            set_(r, PROBABLE, "preuve Keybase signée (lien prouvé avec le compte Keybase, pas encore avec la cible)")
     anchors = [r for r in accounts if out.get(r.data["_id"], {}).get("level") == CONFIRMED]
 
     # passe 2 : recoupements
@@ -193,9 +212,6 @@ def confirm(results: list[Result], avatar_hashes: dict[str, AvatarHash] | None =
         if r.data["_id"] in out:
             continue
         mod, origin, dom, user = base_module(r), r.data.get("_origin"), result_domain(r), _username(r)
-        if origin == "pivot" and not r.data.get("_pivot_strong"):
-            set_(r, POSSIBLE, "pseudo deviné (début de l'adresse email) : à vérifier")  # (f)
-            continue
         if not dom:
             set_(r, POSSIBLE, "plateforme inconnue")
             continue
@@ -207,14 +223,19 @@ def confirm(results: list[Result], avatar_hashes: dict[str, AvatarHash] | None =
                 set_(r, CONFIRMED, f"même compte que {base_module(same_anchor[0])} ({same_anchor[0].platform})")
                 continue
             # (b) même pseudo par un 2e module ; un simple test « pseudo pris » ne compte pas comme preuve
-            same_user = [o for o in others if _username(o) == user]
-            if any(not o.data.get("_availability_only") for o in same_user):
+            same_user = [o for o in others if _username(o) == user and not _availability_only(o)
+                         and not o.data.get("keybase_proof")
+                         and (base_module(o) != "gravatar" or o.data.get("verified_by_gravatar") is True)]
+            if same_user:
                 set_(r, PROBABLE, f"même pseudo trouvé aussi par {', '.join(sorted({base_module(o) for o in same_user}))}")
                 continue
         elif origin == "email":
             # (c) deux sources liées à l'email (sans pseudo, ou source directe) sur la même plateforme
             # GHunt couvre tout google.com (YouTube, Play…) : il ne soutient qu'un résultat Google
             email_support = [o for o in others if o.data.get("_origin") == "email"
+                             and not (_availability_only(r) and _availability_only(o))
+                             and not o.data.get("keybase_proof")
+                             and (base_module(o) != "gravatar" or o.data.get("verified_by_gravatar") is True)
                              and (_username(o) is None or o in anchors)
                              and (base_module(o) != "ghunt" or "google" in r.platform.lower())]
             if email_support:
@@ -238,34 +259,47 @@ def confirm(results: list[Result], avatar_hashes: dict[str, AvatarHash] | None =
 
 
 async def investigate(query: Query, specs: list[ModuleSpec], client: httpx.AsyncClient,
-                      only: set[str] | None = None) -> AsyncIterator[Event]:
+                      only: set[str] | None = None, *, hypothesis: bool = False,
+                      record_health: bool = False) -> AsyncIterator[Event]:
     ids = itertools.count(1)
+    run_id = uuid4().hex
     everything: list[Result] = []
+
+    initial_pivot = (Pivot(type=query.type, value=query.value, source="pivot proposé", strong=False)
+                     if hypothesis else None)
 
     def tag(results: list[Result], pivot: Pivot | None) -> list[Result]:
         for r in results:
             annotate(r, base_module(r))
-            r.data["_id"] = f"r{next(ids)}"
+            if base_module(r) == "keybase":
+                r.data["_lookup_username"] = pivot.value if pivot else query.value
+            r.data["_id"] = f"{run_id}-{next(ids)}"
             if pivot:
                 r.via = f"{'email' if pivot.type is InputType.EMAIL else 'pseudo'} {pivot.value} ({pivot.source})"
-                if pivot.type is InputType.USERNAME:
+                if pivot.type is InputType.USERNAME and base_module(r) != "keybase":
                     r.data.setdefault("username", pivot.value)
                 r.data.update(_origin="pivot", _pivot_strong=pivot.strong, _pivot_domain=pivot.domain,
                               _pivot_source=pivot.source, _pivot_type=pivot.type.value)
             elif query.type is InputType.USERNAME:
                 r.data["_origin"] = "username"
-                if r.exists is not None:
+                if base_module(r) != "keybase" or r.exists is not True:
                     r.data.setdefault("username", query.value)
             else:
                 r.data["_origin"] = "email" if base_module(r) in EMAIL_LINKED else query.type.value
+            if (pivot and not pivot.strong) or (base_module(r) == "keybase" and not _keybase_profile_attached(r)):
+                r.pivots = [p.model_copy(update={"strong": False}) for p in r.pivots]
+            elif base_module(r) == "pgp_keys" and result_domain(r) == "keybase.io" and not _keybase_profile_attached(r):
+                r.pivots = [p.model_copy(update={"strong": False}) for p in r.pivots]
         everything.extend(results)
         return results
 
     # vague 1
-    async for spec, results, elapsed in iter_modules(query, specs, client):
-        # une fuite seule n'est montrée que si elle est corroborée (voir « late_results » à la fin)
-        yield Event("module", {"module": spec.name, "elapsed": elapsed,
-                               "results": [r for r in tag(results, None) if not r.data.get("breach_only")]})
+    async with aclosing(iter_modules(query, specs, client)) as batches:
+        async for spec, results, elapsed in batches:
+            if record_health:
+                await store.record_site_health(spec.name, results, elapsed)
+            yield Event("module", {"module": spec.name, "elapsed": elapsed,
+                                   "results": [r for r in tag(results, initial_pivot) if not r.data.get("breach_only")]})
 
     # vagues suivantes : relance des pseudos et emails découverts, sur MAX_HOPS sauts
     # (ex. nickc99 -> 9GAG « AKA » Xx_EXEMPLE99_xX -> archive Reddit -> email -> parcours email)
@@ -303,21 +337,26 @@ async def investigate(query: Query, specs: list[ModuleSpec], client: httpx.Async
                 pivot_status[p.value] = {"status": "invalid", "error": str(e)}
                 return
             try:
-                async for spec, results, elapsed in iter_modules(pq, specs_by_type[p.type], client):
-                    await queue.put((p, spec, results, elapsed))
+                async with aclosing(iter_modules(pq, specs_by_type[p.type], client)) as batches:
+                    async for spec, results, elapsed in batches:
+                        if record_health:
+                            await store.record_site_health(spec.name, results, elapsed)
+                        await queue.put((p, spec, results, elapsed))
             except Exception as e:  # une relance en échec est signalée, jamais avalée
                 pivot_status[p.value] = {"status": "error", "error": f"{type(e).__name__}: {e}"[:200]}
                 return
             pivot_status[p.value] = {"status": "ok"}
 
         workers = [asyncio.ensure_future(run_pivot(p)) for p in pivots]
-        done_all = asyncio.ensure_future(asyncio.gather(*workers, return_exceptions=True))
+        done_all = asyncio.gather(*workers, return_exceptions=True)
+        getter = None
         try:
             while not (done_all.done() and queue.empty()):
                 getter = asyncio.ensure_future(queue.get())
                 await asyncio.wait({getter, done_all}, return_when=asyncio.FIRST_COMPLETED)
                 if not getter.done():
                     getter.cancel()
+                    await asyncio.gather(getter, return_exceptions=True)
                     continue
                 p, spec, results, elapsed = getter.result()
                 counts = pivot_counts[p.value]
@@ -330,9 +369,7 @@ async def investigate(query: Query, specs: list[ModuleSpec], client: httpx.Async
                                        "results": [r for r in tag([r for r in results if r.exists], p)
                                                    if not r.data.get("breach_only")]})
         finally:
-            for w in workers:
-                w.cancel()
-            done_all.cancel()
+            await cancel_and_wait(done_all, *([getter] if getter is not None else []))
     pivots = launched
 
     # confirmation croisée
@@ -350,5 +387,6 @@ async def investigate(query: Query, specs: list[ModuleSpec], client: httpx.Async
     late = [r for r in everything if r.data.get("breach_only") and r.confirmation not in (None, UNCORROBORATED)]
     confirmations = {k: v for k, v in confirmations.items() if v["level"] != UNCORROBORATED}
     yield Event("confirm", {"confirmations": confirmations, "incomplete": incomplete, "late_results": late,
+                            "proposed_pivots": [p.model_dump(mode="json") for p in proposed_pivots(query, everything)],
                             "pivots": [{**p.model_dump(mode="json"), **pivot_status.get(p.value, {"status": "not_run"}),
                                         "counts": pivot_counts[p.value]} for p in pivots]})

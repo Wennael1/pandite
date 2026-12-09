@@ -1,7 +1,7 @@
 """Profil Gravatar public de l'email (API JSON publique, sans clé).
 
 Les comptes que la personne a liés à son Gravatar sont renvoyés comme comptes trouvés
-(déclarés par la personne elle-même) et comme pivots : leurs pseudos sont relancés.
+(déclarés par la personne elle-même) et comme pivots. Seuls les comptes vérifiés sont relancés automatiquement.
 """
 from __future__ import annotations
 
@@ -38,23 +38,24 @@ def parse(entry: dict) -> dict:
 def pivots(entry: dict) -> list[Pivot]:
     out = []
     if entry.get("preferredUsername"):
-        # sûr pour gravatar.com seulement (déjà confirmé par le profil) : ailleurs, simple supposition
+        # Le pseudo affiché par le profil reste déclaratif.
         out.append(Pivot(type=InputType.USERNAME, value=entry["preferredUsername"],
                          source="Gravatar : pseudo du profil", domain="gravatar.com", strong=False))
     for a in visible_accounts(entry):
         if a.get("username"):
             out.append(Pivot(type=InputType.USERNAME, value=a["username"].lstrip("@"),
-                             source=f"Gravatar : compte {a.get('name')} lié", domain=a.get("domain")))
+                             source=f"Gravatar : compte {a.get('name')} lié", domain=a.get("domain"),
+                             strong=a.get("verified") is True))
     return out
 
 
-def linked_results(entry: dict) -> list[Result]:
+def linked_results(entry: dict, evidence_url: str | None = None) -> list[Result]:
     """Un compte trouvé par compte lié : la personne l'a déclaré elle-même sur son Gravatar."""
     return [
         Result(module="gravatar", platform=a.get("name") or a.get("domain") or "?", exists=True,
-               url=a.get("url"), domain=a.get("domain"),
+               url=a.get("url"), evidence_url=evidence_url, domain=a.get("domain"),
                data={"username": a.get("username"), "source": "lié depuis le profil Gravatar",
-                     "verified_by_gravatar": bool(a.get("verified"))})
+                     "verified_by_gravatar": a.get("verified") is True})
         for a in visible_accounts(entry) if a.get("url")
     ]
 
@@ -62,8 +63,9 @@ def linked_results(entry: dict) -> list[Result]:
 @module(name="gravatar", inputs={InputType.EMAIL}, timeout=20, description="Profil Gravatar public (nom, lieu, comptes liés)")
 async def run(query: Query, client: httpx.AsyncClient) -> list[Result]:
     md5 = hashlib.md5(query.value.encode()).hexdigest()
-    base = dict(module="gravatar", platform="Gravatar", domain="gravatar.com")
-    r = await get_with_retry(client, f"https://gravatar.com/{md5}.json", headers={"User-Agent": "Mozilla/5.0"})
+    evidence_url = f"https://gravatar.com/{md5}.json"
+    base = dict(module="gravatar", platform="Gravatar", domain="gravatar.com", evidence_url=evidence_url)
+    r = await get_with_retry(client, evidence_url, headers={"User-Agent": "Mozilla/5.0"})
     if r.status_code == 404:
         return [Result(**base, exists=False, data={"md5": md5})]
     if r.status_code != 200:
@@ -71,4 +73,4 @@ async def run(query: Query, client: httpx.AsyncClient) -> list[Result]:
     entry = r.json()["entry"][0]
     data = {"md5": md5, **parse(entry)}
     profile = Result(**base, exists=True, url=entry.get("profileUrl"), data=data, pivots=pivots(entry))
-    return [profile, *linked_results(entry)]
+    return [profile, *linked_results(entry, evidence_url)]

@@ -16,9 +16,10 @@ async def run(query: Query, client: httpx.AsyncClient) -> list[Result]:
         params={"check": "avail", "skip_login": 1, "username": query.value},
         headers={"User-Agent": "Mozilla/5.0"},
     )
+    base["evidence_url"] = str(r.request.url)
     answer = r.text.strip().lower()
     if r.status_code == 200 and answer == "no":  # adresse non disponible = compte existant
-        return [Result(**base, exists=True, url="https://lastpass.com")]
+        return [Result(**base, exists=True, availability="taken", url="https://lastpass.com")]
     if r.status_code == 200 and answer == "ok":
-        return [Result(**base, exists=False)]
-    return [Result(**base, exists=None, error=f"réponse inattendue : HTTP {r.status_code} {answer[:40]!r}")]
+        return [Result(**base, exists=False, availability="available")]
+    return [Result(**base, exists=None, availability="unknown", error=f"réponse inattendue : HTTP {r.status_code} {answer[:40]!r}")]

@@ -201,3 +201,39 @@ def test_old_history_and_expired_cache_are_purged(tmp_path, monkeypatch):
 def test_legal_page_served(client):
     r = client.get("/mentions-legales")
     assert r.status_code == 200 and "RGPD" in r.text and "226-18" in r.text
+
+
+def test_search_evidence_dates_and_site_health(client, monkeypatch):
+    from app.core.models import InputType, Result
+    from app.core.registry import ModuleSpec
+
+    async def demo(query, http):
+        return [
+            Result(module="demo", platform="Discord", domain="discord.com", exists=True,
+                   url="https://discord.com/users/175928847299117063", data={"user_id": "175928847299117063"}),
+            Result(module="demo", platform="Discord", exists=False),
+            Result(module="demo", platform="Discord", exists=None),
+            Result(module="demo", platform="Discord", exists=None, error="timeout"),
+        ]
+
+    spec = ModuleSpec("demo", frozenset({InputType.USERNAME}), demo)
+    monkeypatch.setattr("app.main.modules_for", lambda *args: [spec])
+    client.post("/api/terms")
+    response = client.post("/api/search/stream", json={"query": "@fiction", "hypothesis": True})
+    events = [json.loads(line) for line in response.text.splitlines()]
+    result = events[1]["results"][0]
+    assert events[-1]["type"] == "done"
+    assert result["evidence_url"] == result["url"]
+    from datetime import datetime
+    assert datetime.fromisoformat(result["collected_at"]).utcoffset().total_seconds() == 0
+    assert result["created_at"] == "2016-04-30"
+    assert events[-2]["confirmations"][result["data"]["_id"]]["level"] == "possible"
+
+    asyncio.run(store._write(store._record_site_health, "old", [("site", "success", 1)], time.time() - 8 * 86400))
+    response = client.get("/api/health/sites").json()
+    assert response["days"] == 7
+    [site] = response["sites"]
+    assert {k: site[k] for k in ("module", "site", "total", "success", "unknown", "error")} == {
+        "module": "demo", "site": "Discord", "total": 4, "success": 2, "unknown": 1, "error": 1,
+    }
+    assert site["avg_latency_ms"] >= 0

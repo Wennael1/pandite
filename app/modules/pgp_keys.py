@@ -89,7 +89,7 @@ def relevant_keys(keys: list[pgp.PgpKey], email: str) -> list[pgp.PgpKey]:
 async def run(query: Query, client: httpx.AsyncClient) -> list[Result]:
     email = query.value.lower()
     base = dict(module="pgp_keys", platform="Clé PGP vérifiée", domain="keys.openpgp.org",
-                url=SEARCH.format(email=quote(email, safe="")))
+                url=SEARCH.format(email=quote(email, safe="")), evidence_url=VKS.format(email=quote(email, safe="")))
     got = await fetch(email, client)
     if got["status"] == "quota":
         return [Result(**base, exists=None, status_detail="quota",
@@ -111,9 +111,9 @@ async def run(query: Query, client: httpx.AsyncClient) -> list[Result]:
     out: list[Result] = []
     for key in keys:
         out.append(Result(**base, exists=True, data=key_data(key, email), pivots=key_pivots(key, email)))
-    for key in keys[:MAX_KEYBASE_LOOKUPS]:
+    for key in [k for k in keys if email in k.emails and not k.revoked][:MAX_KEYBASE_LOOKUPS]:
         user = await keybase.lookup(client, key_fingerprint=key.fingerprint.lower())
-        if not user:  # {} = aucun compte, None = Keybase injoignable : la clé reste le résultat principal
+        if not user or key.fingerprint.upper() not in keybase.fingerprints(user):
             continue
         kb = (user.get("basics") or {}).get("username")
         extra = [Pivot(type=InputType.USERNAME, value=kb, strong=True, domain="keybase.io",

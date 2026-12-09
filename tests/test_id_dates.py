@@ -61,3 +61,35 @@ def test_github_no_date(response):
 def test_live_github():
     assert github_lookup(9919) is not None  # organisation GitHub
     assert github_lookup(9007199254740991) is None
+
+
+def test_runner_attaches_creation_dates_without_using_legacy_ids():
+    from app.core.inputs import parse_input
+    from app.core.models import InputType, Result
+    from app.core.registry import ModuleSpec
+    from app.core.runner import run_module
+
+    hits = []
+
+    async def profiles(query, client):
+        number = (int(EXPECTED.timestamp() * 1000) - id_dates.X_EPOCH_MS) << 22
+        return [
+            Result(module="demo", platform="X", domain="x.com", exists=True, data={"user_id": str(number)}),
+            Result(module="demo", platform="X", domain="x.com", exists=True, data={"user_id": "1234"}),
+            Result(module="demo", platform="GitHub", domain="github.com", exists=True, data={"user_id": "42"}),
+            Result(module="demo", platform="GitHub", domain="github.com", exists=True, data={
+                "user_id": "43", "created_at": "2023-02-01T04:05:06Z",
+            }),
+        ]
+
+    def handler(request):
+        hits.append(request.url.path)
+        return httpx.Response(200, json={"id": 42, "created_at": "2024-01-02T03:04:05Z"})
+
+    async def go():
+        spec = ModuleSpec("demo", frozenset({InputType.USERNAME}), profiles)
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            return await run_module(spec, parse_input("@fiction"), client)
+
+    assert [r.created_at for r in asyncio.run(go())] == ["2024-01-02", None, "2024-01-02", "2023-02-01"]
+    assert hits == ["/user/42"]

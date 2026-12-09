@@ -9,6 +9,8 @@ import asyncio
 from dataclasses import dataclass
 from typing import Any, Awaitable, Hashable
 
+from anyio import CancelScope
+
 
 @dataclass
 class Outcome:
@@ -34,5 +36,13 @@ async def run_bounded(coros: dict[Hashable, Awaitable], deadline: float) -> list
         out += [Outcome(tasks[t], timed_out=True) for t in pending]
         return out
     finally:
-        for t in tasks:
-            t.cancel()
+        await cancel_and_wait(*tasks)
+
+
+async def cancel_and_wait(*tasks: asyncio.Future) -> None:
+    """Attend aussi la libération des ressources par les tâches annulées."""
+    for task in tasks:
+        if not task.done():
+            task.cancel()
+    with CancelScope(shield=True):
+        await asyncio.gather(*tasks, return_exceptions=True)

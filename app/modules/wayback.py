@@ -92,7 +92,7 @@ async def _one(name, domain, prefix, segment_re, username, client) -> Result | N
                 pivots.append(Pivot(type=InputType.USERNAME, value=aka, source=f"Wayback : « AKA » sur {name} ({username})"))
         if pivots:
             data["found_in_archive"] = [p.value for p in pivots]
-    return Result(**base, exists=True, data=data, pivots=pivots)
+    return Result(**base, exists=True, evidence_url=data["snapshot_url"], data=data, pivots=pivots)
 
 
 @module(name="wayback", inputs={InputType.USERNAME}, timeout=90,

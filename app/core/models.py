@@ -1,8 +1,9 @@
 """Format de données commun à tous les modules."""
 from __future__ import annotations
 
+from datetime import datetime
 from enum import Enum
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -41,7 +42,7 @@ class Query(BaseModel):
 
 
 class Pivot(BaseModel):
-    """Identifiant découvert par un module, à relancer automatiquement (ex. pseudo d'un compte lié)."""
+    """Identifiant découvert par un module, à relancer ou à proposer (ex. pseudo d'un compte lié)."""
 
     type: InputType  # USERNAME ou EMAIL
     value: str
@@ -57,6 +58,11 @@ class Result(BaseModel):
     platform: str
     exists: bool | None  # None = inconnu (rate-limit, erreur, timeout)
     url: str | None = None
+    evidence_url: str | None = None
+    collected_at: datetime | None = None
+    created_at: str | None = None
+    latency: float | None = Field(default=None, exclude=True)  # durée du site si le module la mesure
+    availability: Literal["taken", "available", "unknown"] | None = None
     domain: str | None = None  # domaine de la plateforme, sert au logo (ex. "spotify.com")
     data: dict[str, Any] = Field(default_factory=dict)  # données publiques
     error: str | None = None

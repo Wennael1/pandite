@@ -21,7 +21,9 @@ from pathlib import Path
 from typing import Any
 
 from app.core.config import DATA_DIR, HISTORY_DAYS
+from app.core.models import Result
 from app.core.sessions import current_session
+from app.core.status import INFO_MODULES, LINK_MODULES
 
 DB_PATH = Path(os.environ.get("PANDITE_DB", str(DATA_DIR / "pandite.db")))
 
@@ -40,6 +42,11 @@ CREATE TABLE IF NOT EXISTS site_health (module TEXT, site TEXT, consecutive_unkn
                                         searches TEXT DEFAULT '[]', last_ok REAL, last_try REAL,
                                         unreliable INTEGER DEFAULT 0, witness_at REAL,
                                         PRIMARY KEY (module, site));
+CREATE TABLE IF NOT EXISTS site_health_samples (
+    module TEXT NOT NULL, site TEXT NOT NULL, collected REAL NOT NULL,
+    status TEXT NOT NULL, latency REAL NOT NULL,
+    FOREIGN KEY (module, site) REFERENCES site_health (module, site));
+CREATE INDEX IF NOT EXISTS site_health_samples_collected ON site_health_samples (collected);
 CREATE TABLE IF NOT EXISTS history (id INTEGER PRIMARY KEY AUTOINCREMENT, sid TEXT, query TEXT, type TEXT,
                                     started_at REAL, duration REAL, summary_json TEXT);
 """
@@ -80,6 +87,7 @@ def purge(now: float | None = None) -> None:
     """Supprime l'historique ancien, le cache et les données de connexion expirées."""
     now = time.time() if now is None else now
     with _connect() as con:
+        con.execute("DELETE FROM site_health_samples WHERE collected < ?", (now - SITE_HEALTH_DAYS * 86400,))
         con.execute("DELETE FROM history WHERE started_at < ?", (now - HISTORY_DAYS * 86400,))
         con.execute("DELETE FROM cache WHERE expires_at < ?", (now,))
         con.execute("DELETE FROM access_sessions WHERE expires_at <= ?", (now,))
@@ -146,6 +154,56 @@ def _take_quota(name: str, limit: int, per: float) -> bool:
 async def take_quota(name: str, limit: int, per: float) -> bool:
     """True si une requête est encore permise dans la fenêtre courante (et la compte)."""
     return await _write(_take_quota, name, limit, per)
+
+
+# --- santé des sites ---
+SITE_HEALTH_DAYS = 7
+
+
+def _record_site_health(module: str, samples: list[tuple[str, str, float]], now: float) -> None:
+    with _connect() as con:
+        con.executemany("""
+            INSERT INTO site_health (module, site, consecutive_unknown, last_ok, last_try)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT (module, site) DO UPDATE SET
+                consecutive_unknown = CASE WHEN excluded.last_ok IS NULL
+                    THEN site_health.consecutive_unknown + 1 ELSE 0 END,
+                last_ok = COALESCE(excluded.last_ok, site_health.last_ok),
+                last_try = excluded.last_try
+        """, [(module, site, int(status != "success"), now if status == "success" else None, now)
+              for site, status, _ in samples])
+        con.executemany("INSERT INTO site_health_samples VALUES (?, ?, ?, ?, ?)",
+                        [(module, site, now, status, latency) for site, status, latency in samples])
+
+
+async def record_site_health(module: str, results: list[Result], elapsed: float) -> None:
+    samples = []
+    for r in results:
+        if module in LINK_MODULES or r.category == "link" or r.data.get("action") == "login_required":
+            continue
+        # Les libellés d'infrastructure peuvent contenir la cible. La télémétrie ne conserve que la source.
+        site = module if module in INFO_MODULES or r.category == "info" else r.platform
+        status = "success" if r.exists is not None else "error" if r.error else "unknown"
+        samples.append((site, status, elapsed if r.latency is None else r.latency))
+    if samples:
+        await _write(_record_site_health, module, samples, time.time())
+
+
+def _site_health(now: float) -> list[dict]:
+    with _connect() as con:
+        con.row_factory = sqlite3.Row
+        rows = con.execute("""
+            SELECT module, site, COUNT(*) AS total,
+                   SUM(status = 'success') AS success, SUM(status = 'unknown') AS unknown,
+                   SUM(status = 'error') AS error, ROUND(AVG(latency) * 1000, 1) AS avg_latency_ms
+            FROM site_health_samples WHERE collected >= ?
+            GROUP BY module, site ORDER BY module, site
+        """, (now - SITE_HEALTH_DAYS * 86400,)).fetchall()
+    return [dict(row) for row in rows]
+
+
+async def site_health() -> list[dict]:
+    return await run(_site_health, time.time())
 
 
 # --- historique ---

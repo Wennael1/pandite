@@ -36,3 +36,16 @@ def test_gravatar_absent():
 def test_lastpass_existing_and_absent():
     assert _run(lastpass, "admin@lastpass.com").exists is True
     assert _run(lastpass, NOBODY).exists is False
+
+
+@pytest.mark.parametrize(("answer", "exists", "availability"), [
+    ("no", True, "taken"), ("ok", False, "available"), ("unexpected", None, "unknown"),
+])
+def test_lastpass_availability_offline(answer, exists, availability):
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(200, text=answer))) as c:
+            return await lastpass.run(parse_input(NOBODY), c)
+
+    [result] = asyncio.run(go())
+    assert result.exists is exists and result.availability == availability
+    assert httpx.URL(result.evidence_url).params["check"] == "avail"

@@ -26,10 +26,13 @@ import sys
 import threading
 import warnings
 import time
+from contextvars import ContextVar
+from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
 import httpx
+from anyio import CancelScope
 
 from app.core import store
 from app.core.models import InputType, Query, Result
@@ -42,6 +45,7 @@ with warnings.catch_warnings():  # get/set_event_loop_policy sont dépréciés e
     _policy = asyncio.get_event_loop_policy() if sys.platform == "win32" else None
     try:  # dépendance optionnelle : sans elle, le module répond par une erreur claire
         import maigret as _maigret_pkg
+        from maigret import checking as _checking
         from maigret.checking import maigret as _maigret_search
         from maigret.result import MaigretCheckStatus
         from maigret.sites import MaigretDatabase
@@ -50,6 +54,25 @@ with warnings.catch_warnings():  # get/set_event_loop_policy sont dépréciés e
     finally:
         if _policy is not None:
             asyncio.set_event_loop_policy(_policy)
+
+
+# L'exécuteur Maigret détache les requêtes annulées par son propre délai.
+_checks: ContextVar[set[asyncio.Task] | None] = ContextVar("maigret_checks", default=None)
+if _maigret_pkg is not None:
+    _check_site = _checking.check_site_for_username
+
+    async def _tracked_check(*args, **kwargs):
+        tasks = _checks.get()
+        task = asyncio.current_task()
+        if tasks is not None:
+            tasks.add(task)
+        try:
+            return await _check_site(*args, **kwargs)
+        finally:
+            if tasks is not None:
+                tasks.discard(task)
+
+    _checking.check_site_for_username = _tracked_check
 
 MISSING = "maigret non installé : pip install maigret==0.6.6"
 TOP = 150
@@ -126,6 +149,9 @@ def profile_data(ids: dict | None, links: list | None) -> dict[str, Any]:
             break
     if isinstance(ids.get("username"), str) and ids["username"].strip():
         data["site_username"] = ids["username"].strip()
+    for key in ("user_id", "twitter_id", "discord_id", "github_id"):
+        if type(ids.get(key)) in (str, int):
+            data[key] = str(ids[key])
     clean = [link for link in (links or []) if isinstance(link, str) and link.startswith(("http://", "https://"))]
     if clean:
         data["links"] = list(dict.fromkeys(clean))[:20]
@@ -138,6 +164,7 @@ def to_results(raw: dict, username: str, module_name: str, total: int, elapsed: 
     cards: list[Result] = []
     counts = {"available": 0, "unknown": 0, "rejected": 0}
     rejected: list[str] = []
+    collected_at = datetime.now(timezone.utc)
     for name, info in raw.items():
         check = info.get("status")
         status = getattr(check, "status", None)
@@ -154,6 +181,8 @@ def to_results(raw: dict, username: str, module_name: str, total: int, elapsed: 
                 data["tags"] = list(tags)[:6]
             data.update(profile_data(getattr(check, "ids_data", None), info.get("ids_links")))
             cards.append(Result(module=module_name, platform=name, exists=True, url=url,
+                                evidence_url=info.get("url_probe") or url, collected_at=collected_at,
+                                latency=getattr(check, "query_time", None),
                                 domain=_host(url) or _host(getattr(site, "url_main", None)), data=data))
         elif status is MaigretCheckStatus.AVAILABLE:
             counts["available"] += 1
@@ -166,7 +195,7 @@ def to_results(raw: dict, username: str, module_name: str, total: int, elapsed: 
     if timed_out:
         summary["partial"] = True
     cards.append(Result(module=module_name, platform=f"Maigret : {total} sites vérifiés", category="info",
-                        url="https://github.com/soxoj/maigret", exists=True, data=summary))
+                        url="https://github.com/soxoj/maigret", exists=True, collected_at=collected_at, data=summary))
     return cards
 
 
@@ -187,6 +216,8 @@ async def scan(query: Query, module_name: str, top: int | None, deadline: float,
     raw: dict = {}
     start = time.monotonic()
     timed_out = False
+    checks: set[asyncio.Task] = set()
+    token = _checks.set(checks)
     try:
         await asyncio.wait_for(
             _maigret_search(username, sites, log, timeout=SITE_TIMEOUT, retries=RETRIES,
@@ -199,10 +230,14 @@ async def scan(query: Query, module_name: str, top: int | None, deadline: float,
     except Exception as e:  # noqa: BLE001 - erreur interne de la bibliothèque
         return [Result(module=module_name, platform="Maigret", exists=None, category="info",
                        error=f"{type(e).__name__}: {e}"[:200])]
+    finally:
+        _checks.reset(token)
+        with CancelScope(shield=True):
+            await asyncio.gather(*checks, return_exceptions=True)
     results = to_results(raw, username, module_name, len(sites), time.monotonic() - start, timed_out)
     if not timed_out:
         try:
-            await store.cache_set(module_name, key, [r.model_dump() for r in results], CACHE_TTL)
+            await store.cache_set(module_name, key, [r.model_dump(mode="json") for r in results], CACHE_TTL)
         except Exception:
             pass
     return results

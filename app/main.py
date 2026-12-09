@@ -7,10 +7,11 @@ import logging
 import time
 from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import asynccontextmanager
+from contextlib import aclosing, asynccontextmanager
 from pathlib import Path
 
 import httpx
+from anyio import CancelScope
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -21,8 +22,9 @@ from app.core import access, auth, config, ghunt, imint, report_pdf, store
 from app.core.http import install_shared_ssl_context
 from app.core.icons import get_icon, purge_icons
 from app.core.inputs import parse_input
-from app.core.models import InputType, Query, Result
+from app.core.models import InputType, Pivot, Query, Result
 from app.core.registry import discover, modules_for
+from app.core.request_limits import install_request_limits
 from app.core.investigation import investigate
 from app.core.status import INFO_MODULES, LINK_MODULES
 from app.core.sessions import COOKIE, KEYS, Session, SessionActivity, migrate_secrets, new_sid, set_current, valid_sid
@@ -61,6 +63,7 @@ async def lifespan(app: FastAPI):
     stop = asyncio.Event()
     janitor = None
     try:
+        install_request_limits()
         discover()
         migrate_secrets()
         store.init()
@@ -131,12 +134,14 @@ class SearchRequest(BaseModel):
     query: str
     type: InputType | None = None  # None = détection automatique
     modules: list[str] | None = None  # None = tous les modules actifs
+    hypothesis: bool = False  # lancement manuel d’un pivot proposé
 
 
 class SearchResponse(BaseModel):
     query: Query
     modules: list[str]
     results: list[Result]
+    proposed_pivots: list[Pivot] = Field(default_factory=list)
 
 
 def require_terms(request: Request) -> None:
@@ -226,17 +231,31 @@ async def search(req: SearchRequest, request: Request):
     modules = [s.name for s in specs]
     summary: dict[str, int] = {}
     started, t0 = time.time(), time.monotonic()
-    async for ev in investigate(query, specs, app.state.client, only):
-        if ev.kind == "module":
-            results.extend(ev.payload["results"])
-        elif ev.kind == "confirm":
-            results.extend(ev.payload["late_results"])
-            _count_levels(summary, ev.payload["confirmations"])
-        elif ev.kind == "pivots":
-            modules += ev.payload["modules"]
+    proposed = []
+    events = investigate(query, specs, app.state.client, only, hypothesis=req.hypothesis, record_health=True)
+    async with aclosing(events):
+        async for ev in events:
+            if ev.kind == "module":
+                results.extend(ev.payload["results"])
+            elif ev.kind == "confirm":
+                results.extend(ev.payload["late_results"])
+                proposed = ev.payload["proposed_pivots"]
+                _count_levels(summary, ev.payload["confirmations"])
+            elif ev.kind == "pivots":
+                modules += ev.payload["modules"]
     elapsed = round(time.monotonic() - t0, 2)
     await store.history_add(session.sid, query.value, query.type.value, started, elapsed, summary)
-    return SearchResponse(query=query, modules=modules, results=results)
+    return SearchResponse(query=query, modules=modules, results=results, proposed_pivots=proposed)
+
+
+class SearchStream(StreamingResponse):
+    async def stream_response(self, send):
+        try:
+            await super().stream_response(send)
+        finally:
+            # La déconnexion peut survenir pendant l'envoi d'un lot, générateur suspendu.
+            with CancelScope(shield=True):
+                await self.body_iterator.aclose()
 
 
 @app.post("/api/search/stream")
@@ -254,21 +273,28 @@ async def search_stream(req: SearchRequest, request: Request):
         loop = asyncio.get_running_loop()
         t0, started = loop.time(), time.time()
         summary: dict[str, int] = {}
-        async for ev in investigate(query, specs, app.state.client, only):
-            if ev.kind == "confirm":
-                _count_levels(summary, ev.payload["confirmations"])
-                ev.payload["late_results"] = [r.model_dump(mode="json") for r in ev.payload["late_results"]]
-            if ev.kind == "module":
-                yield json.dumps({"type": "module", "module": ev.payload["module"],
-                                  "elapsed": round(loop.time() - t0, 2),
-                                  "results": [r.model_dump(mode="json") for r in ev.payload["results"]]}) + "\n"
-            else:
-                yield json.dumps({"type": ev.kind, **ev.payload}) + "\n"
+        events = investigate(query, specs, app.state.client, only, hypothesis=req.hypothesis, record_health=True)
+        async with aclosing(events):
+            async for ev in events:
+                if ev.kind == "confirm":
+                    _count_levels(summary, ev.payload["confirmations"])
+                    ev.payload["late_results"] = [r.model_dump(mode="json") for r in ev.payload["late_results"]]
+                if ev.kind == "module":
+                    yield json.dumps({"type": "module", "module": ev.payload["module"],
+                                      "elapsed": round(loop.time() - t0, 2),
+                                      "results": [r.model_dump(mode="json") for r in ev.payload["results"]]}) + "\n"
+                else:
+                    yield json.dumps({"type": ev.kind, **ev.payload}) + "\n"
         elapsed = round(loop.time() - t0, 2)
-        yield json.dumps({"type": "done", "elapsed": elapsed}) + "\n"
         await store.history_add(session.sid, query.value, query.type.value, started, elapsed, summary)
+        yield json.dumps({"type": "done", "elapsed": elapsed}) + "\n"
 
-    return StreamingResponse(gen(), media_type="application/x-ndjson")
+    return SearchStream(gen(), media_type="application/x-ndjson")
+
+
+@app.get("/api/health/sites")
+async def health_sites():
+    return {"days": store.SITE_HEALTH_DAYS, "sites": await store.site_health()}
 
 
 @app.get("/api/history")

@@ -75,3 +75,79 @@ def test_failing_pivot_reported():
     events = asyncio.run(go())
     final = events[-1].payload["pivots"]
     assert final[0]["value"] == "pseudo1" and final[0]["status"] == "error" and "relance cassée" in final[0]["error"]
+
+
+def test_closing_runner_waits_for_module_cleanup():
+    from app.core.runner import iter_modules
+
+    async def go():
+        started = asyncio.Event()
+        stopped = asyncio.Event()
+
+        async def slow(query, client):
+            try:
+                started.set()
+                await asyncio.Future()
+            finally:
+                await asyncio.sleep(0)
+                stopped.set()
+
+        async def fast(query, client):
+            await started.wait()
+            return []
+
+        specs = [ModuleSpec("slow", frozenset({InputType.USERNAME}), slow),
+                 ModuleSpec("fast", frozenset({InputType.USERNAME}), fast)]
+        batches = iter_modules(parse_input("@exampleuser"), specs, None)
+        assert (await anext(batches))[0].name == "fast"
+        await batches.aclose()
+        assert stopped.is_set()
+
+    asyncio.run(go())
+
+
+def test_independent_clients_share_http_budget(monkeypatch):
+    from collections import Counter
+
+    import httpx
+
+    from app.core import request_limits as limits
+
+    monkeypatch.setattr(limits, "GLOBAL_LIMIT", 3)
+    monkeypatch.setattr(limits, "DOMAIN_LIMIT", 2)
+    limits.install_request_limits()
+
+    async def go():
+        running = Counter()
+        peaks = Counter()
+        reached = asyncio.Event()
+        unblock = asyncio.Event()
+
+        async def handler(request):
+            domain = request.url.host.split(".")[-2]
+            running[domain] += 1
+            running["global"] += 1
+            peaks[domain] = max(peaks[domain], running[domain])
+            peaks["global"] = max(peaks["global"], running["global"])
+            if peaks["global"] == 3:
+                reached.set()
+            try:
+                await unblock.wait()
+                return httpx.Response(200, text="ok")
+            finally:
+                running[domain] -= 1
+                running["global"] -= 1
+
+        transport = httpx.MockTransport(handler)
+        async with httpx.AsyncClient(transport=transport) as a, httpx.AsyncClient(transport=transport) as b:
+            urls = ["https://one.alpha.test/", "https://two.alpha.test/", "https://three.alpha.test/",
+                    "https://beta.test/", "https://gamma.test/"]
+            tasks = [asyncio.create_task((a if i % 2 else b).get(url)) for i, url in enumerate(urls)]
+            try:
+                await asyncio.wait_for(reached.wait(), 1)
+            finally:
+                unblock.set()
+                await asyncio.wait_for(asyncio.gather(*tasks), 1)
+            assert peaks["global"] == 3 and peaks["alpha"] == 2
+
+    asyncio.run(go())

@@ -7,6 +7,8 @@ function exportJson() {
     generated_at: new Date().toISOString(),
     modules: state.modules,
     pivots: state.pivots,
+    proposed_pivots: state.proposedPivots,
+    interrupted: state.interrupted,
     incomplete: state.incomplete,
     results: state.results,
   };
@@ -50,7 +52,7 @@ function defaultEvidence(r) {
 function addToReport(r) {
   const q = state.query ? { value: state.query.value, type: state.query.type } : null;
   // date de collecte : celle de la recherche qui a produit le résultat (traçabilité)
-  report.items.set(reportKey(r), { result: r, query: q, at: state.collectedAt || new Date().toISOString() });
+  report.items.set(reportKey(r), { result: r, query: q, at: r.collected_at || null });
 }
 function reportEntries() {
   return [...report.items.values()];
@@ -205,7 +207,7 @@ function reportModel() {
     return it && {
       result: it.result,
       query: it.query,
-      at: it.at || null,
+      at: it.result.collected_at || it.at || null,
       level: row.querySelector(".report-row-level").value,
       evidence: row.querySelector(".report-row-ev").value.trim(),
     };
@@ -305,6 +307,7 @@ function reportContent({ meta, rows }, { icons = new Map(), photo = null } = {})
   const account = (x) => [
     x.result.data?.username ? [{ t: x.result.data.username, mono: true }, { br: true }] : "",
     x.result.url && safeUrl(x.result.url) ? { t: x.result.url, href: x.result.url, small: true } : { t: "—" },
+    x.result.created_at ? [{ br: true }, `Créé vers ${fmtDay(x.result.created_at)}`] : "",
   ];
   const dates = items.map((x) => x.at).filter(Boolean).sort();
   const sections = [];
@@ -430,12 +433,16 @@ function reportContent({ meta, rows }, { icons = new Map(), photo = null } = {})
   // annexes
   const annexes = [
     { title: "A. Journal des sources", blocks: [{ table: {
-      head: ["Réf.", "Élément", "Adresse exacte", "Module", "Consulté le", "Archives"],
+      head: ["Réf.", "Élément", "URL probante", "Module", "Collecte (UTC)", "Archives"],
       rows: items.map((x) => {
-        const u = x.result.url && safeUrl(x.result.url);
-        return [{ t: x.sid, anchor: x.sid, mono: true }, x.result.platform,
-          u ? { t: x.result.url, href: u, small: true } : "—", { t: x.result.module, mono: true },
-          fmtWhen(x.at), u ? { t: "Wayback", href: `https://web.archive.org/web/*/${u}`, small: true } : "—"];
+        const address = x.result.evidence_url === undefined ? x.result.url : x.result.evidence_url;
+        const u = address && safeUrl(address);
+        const archive = x.result.url && safeUrl(x.result.url);
+        const label = [x.result.platform, availabilityLabel(x.result)].filter(Boolean).join(" · ");
+        return [{ t: x.sid, anchor: x.sid, mono: true }, label,
+          u ? { t: address, href: u, small: true } : "—", { t: x.result.module, mono: true },
+          x.result.collected_at || fmtWhen(x.at),
+          archive ? { t: "Wayback", href: `https://web.archive.org/web/*/${archive}`, small: true } : "—"];
       }),
     } }] },
     { title: "B. Échelle de confiance", blocks: [{ table: {

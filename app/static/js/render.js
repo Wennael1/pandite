@@ -31,6 +31,16 @@ function defaultTab(c) {
 function render() {
   $("#r-tools").href = `/outils#${({ username: "pseudo", email: "email", phone: "telephone", name: "nom", domain: "domaine", ip: "domaine" })[state.query?.type] || ""}`;
   state.shown = dedupResults(state.results);
+  let reportUpdated = false;
+  for (const r of state.shown) {
+    const item = report.items.get(reportKey(r));
+    if (item && (item.result.confirmation !== r.confirmation || item.result.module !== r.module
+                 || item.result.evidence_url !== r.evidence_url || item.result.collected_at !== r.collected_at)) {
+      item.result = r;
+      reportUpdated = true;
+    }
+  }
+  if (reportUpdated) saveReport();
   const c = counts();
   if (!state.tabChosen) state.tab = defaultTab(c);
   $("#s-found").textContent = c.confirmed;
@@ -48,6 +58,7 @@ function render() {
   renderModules();
   renderNotices();
   renderPivots();
+  renderProposedPivots();
   renderProfile();
   renderTabs(c);
   renderCards();
@@ -81,9 +92,11 @@ function renderNotices() {
     return line;
   }));
   const inc = $("#incomplete");
-  if (state.cancelled) {
+  if (state.cancelled || state.interrupted) {
     inc.hidden = false;
-    $("#incomplete-text").textContent = "Recherche annulée. Résultats partiels affichés — relancez pour une enquête complète.";
+    $("#incomplete-text").textContent = state.cancelled
+      ? "Recherche annulée. Résultats partiels affichés."
+      : "Flux de recherche interrompu. Résultats partiels affichés.";
   } else {
     inc.hidden = !state.incomplete.length;
     $("#incomplete-text").textContent = state.incomplete.length
@@ -102,6 +115,22 @@ function renderPivots() {
       : state.done ? "" : " · en cours";
     chip.append(el("span", null, ` ${p.strong ? "" : "(supposition) "}${p.source}${n}`));
     if (p.status === "error") chip.title = p.error || "erreur";
+    return chip;
+  }));
+}
+
+function renderProposedPivots() {
+  const box = $("#proposed-pivots");
+  box.hidden = !state.proposedPivots.length;
+  box.replaceChildren(el("span", "pivots-title", "Pivots proposés"), ...state.proposedPivots.map((p) => {
+    const chip = el("span", "pivot-chip guess");
+    chip.append(el("b", null, p.value), el("span", null, p.source));
+    const btn = el("button", "btn small", "Lancer");
+    btn.type = "button";
+    btn.disabled = !state.done;
+    btn.setAttribute("aria-label", `Lancer la recherche de ${p.value}`);
+    btn.addEventListener("click", () => search(null, p));
+    chip.append(btn);
     return chip;
   }));
 }
@@ -298,7 +327,7 @@ function cardId(r) { return r.data?._id ? `card-${r.data._id}` : `card-${r.modul
 // cartes gardées d'un rendu à l'autre (clé -> nœud) : pas de reconstruction, pas de logos rechargés
 const cardCache = new Map();
 function cardSignature(r) {
-  return [bucket(r), r.platform, r.module, r.url, r.confirmation, r.confirmation_reason, r.via, r.error,
+  return [bucket(r), r.platform, r.module, r.url, r.confirmation, r.confirmation_reason, r.via, r.error, r.availability, r.evidence_url, r.collected_at, r.created_at,
     Object.keys(r.data || {}).length].join("");
 }
 
@@ -311,10 +340,24 @@ function buildCard(r) {
   node.querySelector(".platform").textContent = r.platform;
   node.querySelector(".module").textContent = r.module;
   const s = node.querySelector(".status");
-  s.textContent = b === "confirmed" && r.confirmation === "probable" ? "Probable" : STATUS_TEXT[b];
+  s.textContent = availabilityLabel(r) || (b === "confirmed" && r.confirmation === "probable" ? "Probable" : STATUS_TEXT[b]);
   s.classList.add(STATUS_CLASS[b]);
   const url = r.url && safeUrl(r.url);
   if (url) { const a = node.querySelector(".link"); a.href = url; a.textContent = url; }
+  const source = node.querySelector(".evidence-url");
+  const evidence = r.evidence_url && safeUrl(r.evidence_url);
+  if (evidence) {
+    source.href = evidence;
+    source.textContent = evidence === url ? "URL probante" : `Source · ${evidence}`;
+    source.hidden = false;
+  }
+  const time = node.querySelector(".collected-at");
+  if (r.collected_at) {
+    time.dateTime = r.collected_at;
+    time.textContent = `Collecté le ${new Date(r.collected_at).toLocaleString("fr-FR")}`;
+    time.title = r.collected_at;
+  }
+  node.querySelector(".created-at").textContent = r.created_at ? `Créé vers ${fmtDay(r.created_at)}` : "";
   renderData(node.querySelector(".data"), r.data);
   node.querySelector(".err").textContent = r.error || "";
   node.querySelector(".login-btn").hidden = b !== "action";

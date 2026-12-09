@@ -16,6 +16,7 @@ const state = {
   modules: [],
   results: [],
   pivots: [],
+  proposedPivots: [],
   incomplete: [],
   tab: "confirmed",
   tabChosen: false, // l'utilisateur a cliqué un onglet : on ne le change plus automatiquement
@@ -25,6 +26,7 @@ const state = {
   timer: null,
   done: false,
   cancelled: false,
+  interrupted: false,
   abort: null,
   shown: [], // résultats dédupliqués pour l'affichage (Twitter/X fusionnés, etc.)
   history: [], // recherches de l'analyse en cours (persistées, vidées par « Nouvelle analyse »)
@@ -36,6 +38,7 @@ const state = {
 // Chaque entrée : clé -> { result, query:{value,type} }. Persisté dans ce navigateur.
 const report = { items: new Map() };
 function reportKey(r) {
+  if (r.data?._group) return "id:" + r.data._group;
   return r.data?._id ? "id:" + r.data._id : r.url ? "u:" + r.url : "m:" + r.module + "|" + r.platform;
 }
 function saveReport() {
@@ -78,6 +81,9 @@ function refreshDetected() {
 
 // ---------- classement (le serveur fournit category, status_detail et confirmation) ----------
 const isConfirmed = (r) => (r.confirmation === "confirmé" ? 1 : 0);
+const verdictRank = (r) => r.exists === false ? 0 : r.exists == null ? 1
+  : ({ "confirmé": 4, probable: 3 }[r.confirmation] || 2);
+const availabilityLabel = (r) => ({ taken: "Identifiant pris", available: "Disponible", unknown: "Disponibilité inconnue" })[r.availability];
 const levelRank = (r) => ({ "confirmé": 2, probable: 1 }[r.confirmation] || 0);
 const isLink = (r) => r.category === "link" || r.data?.kind === "search_link";
 
@@ -113,7 +119,8 @@ function canonDomain(r) {
 }
 function usernameOf(r) {
   const u = r.data?.username;
-  if (u) return String(u).toLowerCase();
+  if (u) return String(u).replace(/^@/, "").toLowerCase();
+  if (r.availability || r.data?._origin === "email") return "";
   if (r.url) {
     try {
       const seg = new URL(r.url).pathname.replace(/\/+$/, "").split("/").filter(Boolean).pop();
@@ -125,42 +132,33 @@ function usernameOf(r) {
 // fusionne plusieurs résultats de compte (même plateforme + même pseudo) en une seule carte
 function mergeAccounts(rs, dom) {
   const fields = (r) => Object.keys(r.data || {}).filter((k) => !k.startsWith("_")).length;
-  const sorted = [...rs].sort((a, b) => levelRank(b) - levelRank(a) || fields(b) - fields(a));
+  const sorted = [...rs].sort((a, b) => verdictRank(b) - verdictRank(a) || fields(b) - fields(a));
   const rep = sorted[0];
   const data = {};
-  for (const r of sorted) for (const [k, v] of Object.entries(r.data || {})) {
+  for (const r of sorted.filter((r) => r.exists === rep.exists)) for (const [k, v] of Object.entries(r.data || {})) {
     if (!k.startsWith("_") && (data[k] == null || data[k] === "")) data[k] = v;
   }
   const modules = [...new Set(rs.map((r) => r.module.split(" ·")[0].split("(")[0].trim()))];
-  const best = sorted.find((r) => r.confirmation) || rep;
   return {
     ...rep,
     platform: PLATFORM_NAME[dom] || rep.platform,
     module: modules.join(", "),
-    confirmation: best.confirmation,
-    confirmation_reason: best.confirmation_reason,
-    data: { ...data, _id: "merge:" + dom + "|" + usernameOf(rep), _sources: modules, _merged: rs.length },
+    data: { ...data, _id: rep.data?._id, _group: rs[0].data?._id, _sources: modules, _merged: rs.length },
   };
 }
 // renvoie les résultats avec les comptes en double fusionnés ; le reste intact
 function dedupResults(results) {
   const groups = new Map(), others = [];
   for (const r of results) {
-    if (r.category !== "account" || !r.exists || bucket(r) === "unknown") { others.push(r); continue; }
+    if (r.category !== "account" || bucket(r) === "action") { others.push(r); continue; }
     const dom = canonDomain(r), user = usernameOf(r);
-    if (!dom || !user) { others.push(r); continue; }
-    const key = dom + "|" + user;
+    if (!dom) { others.push(r); continue; }
+    const key = user ? `${dom}|user:${user}`
+      : `${dom}|site:${(PLATFORM_NAME[dom] || r.platform).toLowerCase()}`;
     (groups.get(key) || groups.set(key, []).get(key)).push(r);
   }
-  const haveDom = new Set([...groups.keys()].map((k) => k.split("|")[0]));
-  // retire les cartes « racine » (x.com/ sans pseudo) quand le vrai compte existe déjà
-  const cleaned = others.filter((r) => {
-    if (r.category !== "account" || !r.exists) return true;
-    const dom = canonDomain(r);
-    return !(dom && !usernameOf(r) && haveDom.has(dom));
-  });
   const merged = [...groups].map(([key, rs]) => rs.length === 1 ? rs[0] : mergeAccounts(rs, key.split("|")[0]));
-  return [...cleaned, ...merged];
+  return [...others, ...merged];
 }
 
 // durée en secondes, à la française : 4,2 s

@@ -64,3 +64,14 @@ async def github_created_at(account_id: int | str, client: httpx.AsyncClient) ->
     except (httpx.HTTPError, ValueError):
         return None
     return None
+
+def explicit_created_at(data: dict) -> str | None:
+    """Normalise les dates explicites et préserve la précision du jour."""
+    for key in ("created_at", "createdAt", "created"):
+        value = data.get(key)
+        if isinstance(value, str) and re.match(r"^\d{4}-\d{2}-\d{2}", value):
+            try:
+                return datetime.fromisoformat(value.replace("Z", "+00:00")).date().isoformat()
+            except ValueError:
+                continue
+    return None

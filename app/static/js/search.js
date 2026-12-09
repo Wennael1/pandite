@@ -27,12 +27,13 @@ function pickImage(f) {
   refreshDetected();
 }
 
-async function search(ev) {
+async function search(ev, pivot = null) {
   ev?.preventDefault();
-  if (state.forcedType === "image") return searchImage();
+  if (!pivot && state.forcedType === "image") return searchImage();
   $("#img-result").hidden = true;
-  const q = $("#q").value.trim();
+  const q = pivot?.value || $("#q").value.trim();
   if (!q) return;
+  if (pivot) { $("#q").value = q; selectType(pivot.type); }
   $("#error").hidden = true;
   $("#go").disabled = true;
 
@@ -40,8 +41,10 @@ async function search(ev) {
   const abort = new AbortController();
   cardCache.clear(); // une autre recherche : les cartes gardées ne valent plus
   Object.assign(state, {
-    query: null, modules: [], results: [], pivots: [], incomplete: [], done: false, cancelled: false,
-    tabChosen: false, abort, shown: [], t0: performance.now(), collectedAt: new Date().toISOString(),
+    query: null, modules: [], results: [], pivots: [], proposedPivots: [], incomplete: [], done: false,
+    cancelled: false, interrupted: false, elapsedFinal: null,
+    hypothesis: !!pivot || (state.hypothesis && state.query?.value === q),
+    tabChosen: false, abort, shown: [], t0: performance.now(),
   });
   updateReportBtn(); // le dossier d'enquête est conservé entre les recherches
   clearInterval(state.timer);
@@ -51,13 +54,16 @@ async function search(ev) {
     res = await fetch("/api/search/stream", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ query: q, type: state.forcedType || null, modules: selectedModules() }),
+      body: JSON.stringify({ query: q, type: pivot?.type || state.forcedType || null,
+        modules: selectedModules(), hypothesis: !!state.hypothesis }),
       signal: abort.signal,
     });
   } catch (e) {
+    if (state.abort !== abort) return;
     if (e.name === "AbortError") return; // annulée avant même la réponse
     return fail("Serveur injoignable");
   }
+  if (state.abort !== abort) return;
   if (!res.ok) {
     let msg = `Erreur ${res.status}`;
     try { const j = await res.json(); if (typeof j.detail === "string") msg = j.detail; } catch {}
@@ -71,10 +77,14 @@ async function search(ev) {
   state.timer = setInterval(renderTime, 100);
 
   try {
-    await readStream(res, handle);
+    const completed = await readStream(res, (msg) => {
+      if (state.abort === abort) handle(msg);
+    });
+    if (state.abort !== abort) return;
+    state.interrupted = !completed && !state.cancelled;
   } catch (e) {
-    if (e.name === "AbortError") state.cancelled = true;
-    else { state.cancelled = true; } // flux interrompu : on finalise proprement avec le partiel
+    if (state.abort !== abort) return;
+    if (!state.cancelled) state.interrupted = true;
   }
   finish();
 }
@@ -94,8 +104,8 @@ function newAnalysis() {
   updateReportBtn();
   cardCache.clear(); // une autre recherche : les cartes gardées ne valent plus
   Object.assign(state, {
-    query: null, modules: [], results: [], pivots: [], incomplete: [], shown: [],
-    done: false, cancelled: false, tabChosen: false, abort: null, text: "",
+    query: null, modules: [], results: [], pivots: [], proposedPivots: [], incomplete: [], shown: [],
+    done: false, cancelled: false, interrupted: false, hypothesis: false, tabChosen: false, abort: null, text: "",
   });
   clearInterval(state.timer);
   $("#q").value = "";
@@ -119,11 +129,11 @@ function searchId() { return `${state.query.type || "auto"}:${state.query.value}
 
 function snapshot() {
   return {
-    id: searchId(), value: state.query.value, type: state.query.type,
-    at: new Date().toISOString(), counts: counts(), cancelled: state.cancelled,
+    id: searchId(), value: state.query.value, type: state.query.type, hypothesis: state.hypothesis,
+    at: new Date().toISOString(), counts: counts(), cancelled: state.cancelled, interrupted: state.interrupted,
     elapsed: state.elapsedFinal != null ? state.elapsedFinal : (performance.now() - state.t0) / 1000,
     query: state.query, results: state.results, modules: state.modules,
-    pivots: state.pivots, incomplete: state.incomplete,
+    pivots: state.pivots, proposedPivots: state.proposedPivots, incomplete: state.incomplete,
   };
 }
 
@@ -167,9 +177,9 @@ function restoreSnapshot(snap) {
   cardCache.clear(); // une autre recherche : les cartes gardées ne valent plus
   Object.assign(state, {
     query: snap.query, results: snap.results || [], modules: snap.modules || [],
-    pivots: snap.pivots || [], incomplete: snap.incomplete || [], shown: [],
-    done: true, cancelled: !!snap.cancelled, tabChosen: false, abort: null,
-    text: "", elapsedFinal: snap.elapsed, activeId: snap.id, collectedAt: snap.at,
+    pivots: snap.pivots || [], proposedPivots: snap.proposedPivots || [], incomplete: snap.incomplete || [], shown: [],
+    done: true, hypothesis: !!snap.hypothesis, cancelled: !!snap.cancelled, interrupted: !!snap.interrupted, tabChosen: false, abort: null,
+    text: "", elapsedFinal: snap.elapsed, activeId: snap.id,
   });
   $("#q").value = snap.query?.value || "";
   $("#filter").value = "";
@@ -207,7 +217,7 @@ function renderHistory() {
     const head = el("div", "history-head");
     head.append(el("span", "history-type", TYPE_LABEL[h.type] || h.type || "Auto"));
     head.append(el("b", null, h.value));
-    if (h.cancelled) head.append(el("span", "history-badge", "annulée"));
+    if (h.cancelled || h.interrupted) head.append(el("span", "history-badge", h.cancelled ? "annulée" : "interrompue"));
     const meta = el("div", "history-meta");
     const c = h.counts || {};
     const when = new Date(h.at).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" });
@@ -231,17 +241,32 @@ function renderHistory() {
 async function readStream(res, onMsg) {
   const reader = res.body.getReader();
   const dec = new TextDecoder();
-  let buf = "";
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buf += dec.decode(value, { stream: true });
-    let i;
-    while ((i = buf.indexOf("\n")) >= 0) {
-      const line = buf.slice(0, i).trim();
-      buf = buf.slice(i + 1);
-      if (line) onMsg(JSON.parse(line));
+  let buf = "", completed = false;
+  function deliver(line) {
+    if (!line.trim()) return;
+    const msg = JSON.parse(line);
+    if (msg.type === "done") completed = true;
+    onMsg(msg);
+  }
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) {
+        deliver(buf + dec.decode());
+        return completed;
+      }
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf("\n")) >= 0) {
+        deliver(buf.slice(0, i));
+        buf = buf.slice(i + 1);
+      }
     }
+  } catch (error) {
+    await reader.cancel().catch(() => {});
+    throw error;
+  } finally {
+    reader.releaseLock();
   }
 }
 
@@ -278,8 +303,10 @@ function handle(msg) {
       const c = msg.confirmations[r.data?._id];
       if (c) { r.confirmation = c.level; r.confirmation_reason = c.reason; }
     }
+    if (report.items.size) saveReport();
     if (msg.pivots) state.pivots = msg.pivots; // état final des relances, avec compteurs
     state.incomplete = msg.incomplete || [];
+    state.proposedPivots = msg.proposed_pivots || [];
     scheduleRender();
   } else if (msg.type === "done") {
     state.elapsedFinal = msg.elapsed;
@@ -295,11 +322,12 @@ function finish() {
   $("#export").disabled = false;
   $("#cancel-btn").hidden = true;
   $("#bar").classList.add("done");
-  if (state.cancelled) for (const m of state.modules) if (m.status === "running") m.status = "warn";
+  if (state.cancelled || state.interrupted) for (const m of state.modules) if (m.status === "running") m.status = "warn";
   const c = counts();
   const p = $("#aria-progress");
   if (p) p.textContent = state.cancelled
     ? "Recherche annulée. Résultats partiels."
+    : state.interrupted ? "Flux de recherche interrompu. Résultats partiels."
     : `Recherche terminée : ${c.confirmed} confirmés, ${c.possible} possibles.`;
   render();
   pushHistory(); // garde la recherche dans l'historique (restaurée au rafraîchissement)

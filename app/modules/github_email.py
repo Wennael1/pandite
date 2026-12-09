@@ -57,7 +57,8 @@ async def _search(email: str, client: httpx.AsyncClient) -> dict | None:
 @module(name="github_email", inputs={InputType.EMAIL}, timeout=20,
         description="Compte GitHub lié à l'email (commits publics)")
 async def run(query: Query, client: httpx.AsyncClient) -> list[Result]:
-    base = dict(module="github_email", platform="GitHub", domain="github.com")
+    evidence = str(httpx.URL(API, params={"q": f"author-email:{query.value} is:public", "per_page": 5}))
+    base = dict(module="github_email", platform="GitHub", domain="github.com", evidence_url=evidence)
     found = await _search(query.value, client)
     if found is None:
         return [Result(**base, exists=None, status_detail="quota",
@@ -72,7 +73,7 @@ async def run(query: Query, client: httpx.AsyncClient) -> list[Result]:
     if found["names"]:
         # info seulement : nom tapé dans la configuration git, sans compte GitHub rattaché (non vérifié)
         return [Result(module="github_email", platform="GitHub : nom dans des commits", domain="github.com",
-                       exists=True, category="info",
+                       exists=True, category="info", evidence_url=evidence,
                        data={"commit_author_names": found["names"], "commits_with_this_email": found["total"],
                              "note": "nom déclaré dans la configuration git, non vérifié"})]
     return [Result(**base, exists=False)]
