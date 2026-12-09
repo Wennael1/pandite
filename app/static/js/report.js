@@ -2,6 +2,7 @@
 
 // ---------- export ----------
 function exportJson() {
+  const redacted = $("#export-redacted").checked;
   const payload = {
     query: state.query,
     generated_at: new Date().toISOString(),
@@ -12,10 +13,10 @@ function exportJson() {
     incomplete: state.incomplete,
     results: state.results,
   };
-  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+  const blob = new Blob([JSON.stringify(redacted ? redactExport(payload) : payload, null, 2)], { type: "application/json" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  const safe = (state.query?.value || "resultats").replace(/[^\w.@+-]/g, "_");
+  const safe = (redacted ? "expurge" : state.query?.value || "resultats").replace(/[^\w.@+-]/g, "_");
   a.download = `osint-${safe}-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.json`;
   a.click();
   URL.revokeObjectURL(a.href);
@@ -212,7 +213,8 @@ function reportModel() {
       evidence: row.querySelector(".report-row-ev").value.trim(),
     };
   }).filter(Boolean);
-  return { meta, rows };
+  const model = { meta, rows };
+  return $("#report-redacted").checked ? redactExport(model) : model;
 }
 
 // ---------- contenu du rapport : un seul modèle, deux rendus (HTML / PDF et Markdown) ----------
@@ -339,7 +341,7 @@ function reportContent({ meta, rows }, { icons = new Map(), photo = null } = {})
     { ul: [
       "Sources ouvertes uniquement : profils publics, DNS, certificats, archives web, annuaires. Aucune base de données volée, aucune connexion à un compte qui n'appartient pas à l'analyste.",
       "Recoupement : un compte n'est retenu avec une confiance élevée que si une source directe le rattache à la cible (Gravatar, GHunt, LastPass) ou si deux modules indépendants le trouvent sur la même plateforme. Une seule source ne suffit jamais à une conclusion.",
-      "Pivots : chaque identifiant découvert (pseudo, email) est relancé sur les autres sources ; la chaîne des pivots est détaillée dans l'analyse.",
+      "Pivots : les identifiants les mieux étayés peuvent être relancés automatiquement. La chaîne des relances est détaillée dans l'analyse.",
       "Chaque ligne a été relue par l'analyste, qui en a fixé le niveau de confiance (échelle en annexe B) et la preuve du lien.",
     ] },
     { h3: "Limites" },
@@ -642,6 +644,7 @@ function saveBlob(blob, name) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 function reportFileName() {
+  if ($("#report-redacted").checked) return "rapport-osint-expurge";
   const t = reportTargets()[0]?.value || "dossier";
   return `rapport-osint-${t.replace(/[^\w.@+-]/g, "_")}-${new Date().toISOString().slice(0, 10)}`;
 }
@@ -667,6 +670,7 @@ function downloadMarkdown() {
 async function downloadReport() {
   const model = reportModel();
   if (!model.rows.length) return;
+  const name = reportFileName();
   const btn = $("#report-pdf"), note = $("#report-note");
   const label = btn.textContent;
   btn.disabled = true; btn.textContent = "Préparation du PDF…"; note.hidden = true;
@@ -681,10 +685,10 @@ async function downloadReport() {
       try { const j = await r.json(); if (typeof j.detail === "string") msg = j.detail; } catch {}
       throw new Error(msg);
     }
-    saveBlob(await r.blob(), reportFileName() + ".pdf");
+    saveBlob(await r.blob(), name + ".pdf");
   } catch (e) {
     // repli : le même rapport en HTML, à ouvrir puis imprimer en PDF depuis le navigateur
-    saveBlob(new Blob([await buildReport(model, { forPdf: false })], { type: "text/html" }), reportFileName() + ".html");
+    saveBlob(new Blob([await buildReport(model, { forPdf: false })], { type: "text/html" }), name + ".html");
     note.textContent = `PDF indisponible (${e.message}) : le rapport a été téléchargé en HTML, à ouvrir puis imprimer en PDF.`;
     note.hidden = false;
   } finally {
