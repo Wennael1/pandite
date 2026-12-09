@@ -12,7 +12,7 @@ window.imint = (() => {
   };
   const ENGINE = { google_lens: "Google Lens", yandex: "Yandex", bing: "Bing", tineye: "TinEye" };
   const MAPS = { openstreetmap: "OpenStreetMap", google_maps: "Google Maps", google_street_view: "Street View",
-    mapillary: "Mapillary" };
+    mapillary: "Mapillary", esri_wayback: "Satellite historique (Esri Wayback)" };
 
   function el(tag, cls, text) {
     const e = document.createElement(tag);

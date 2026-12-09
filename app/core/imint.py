@@ -30,7 +30,7 @@ Image.MAX_IMAGE_PIXELS = 50_000_000  # au-delà : erreur (bombe de décompressio
 # composants affichés dans la liste des modules de l'interface (type d'entrée « image »)
 COMPONENTS = [
     ("image_exif", "Métadonnées EXIF : appareil, objectif, date de prise de vue, logiciel, auteur, n° de série"),
-    ("image_geoloc", "Position GPS de la photo -> adresse (OpenStreetMap / Nominatim) et liens de cartes, Street View"),
+    ("image_geoloc", "Position GPS de la photo -> adresse (OpenStreetMap / Nominatim) et liens de cartes, Street View, Esri Wayback"),
     ("image_hash", "Empreintes SHA-256 et dHash (comparaison avec d'autres images ou avatars)"),
     ("image_reverse", "Recherche d'image inversée : Google Lens, Yandex, Bing, TinEye"),
     ("image_sun", "Position du soleil (azimut, élévation, ombres) au lieu et à l'heure de la photo : calcul local"),
@@ -146,6 +146,9 @@ def map_links(lat: float, lon: float) -> dict:
         "google_maps": f"https://www.google.com/maps/search/?api=1&query={lat},{lon}",
         "google_street_view": f"https://www.google.com/maps/@?api=1&map_action=pano&viewpoint={lat},{lon}",
         "mapillary": f"https://www.mapillary.com/app/?lat={lat}&lng={lon}&z=17",
+        # imagerie satellite historique Esri : paramètre « mapCenter=lon,lat,zoom » (lu dans le code de l'appli
+        # livingatlas.arcgis.com/wayback le 2026-12-09) ; simple lien, rien n'est envoyé par le serveur
+        "esri_wayback": f"https://livingatlas.arcgis.com/wayback/#mapCenter={lon}%2C{lat}%2C17&mode=explore",
     }
 
 

@@ -58,6 +58,11 @@ def test_dhash_close_for_resized_copy():
     assert distance <= 6
 
 
+def test_map_links_include_esri_wayback():
+    links = imint.map_links(48.858333, 2.294444)
+    assert links["esri_wayback"] == "https://livingatlas.arcgis.com/wayback/#mapCenter=2.294444%2C48.858333%2C17&mode=explore"
+
+
 def test_reverse_links_are_encoded():
     links = imint.reverse_search_links("https://ex.com/a b.jpg?x=1")
     assert links["tineye"] == "https://tineye.com/search?url=https%3A%2F%2Fex.com%2Fa%20b.jpg%3Fx%3D1"
