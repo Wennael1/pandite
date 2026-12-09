@@ -14,7 +14,9 @@
     return node;
   }
 
-  const normalize = (text) => text.toLocaleLowerCase("fr").normalize("NFD").replace(/\p{M}/gu, "");
+  const DEAD_LABELS = { "mort": "lien mort", "parqué": "domaine parqué ou à vendre" };
+
+  const normalize =(text) => text.toLocaleLowerCase("fr").normalize("NFD").replace(/\p{M}/gu, "");
 
   function addCategory(category) {
     const anchor = element("a", "btn small", category.title);
@@ -33,6 +35,15 @@
       const details = element("span", "muted", tool.use);
       if (tool.group) details.prepend(element("span", "tool-group", tool.group + " · "));
       row.append(link, details, element("span", "tool-access", tool.access));
+      // marquage écrit par scripts/check_tools.py --apply : le lien reste lisible mais n’est plus ouvert
+      const dead = DEAD_LABELS[tool.status];
+      if (dead) {
+        row.classList.add("tool-dead");
+        link.removeAttribute("href");
+        link.setAttribute("aria-disabled", "true");
+        details.append(element("span", "tool-warning",
+          ` · ${dead}${tool.checked_at ? ` (contrôle du ${tool.checked_at})` : ""}`));
+      }
       list.append(row);
       const search = normalize([category.title, tool.name, tool.group, tool.use, tool.access, tool.url].join(" "));
       return { row, search };

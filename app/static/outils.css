@@ -16,3 +16,5 @@
   .tool-row { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; }
   .tool-row > .muted { grid-column: 1 / -1; grid-row: 2; }
 }
+.tool-dead .tool-name { color: var(--text-2); text-decoration: line-through; }
+.tool-warning { color: var(--danger); }

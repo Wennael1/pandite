@@ -50,3 +50,6 @@ def test_tools_available_without_terms(monkeypatch):
             ), tool["url"]
             assert 0 < len(tool["use"].split()) <= 8
             assert tool["access"] in {"gratuit", "freemium", "compte", "clé"}
+            # marquage de scripts/check_tools.py --apply
+            assert tool.get("status") in (None, "mort", "parqué")
+            assert ("status" in tool) == ("checked_at" in tool)
