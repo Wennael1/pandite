@@ -116,12 +116,12 @@ def proposed_pivots(query: Query, results: list[Result], *, launched: Sequence[P
     proposed = []
     for p in candidates:
         key = (p.type, p.value.casefold())
-        if key not in seen:
-            if p.type != "id":
-                try:
-                    parse_input(p.value, p.type)
-                except ValueError:
-                    continue
+        # un identifiant interne (uid, id numérique) ne se recherche pas : il reste sur sa carte
+        if key not in seen and p.type != "id":
+            try:
+                parse_input(p.value, p.type)
+            except ValueError:
+                continue
             seen.add(key)
             proposed.append(p)
     return proposed

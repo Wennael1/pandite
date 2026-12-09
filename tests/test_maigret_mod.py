@@ -115,13 +115,12 @@ def test_extracted_profile_pivots_in_investigation(monkeypatch):
     proposals = final["proposed_pivots"]
     assert {p["value"] for p in proposals} == {
         "lien-gamma", "lien-delta", "lien-incertain", "alias_extrait", "autre_alias",
-        "pivot@example.org", "second@example.org", "alias_public", "ancien_alias", "1035577", "1234",
+        "pivot@example.org", "second@example.org", "alias_public", "ancien_alias",
     }
     assert all(not p["strong"] for p in proposals)
     assert len(proposals) == len({p["value"] for p in proposals})
-    assert {(p["type"], p["value"]) for p in proposals if p["type"] == "id"} == {
-        ("id", "1035577"), ("id", "1234"),
-    }
+    # les identifiants internes ne se recherchent pas : jamais proposés comme pivots
+    assert not [p for p in proposals if p["type"] == "id"]
 
 
 def test_missing_library_gives_clear_error(monkeypatch):
