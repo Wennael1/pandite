@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import itertools
 import re
 from uuid import uuid4
@@ -182,8 +183,20 @@ def _availability_only(r: Result) -> bool:
     return base_module(r) == "user_scanner" or r.availability is not None or bool(r.data.get("_availability_only"))
 
 
-def confirm(results: list[Result], avatar_hashes: dict[str, AvatarHash] | None = None) -> dict[str, dict]:
-    """id du résultat -> {"level": confirmé|probable|possible, "reason": texte}."""
+def email_gravatar_hashes(query: Query) -> frozenset[str]:
+    """Empreintes Gravatar (MD5 et SHA-256) de l'email cherché."""
+    if query.type is not InputType.EMAIL:
+        return frozenset()
+    email = query.value.strip().lower().encode()
+    return frozenset({hashlib.md5(email).hexdigest(), hashlib.sha256(email).hexdigest()})
+
+
+def confirm(results: list[Result], avatar_hashes: dict[str, AvatarHash] | None = None,
+            email_hashes: Set[str] = frozenset()) -> dict[str, dict]:
+    """id du résultat -> {"level": confirmé|probable|possible, "reason": texte}.
+
+    email_hashes : empreintes Gravatar de l'email cherché ; un compte dont l'URL Gravatar
+    (data.gravatar_hash, ex. Docker Hub) porte la même empreinte a été créé avec cet email."""
     accounts = [r for r in results if is_account(r)]
     out: dict[str, dict] = {}
 
@@ -194,7 +207,9 @@ def confirm(results: list[Result], avatar_hashes: dict[str, AvatarHash] | None =
     # Sources directes et rattachement à la plateforme où le pseudo a été déclaré.
     for r in accounts:
         mod, origin = base_module(r), r.data.get("_origin")
-        if origin == "pivot" and not r.data.get("_pivot_strong"):
+        if r.data.get("gravatar_hash") and r.data["gravatar_hash"].lower() in email_hashes:
+            set_(r, CONFIRMED, "l'avatar Gravatar du compte est calculé à partir de l'email cherché")
+        elif origin == "pivot" and not r.data.get("_pivot_strong"):
             set_(r, POSSIBLE, "pseudo proposé : rattachement à vérifier")
         elif mod == "user_scanner":
             continue  # même en relance, le test de disponibilité doit être recoupé
@@ -275,6 +290,7 @@ async def investigate(query: Query, specs: list[ModuleSpec], client: httpx.Async
     run_id = uuid4().hex
     everything: list[Result] = []
 
+    email_hashes = email_gravatar_hashes(query)
     initial_pivot = (Pivot(type=query.type, value=query.value, source="pivot proposé", strong=False)
                      if hypothesis else None)
 
@@ -327,7 +343,8 @@ async def investigate(query: Query, specs: list[ModuleSpec], client: httpx.Async
     for hop in range(MAX_HOPS):
         confirmed_profiles = set()
         if any(p.profile_link for r in everything for p in r.pivots):
-            confirmed_profiles = {key for key, c in confirm(everything).items() if c["level"] == CONFIRMED}
+            confirmed_profiles = {key for key, c in confirm(everything, email_hashes=email_hashes).items()
+                                  if c["level"] == CONFIRMED}
         usernames = collect_pivots(query, everything, limit=100, confirmed_profiles=confirmed_profiles)
         remaining_usernames = MAX_PIVOTS - sum(p.type is InputType.USERNAME for p in launched)
         pivots = [p for p in usernames if specs_by_type[p.type]
@@ -393,7 +410,7 @@ async def investigate(query: Query, specs: list[ModuleSpec], client: httpx.Async
     hashes = {}
     if len({domain for _, domain in avatar_candidates if domain}) > 1:
         hashes = await fingerprint_urls(url for url, domain in avatar_candidates if domain)
-    confirmations = confirm(everything, hashes)
+    confirmations = confirm(everything, hashes, email_hashes)
     for r in everything:
         c = confirmations.get(r.data["_id"])
         if c:

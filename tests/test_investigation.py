@@ -1,5 +1,6 @@
 """Pivots et confirmation croisée (hors ligne)."""
 import asyncio
+import hashlib
 
 from app.core import investigation as inv
 from app.core.inputs import parse_input
@@ -266,3 +267,14 @@ def test_guess_never_runs_automatically_or_becomes_an_anchor():
     events = _run_with([email], [], hypothesis=True)
     assert [e.kind for e in events] == ["module", "confirm"]
     assert email.confirmation == "possible" and not email.pivots[0].strong
+
+
+def test_gravatar_hash_of_searched_email_confirms_account():
+    hashes = inv.email_gravatar_hashes(parse_input("compte.fictif@example.org"))
+    md5 = hashlib.md5(b"compte.fictif@example.org").hexdigest()
+    assert md5 in hashes and inv.email_gravatar_hashes(parse_input("panditezzq")) == frozenset()
+    proposed = dict(origin="pivot", pivot_strong=False, domain="hub.docker.com", username="panditezzq", _id="d")
+    match = R("docker_hub · panditezzq", "Docker Hub", gravatar_hash=md5, **proposed)
+    assert inv.confirm([match], email_hashes=hashes)["d"]["level"] == "confirmé"
+    other = R("docker_hub · panditezzq", "Docker Hub", gravatar_hash="0" * 32, **proposed)
+    assert inv.confirm([other], email_hashes=hashes)["d"]["level"] == "possible"

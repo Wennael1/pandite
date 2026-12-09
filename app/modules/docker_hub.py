@@ -1,6 +1,6 @@
 """Profil utilisateur Docker Hub et première page de ses dépôts publics."""
 import re
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 import httpx
 
@@ -12,6 +12,18 @@ API = "https://hub.docker.com/v2"
 USERNAME = re.compile(r"[a-z0-9][a-z0-9_-]*")
 HEADERS = {"Accept": "application/json", "User-Agent": PANDITE_UA}
 PAGE_SIZE = 25
+GRAVATAR_PATH = re.compile(r"/avatar/([0-9a-f]{32}|[0-9a-f]{64})")
+
+
+def gravatar_hash(url) -> str | None:
+    """Empreinte de l'email du compte, lue dans l'URL Gravatar renvoyée par Docker Hub."""
+    if not isinstance(url, str) or not url:
+        return None
+    parts = urlsplit(url)
+    if parts.scheme != "https" or parts.hostname not in ("www.gravatar.com", "gravatar.com", "secure.gravatar.com"):
+        return None
+    match = GRAVATAR_PATH.fullmatch(parts.path)
+    return match.group(1) if match else None
 
 
 async def repositories(client: httpx.AsyncClient, username: str) -> dict:
@@ -58,7 +70,11 @@ async def run(query: Query, client: httpx.AsyncClient) -> list[Result]:
         if response.status_code == 404 and profile.get("message") == "User not found":
             return [Result(**base, exists=False)]
         if response.status_code == 200 and profile.get("username") == username and profile.get("type") == "User":
-            data = {"username": username, "full_name": profile.get("full_name"), "created": profile.get("date_joined")}
+            data = {"username": username, "full_name": profile.get("full_name") or None,
+                    "created": profile.get("date_joined"), "website": profile.get("profile_url") or None,
+                    "location": profile.get("location") or None, "company": profile.get("company") or None,
+                    # comparée à l'empreinte de l'email cherché lors de la confirmation (investigation.py)
+                    "gravatar_hash": gravatar_hash(profile.get("gravatar_url"))}
             data.update(await repositories(client, username))
             return [Result(**base, exists=True, url=f"https://hub.docker.com/u/{username}",
                            data={k: v for k, v in data.items() if v is not None})]
