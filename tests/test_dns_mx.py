@@ -16,6 +16,59 @@ def _run(email):
     return asyncio.run(go())[0]
 
 
+class _FakeResolver:
+    """Résolveur simulé : {(nom, type): réponse ou exception à lever}."""
+    table: dict = {}
+
+    def __init__(self):
+        self.lifetime = 0
+
+    async def resolve(self, name, rtype):
+        import dns.resolver
+        value = self.table.get((name, rtype), dns.resolver.NoAnswer())
+        if isinstance(value, Exception):
+            raise value
+        return value
+
+
+def _offline(monkeypatch, table, raw="exemple-invente.fr"):
+    from app.modules import dns_mx
+    _FakeResolver.table = table
+    monkeypatch.setattr(dns_mx.dns.asyncresolver, "Resolver", _FakeResolver)
+
+    async def go():
+        return await run(parse_input(raw, InputType.DOMAIN), None)
+    return asyncio.run(go())[0]
+
+
+def test_nxdomain_nodata_and_error_are_distinct(monkeypatch):
+    import dns.exception
+    import dns.resolver
+
+    class _Txt:
+        strings = (b"v=spf1 -all",)
+    d = "exemple-invente.fr"
+    r = _offline(monkeypatch, {(d, "TXT"): [_Txt()], (d, "NS"): dns.exception.Timeout(),
+                               (f"_dmarc.{d}", "TXT"): dns.resolver.NXDOMAIN()})
+    st = r.data["dns_status"]
+    assert r.exists is True
+    assert st["mx"] == "nodata" and st["txt"] == "ok" and st["dmarc"] == "nxdomain"
+    assert st["ns"].startswith("erreur") and r.data["dns_errors"] == ["ns"]
+    assert r.data["spf"] == "v=spf1 -all"
+
+
+def test_nxdomain_means_absent(monkeypatch):
+    import dns.resolver
+    r = _offline(monkeypatch, {("exemple-invente.fr", "MX"): dns.resolver.NXDOMAIN()})
+    assert r.exists is False and r.data["nxdomain"] is True
+
+
+def test_servfail_is_unknown_not_absent(monkeypatch):
+    import dns.resolver
+    r = _offline(monkeypatch, {("exemple-invente.fr", "MX"): dns.resolver.NoNameservers()})
+    assert r.exists is None and "SERVFAIL" in r.error and "nxdomain" not in r.data
+
+
 def test_webmail_skipped():
     async def go():
         return await run(parse_input("someone@gmail.com"), None)
@@ -54,6 +107,7 @@ def test_domain_input():
     r = asyncio.run(go())[0]
     assert r.exists is True and r.platform == "DNS python.org"
     assert r.data["ns"] and r.data["a"]
+    assert r.data["dns_status"]["a"] == "ok" and r.data["dns_status"]["cname"] == "nodata"
 
 
 @pytest.mark.live
