@@ -16,6 +16,7 @@ services:
       PANDITE_ALLOW_NO_PASSWORD: ${PANDITE_ALLOW_NO_PASSWORD:-0}
       PANDITE_HISTORY_DAYS: ${PANDITE_HISTORY_DAYS:-30}
       PANDITE_SECRET_KEY: ${PANDITE_SECRET_KEY:-}
+      PANDITE_MASTODON_INSTANCES: ${PANDITE_MASTODON_INSTANCES:-mastodon.social,mstdn.social,fosstodon.org}
     volumes:
       - pandite-data:/data
 
