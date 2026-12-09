@@ -173,7 +173,7 @@ def _keybase_profile_attached(r: Result) -> bool:
 
 
 def _availability_only(r: Result) -> bool:
-    return r.availability is not None or bool(r.data.get("_availability_only"))
+    return base_module(r) == "user_scanner" or r.availability is not None or bool(r.data.get("_availability_only"))
 
 
 def confirm(results: list[Result], avatar_hashes: dict[str, AvatarHash] | None = None) -> dict[str, dict]:
@@ -190,6 +190,8 @@ def confirm(results: list[Result], avatar_hashes: dict[str, AvatarHash] | None =
         mod, origin = base_module(r), r.data.get("_origin")
         if origin == "pivot" and not r.data.get("_pivot_strong"):
             set_(r, POSSIBLE, "pseudo proposé : rattachement à vérifier")
+        elif mod == "user_scanner":
+            continue  # même en relance, le test de disponibilité doit être recoupé
         elif r.data.get("keybase_proof"):
             kb = str(r.data.get("keybase_username") or "").lower()
             if kb in attached_keybase and result_domain(r) and _username(r):
@@ -234,6 +236,8 @@ def confirm(results: list[Result], avatar_hashes: dict[str, AvatarHash] | None =
             # GHunt couvre tout google.com (YouTube, Play…) : il ne soutient qu'un résultat Google
             email_support = [o for o in others if o.data.get("_origin") == "email"
                              and not (_availability_only(r) and _availability_only(o))
+                             and not (r.data.get("breach_only") and _availability_only(o))
+                             and not (_availability_only(r) and o.data.get("breach_only"))
                              and not o.data.get("keybase_proof")
                              and (base_module(o) != "gravatar" or o.data.get("verified_by_gravatar") is True)
                              and (_username(o) is None or o in anchors)

@@ -2,8 +2,8 @@
 
 - Modules « bruyants » (qui envoient un email de réinitialisation / vérification à la cible) : jamais lancés
   (allow_loud=False ; user-scanner tient la liste).
-- Un « inscrit » de user-scanner reste à confirmer par une autre source (projet récent, faux positifs
-  corrigés au fil des versions) : confidence = « à confirmer ».
+- Un « inscrit » de user-scanner est un signal de disponibilité (availability = « taken »).
+  L'enquête exige une autre source pour le confirmer.
 - On utilise les briques internes de user-scanner (version figée dans requirements.txt) : sa fonction de
   scan complet est faite pour un terminal (barre de progression, impressions).
 """

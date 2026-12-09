@@ -72,7 +72,7 @@ def test_gravatar_verified_vs_unverified():
 
 def test_two_email_sources_confirm_each_other():
     c = lv([R("user_scanner", "Dropbox", domain="dropbox.com", origin="email", _id="u"),
-            R("xposedornot", "Dropbox", domain="dropbox.com", origin="email", _id="x")])
+            R("gravatar", "Dropbox", domain="dropbox.com", origin="email", verified_by_gravatar=True, _id="x")])
     assert c["u"] == "confirmé" and c["x"] == "confirmé"
     assert lv([R("user_scanner", "Adobe", domain="adobe.com", origin="email", _id="a")])["a"] == "possible"
 
@@ -215,12 +215,27 @@ def test_ghunt_only_supports_google_results_and_store_links_are_not_platforms():
     assert c["b"] == "possible" and c["y"] == "confirmé"
 
 
-def test_breach_alone_is_not_an_account_but_corroborated_breach_is():
+def test_breach_requires_an_independent_account_signal():
     alone = R("xposedornot", "Adobe", domain="adobe.com", origin="email", breach_only=True, _id="x")
     assert lv([alone])["x"] == "non corroboré"
-    both = [R("xposedornot", "Adobe", domain="adobe.com", origin="email", breach_only=True, _id="x"),
-            R("user_scanner", "Adobe", domain="adobe.com", origin="email", _id="u")]
-    assert lv(both) == {"x": "confirmé", "u": "confirmé"}
+    supported = R("gravatar", "Adobe", domain="adobe.com", origin="email", verified_by_gravatar=True, _id="g")
+    assert lv([alone, supported]) == {"x": "confirmé", "g": "confirmé"}
+
+
+def test_user_scanner_availability_is_not_confirmed_by_breach_or_pivot():
+    from user_scanner.core.result import Result as ScannerResult
+
+    from app.modules.user_scanner import convert
+
+    disqus = convert(ScannerResult.taken(site_name="Disqus", url="https://disqus.com"))
+    disqus.data.update(_id="u", _origin="email")
+    breach = R("xposedornot", "Disqus (2017)", domain="disqus.com", origin="email", breach_only=True, _id="x")
+    assert lv([disqus]) == {"u": "possible"}
+    assert lv([disqus, breach]) == {"u": "possible", "x": "non corroboré"}
+
+    disqus.module += " · fictif@example.test"
+    disqus.data.update(_origin="pivot", _pivot_strong=True, _pivot_type="email", _pivot_domain="disqus.com")
+    assert lv([disqus]) == {"u": "possible"}
 
 
 def test_keybase_proof_requires_an_attached_profile():
