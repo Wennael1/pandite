@@ -63,6 +63,46 @@ def test_domain_history_mnemonic():
     assert r.data["enregistrements"][0].startswith("A 203.0.113.7 · 2023-11-14 → 2026-09-21 · Mnemonic")
 
 
+ROBTEX_DOMAIN = "\n".join(json.dumps(x) for x in [
+    {"rrname": D, "rrdata": "203.0.113.7", "rrtype": "A", "time_first": 1600000000, "time_last": 1795000000, "count": 4},
+    {"rrname": D, "rrdata": "ns1.hebergeur-invente.net", "rrtype": "NS", "time_first": 1600000000,
+     "time_last": 1795000000, "count": 2},
+]) + "\n"
+
+
+def test_robtex_crosscheck_and_partial_failure():
+    def handler(request):
+        if request.url.host == "api.mnemonic.no":
+            return httpx.Response(200, json=MNEMONIC_DOMAIN)
+        assert request.url.path == f"/pdns/forward/{D}"
+        return httpx.Response(200, text=ROBTEX_DOMAIN)
+    r = _run(D, InputType.DOMAIN, handler)
+    assert r.data["sources"] == ["Mnemonic", "Robtex"] and r.data["vus_par_plusieurs_sources"] == 1
+    a = next(x for x in r.data["enregistrements"] if x.startswith("A 203.0.113.7"))
+    assert a == "A 203.0.113.7 · 2020-09-13 → 2026-11-18 · Mnemonic + Robtex"
+    assert any(x.startswith("NS ns1.hebergeur-invente.net") for x in r.data["enregistrements"])
+
+    def robtex_down(request):
+        if request.url.host == "api.mnemonic.no":
+            return httpx.Response(200, json=MNEMONIC_DOMAIN)
+        return httpx.Response(503, text="busy")
+    store.init()
+    r2 = _run("autre-invente.fr", InputType.DOMAIN, robtex_down)
+    assert r2.data["sources"] == ["Mnemonic"] and "Robtex : HTTP 503" in r2.data["sources_en_echec"]
+
+
+def test_robtex_reverse_for_ip():
+    def handler(request):
+        if request.url.host == "api.mnemonic.no":
+            return httpx.Response(200, json=MNEMONIC_EMPTY)
+        assert request.url.path == "/pdns/reverse/8.8.4.4"
+        return httpx.Response(200, text=json.dumps({"rrname": f"mail.{D}", "rrdata": "8.8.4.4", "rrtype": "A",
+                                                    "time_first": 1700000000, "time_last": 1700000000, "count": 1}))
+    r = _run("8.8.4.4", None, handler)
+    assert r.exists is True and r.data["noms_ayant_pointe_ici"] == 1
+    assert r.data["exemples"] == [f"A mail.{D} · 2023-11-14 → 2023-11-14 · Robtex"]
+
+
 def test_unknown_domain_is_absent():
     def handler(request):
         if request.url.host == "api.mnemonic.no":
@@ -95,4 +135,5 @@ def test_live_python_org_and_reverse():
     assert rev.exists is True and any("python" in line or "pypi" in line for line in rev.data["exemples"])
     none = asyncio.run(go("zzqxnonexist-pandite-0912.com", InputType.DOMAIN))
     assert none.exists is False
-    json.dumps(r.data)
+    ex = asyncio.run(go("example.com", InputType.DOMAIN))
+    assert "Robtex" in ex.data["sources"] and ex.data["vus_par_plusieurs_sources"] > 0

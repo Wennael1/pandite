@@ -4,11 +4,18 @@ les noms qui ont pointé vers elle.
 Bases de résolutions observées par des tiers (aucune requête vers la cible) :
 - Mnemonic (api.mnemonic.no/pdns/v3/<domaine ou IP>, sans clé) : JSON, dates en millisecondes ;
   « firstSeenTimestamp » vaut parfois 0 (drapeau partialResult) : on prend alors createdTimestamp.
-Testé le 2026-12-09 : example.com (997 réponses), 8.8.8.8 (1000, plafonné), domaine inventé -> count 0.
+- Robtex (freeapi.robtex.com/pdns/forward/<domaine>, /pdns/reverse/<IP>, sans clé) : une ligne JSON par
+  enregistrement (rrname, rrdata, rrtype, time_first, time_last en secondes, count), « [] » si rien.
+Les deux sont interrogées en parallèle ; un enregistrement vu par les deux est marqué « Mnemonic + Robtex »
+(recoupement). Une source en panne n'efface pas l'autre.
+Testé le 2026-12-09 : example.com (997 réponses Mnemonic ; NS, A, AAAA chez Robtex), 8.8.8.8 (1000, plafonné),
+1.1.1.1 (reverse Robtex), domaine inventé -> count 0 / « [] ».
 """
 from __future__ import annotations
 
+import asyncio
 import ipaddress
+import json
 from datetime import datetime, timezone
 
 import httpx
@@ -19,6 +26,7 @@ from app.core.models import InputType, Query, Result
 from app.core.registry import module
 
 MNEMONIC = "https://api.mnemonic.no/pdns/v3/{q}"
+ROBTEX = "https://freeapi.robtex.com/pdns/{way}/{q}"
 HEADERS = {"Accept": "application/json", "User-Agent": PANDITE_UA}
 LIMIT = 200
 MAX_LIST = 60
@@ -40,7 +48,7 @@ def norm_value(rrtype: str, value: str) -> str:
             return str(ipaddress.ip_address(value))
         except ValueError:
             return value
-    return value.rstrip(".").lower()
+    return value.rstrip(".").lower() or "."  # « . » seul : MX nul (le domaine refuse le courrier)
 
 
 def parse_mnemonic(d: dict) -> list[dict]:
@@ -80,7 +88,8 @@ def line(r: dict, show: str) -> str:
     return f"{r['type']} {r[show]} · {period} · {' + '.join(r['sources'])}"
 
 
-async def fetch_json(client: httpx.AsyncClient, source: str, url: str) -> tuple[dict | None, str | None]:
+async def fetch_json(client: httpx.AsyncClient, source: str, label: str, url: str,
+                     ndjson: bool = False) -> tuple[dict | None, str | None]:
     """(JSON, erreur) avec cache 24 h."""
     cached = await store.cache_get(source, url)
     if cached is not None:
@@ -88,22 +97,48 @@ async def fetch_json(client: httpx.AsyncClient, source: str, url: str) -> tuple[
     try:
         r = await get_with_retry(client, url, timeout=20, headers=HEADERS)
     except httpx.HTTPError as e:
-        return None, f"{source} injoignable ({type(e).__name__})"
+        return None, f"{label} injoignable ({type(e).__name__})"
     if r.status_code == 429:
-        return None, f"{source} : quota dépassé (HTTP 429)"
+        return None, f"{label} : quota dépassé (HTTP 429)"
     if r.status_code != 200:
-        return None, f"{source} : HTTP {r.status_code}"
+        return None, f"{label} : HTTP {r.status_code}"
     try:
-        data = r.json()
+        data = parse_ndjson(r.text) if ndjson else r.json()
     except ValueError:
-        return None, f"{source} : réponse non JSON"
+        return None, f"{label} : réponse non JSON"
     await store.cache_set(source, url, data, TTL)
     return data, None
 
 
+def parse_ndjson(text: str) -> dict:
+    """Robtex : une ligne JSON par enregistrement, ou « [] » si rien n'est connu."""
+    rows = [json.loads(ln) for ln in text.splitlines() if ln.strip()]
+    return {"data": [x for x in rows if isinstance(x, dict)]}
+
+
+def parse_robtex(d: dict) -> list[dict]:
+    out = []
+    for x in d.get("data") or []:
+        rrtype = (x.get("rrtype") or "").upper()
+        out.append({"type": rrtype, "name": norm_value("CNAME", x.get("rrname") or ""),
+                    "value": norm_value(rrtype, x.get("rrdata") or ""),
+                    "first": _day(x.get("time_first")), "last": _day(x.get("time_last")),
+                    "count": x.get("count") or 0, "sources": ["Robtex"]})
+    return out
+
+
+async def robtex(client: httpx.AsyncClient, q: str, is_ip: bool) -> tuple[list[dict] | None, int, str | None]:
+    url = ROBTEX.format(way="reverse" if is_ip else "forward", q=q)
+    d, err = await fetch_json(client, "robtex_pdns", "Robtex", url, ndjson=True)
+    if d is None:
+        return None, 0, err
+    rows = parse_robtex(d)
+    return rows, len(rows), None
+
+
 async def mnemonic(client: httpx.AsyncClient, q: str) -> tuple[list[dict] | None, int, str | None]:
     """(enregistrements, total annoncé, erreur)."""
-    d, err = await fetch_json(client, "mnemonic_pdns", MNEMONIC.format(q=q) + f"?limit={LIMIT}")
+    d, err = await fetch_json(client, "mnemonic_pdns", "Mnemonic", MNEMONIC.format(q=q) + f"?limit={LIMIT}")
     if d is None:
         return None, 0, err
     return parse_mnemonic(d), int(d.get("count") or 0), None
@@ -137,13 +172,17 @@ def build(query: Query, rows: list[dict], totals: dict[str, int], errors: list[s
 
 
 @module(name="pdns", inputs={InputType.DOMAIN, InputType.IP}, timeout=30,
-        description="DNS passif : anciennes résolutions du domaine, ou noms ayant pointé vers l'IP (Mnemonic)")
+        description="DNS passif : anciennes résolutions du domaine, ou noms ayant pointé vers l'IP (Mnemonic, Robtex)")
 async def run(query: Query, client: httpx.AsyncClient) -> list[Result]:
     q = query.value
-    if query.type is InputType.IP and not ipaddress.ip_address(q).is_global:
+    is_ip = query.type is InputType.IP
+    if is_ip and not ipaddress.ip_address(q).is_global:
         return [Result(module="pdns", platform=f"DNS passif {q}", category="info", exists=None,
                        error="adresse privée ou réservée : rien d'observé")]
-    rows, total, err = await mnemonic(client, q)
-    if rows is None:
-        return [Result(module="pdns", platform=f"DNS passif {q}", category="info", exists=None, error=err)]
-    return [build(query, merge(rows), {"Mnemonic": total}, [])]
+    (mn, mn_total, mn_err), (rb, rb_total, rb_err) = await asyncio.gather(mnemonic(client, q), robtex(client, q, is_ip))
+    if mn is None and rb is None:
+        return [Result(module="pdns", platform=f"DNS passif {q}", category="info", exists=None,
+                       error=f"{mn_err} ; {rb_err}")]
+    totals = {name: total for name, rows, total in (("Mnemonic", mn, mn_total), ("Robtex", rb, rb_total))
+              if rows is not None}
+    return [build(query, merge(mn or [], rb or []), totals, [e for e in (mn_err, rb_err) if e])]
