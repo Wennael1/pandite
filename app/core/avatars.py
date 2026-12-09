@@ -5,6 +5,7 @@ import io
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 import httpx
 from PIL import Image, ImageOps
@@ -25,6 +26,24 @@ class AvatarHash:
 
     def matches(self, other: "AvatarHash") -> bool:
         return self.sha256 == other.sha256 or (self.perceptual is not None and self.perceptual == other.perceptual)
+
+
+GRAVATAR_HOSTS = ("www.gravatar.com", "gravatar.com", "secure.gravatar.com")
+GRAVATAR_PATH = re.compile(r"/avatar/([0-9a-f]{32}|[0-9a-f]{64})")
+
+
+def gravatar_hash(url) -> str | None:
+    """Empreinte (MD5 ou SHA-256) de l'email d'un compte, lue dans l'URL Gravatar de son avatar.
+
+    Docker Hub et GitLab servent l'avatar par https://…gravatar.com/avatar/<empreinte> : elle est calculée
+    depuis l'email du compte et se compare à celle de l'email cherché (investigation.confirm)."""
+    if not isinstance(url, str) or not url:
+        return None
+    parts = urlsplit(url)
+    if parts.scheme != "https" or parts.hostname not in GRAVATAR_HOSTS:
+        return None
+    match = GRAVATAR_PATH.fullmatch(parts.path)
+    return match.group(1) if match else None
 
 
 def avatar_url(data: dict) -> str | None:

@@ -1,9 +1,10 @@
 """Profil utilisateur Docker Hub et première page de ses dépôts publics."""
 import re
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urljoin
 
 import httpx
 
+from app.core.avatars import gravatar_hash
 from app.core.http import PANDITE_UA, get_with_retry
 from app.core.models import InputType, Query, Result
 from app.core.registry import module
@@ -12,18 +13,6 @@ API = "https://hub.docker.com/v2"
 USERNAME = re.compile(r"[a-z0-9][a-z0-9_-]*")
 HEADERS = {"Accept": "application/json", "User-Agent": PANDITE_UA}
 PAGE_SIZE = 25
-GRAVATAR_PATH = re.compile(r"/avatar/([0-9a-f]{32}|[0-9a-f]{64})")
-
-
-def gravatar_hash(url) -> str | None:
-    """Empreinte de l'email du compte, lue dans l'URL Gravatar renvoyée par Docker Hub."""
-    if not isinstance(url, str) or not url:
-        return None
-    parts = urlsplit(url)
-    if parts.scheme != "https" or parts.hostname not in ("www.gravatar.com", "gravatar.com", "secure.gravatar.com"):
-        return None
-    match = GRAVATAR_PATH.fullmatch(parts.path)
-    return match.group(1) if match else None
 
 
 async def repositories(client: httpx.AsyncClient, username: str) -> dict:
