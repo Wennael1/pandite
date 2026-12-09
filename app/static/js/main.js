@@ -8,6 +8,7 @@ $("#report-close").addEventListener("click", () => $("#report-dialog").close());
 $("#report-preview").addEventListener("click", previewReport);
 $("#report-pdf").addEventListener("click", downloadReport);
 $("#report-md").addEventListener("click", downloadMarkdown);
+$("#report-bundle").addEventListener("click", downloadBundle);
 $("#report-clear").addEventListener("click", () => {
   if (!report.items.size || confirm("Vider tout le dossier d'enquête (toutes les recherches) ?")) {
     report.items.clear(); updateReportBtn(); saveReport(); renderReportRows(); renderCards();

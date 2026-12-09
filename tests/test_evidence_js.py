@@ -238,3 +238,44 @@ console.log(JSON.stringify({{ loaded, posted, after: run("capturesOf")(r).length
     assert out["btnHidden"] is True and out["lines"] == 2  # Chromium absent : plus de bouton, les preuves restent
     assert out["btn"] == {"textContent": "Capturer", "disabled": False}
     assert "Captures de preuve" in out["md"] and "c" * 64 in out["md"]
+
+
+def test_download_bundle_full_and_redacted():
+    out = run_node(f"""
+run("iconData = async () => null");
+run("saveBlob = (blob, name) => {{ globalThis.savedName = name; }}");
+const r = {RESULT};
+r.data.display_name = "Zoé Fictive";
+run("state").query = {{ type: "name", value: "Zoé Fictive", raw: "Zoé Fictive" }};
+run("state").historyId = 7;
+run("addToReport")(r);
+run("reviews").set(r.data._key, {{ verdict: "validated", reason: "même nom : Zoé Fictive", note: "" }});
+run("captures").set(r.data._key, [{{ id: 3, result_key: r.data._key, url: r.url, captured_at: "2026-01-01T00:00:00Z",
+  png_sha256: "a".repeat(64), html_sha256: "b".repeat(64) }}]);
+field("#rm-notes").value = "Zoé Fictive a donné son accord"; // notes du dossier (fenêtre Rapport)
+fields.set("#report-rows", {{ querySelectorAll: () => [{{ dataset: {{ key: run("reportKey")(r) }},
+  querySelector: (k) => ({{ value: k === ".report-row-level" ? "4 — Douteuse" : "" }}) }}] }});
+responses["GET /api/history/7/journal"] = {{ status: 200, body: {{ id: 7, query: "Zoé Fictive", type: "name",
+  started_at: 1767225600, duration: 1, journal: [] }} }};
+responses["POST /api/bundle"] = {{ status: 200, body: {{}}, raw: "PK", headers: {{ "X-Bundle-SHA256": "f".repeat(64),
+  "Content-Disposition": 'attachment; filename="osint-remise-2026-01-01.zip"' }} }};
+await run("downloadBundle")();
+const full = calls.filter((c) => c.url === "/api/bundle").pop().body;
+const noteFull = field("#report-note").textContent;
+field("#report-redacted").checked = true;
+await run("downloadBundle")();
+const masked = calls.filter((c) => c.url === "/api/bundle").pop().body;
+responses["POST /api/bundle"] = {{ status: 413, body: {{ detail: "paquet trop lourd : retirez des captures" }} }};
+await run("downloadBundle")();
+console.log(JSON.stringify({{ full, noteFull, masked, name: run("globalThis.savedName"),
+  error: field("#report-note").textContent }}));
+""")
+    full, masked = out["full"], out["masked"]
+    assert full["history_ids"] == [7] and full["capture_ids"] == [3] and full["redacted"] is False
+    assert "journals" not in full and "Zoé Fictive" in full["report_md"]
+    assert "f" * 64 in out["noteFull"] and out["name"] == "osint-remise-2026-01-01.zip"
+    assert masked["redacted"] is True and masked["capture_ids"] == []
+    text = json.dumps(masked, ensure_ascii=False)
+    assert "Zoé Fictive" not in text and "[Nom masqué]" in masked["dossier"]["notes"]
+    assert masked["journals"][0]["target"]["value"] == "[Nom masqué]"
+    assert "trop lourd" in out["error"]

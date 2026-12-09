@@ -140,7 +140,7 @@ function renderReportRows() {
   const box = $("#report-rows");
   const entries = reportEntries();
   $("#report-rows-count").textContent = entries.length;
-  for (const id of ["#report-preview", "#report-md", "#report-pdf"]) $(id).disabled = !entries.length;
+  for (const id of ["#report-preview", "#report-md", "#report-pdf", "#report-bundle"]) $(id).disabled = !entries.length;
   if (!entries.length) {
     box.replaceChildren(el("p", "muted", "Aucun élément dans le dossier. Fermez, lancez des recherches et ajoutez les résultats qui concernent la personne : ils s'accumulent ici."));
     return;

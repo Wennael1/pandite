@@ -12,7 +12,10 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, HTTPException, Path, Query, Request, Response
 from pydantic import BaseModel, Field, model_validator
 
-from app.core import capture, exports, store
+import asyncio
+import logging
+
+from app.core import bundle, capture, exports, report_pdf, store
 from app.core.models import Query as SearchQuery, Result
 from app.core.observations import compare
 
@@ -93,12 +96,15 @@ async def dossier(request: Request):
     data = await store.dossier_get(request.state.session.sid)
     out = Dossier.model_validate({k: v for k, v in data.items() if k in ("notes", "framing")}).model_dump(mode="json")
     out["expired"] = bool(out["framing"]["end_date"]) and out["framing"]["end_date"] < date.today().isoformat()
+    out["deliveries"] = data.get("deliveries", [])
     return out
 
 
 @router.put("/dossier")
 async def dossier_put(body: Dossier, request: Request):
-    await store.dossier_save(request.state.session.sid, body.model_dump(mode="json"))
+    sid = request.state.session.sid
+    previous = await store.dossier_get(sid)  # la trace des remises n'est pas modifiable par le visiteur
+    await store.dossier_save(sid, {**body.model_dump(mode="json"), "deliveries": previous.get("deliveries", [])})
     return {"ok": True}
 
 
@@ -191,3 +197,81 @@ async def capture_remove(capture_id: HistoryId, request: Request):
     if not await store.capture_delete(request.state.session.sid, capture_id):
         raise HTTPException(404, "Capture introuvable.")
     return Response(status_code=204)
+
+
+# ---------- paquet de remise (ZIP vérifiable hors ligne) ----------
+
+class BundleRequest(BaseModel):
+    report_html: str = Field(max_length=report_pdf.MAX_HTML)  # rapport fabriqué par l'interface
+    report_md: str = Field(max_length=4_000_000)
+    title: str = Field("", max_length=200)
+    classification: str = Field("", max_length=100)
+    redacted: bool = False
+    history_ids: list[Annotated[int, Field(ge=1, le=2**63 - 1)]] = Field(default_factory=list, max_length=200)
+    capture_ids: list[Annotated[int, Field(ge=1, le=2**63 - 1)]] = Field(default_factory=list, max_length=50)
+    # version expurgée seulement : journaux et dossier déjà masqués par l'interface
+    journals: list[dict] = Field(default_factory=list, max_length=200)
+    dossier: dict = Field(default_factory=dict)
+
+
+def _utc(ts: float | None) -> str | None:
+    return datetime.fromtimestamp(ts, timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z") if ts else None
+
+
+async def _report_files(b: bundle.Bundle, body: BundleRequest) -> None:
+    pdf = None
+    if report_pdf.available():
+        try:
+            pdf = await asyncio.wait_for(report_pdf.html_to_pdf(body.report_html, body.title, body.classification), 60)
+        except Exception:
+            logging.getLogger(__name__).exception("échec du PDF du paquet de remise")
+    if pdf:
+        b.add("rapport.pdf", pdf, "rapport (PDF)")
+    else:
+        b.add("rapport.html", body.report_html.encode("utf-8"), "rapport (HTML, PDF indisponible)")
+    b.add("rapport.md", body.report_md.encode("utf-8"), "rapport (Markdown)")
+
+
+@router.post("/bundle")
+async def make_bundle(body: BundleRequest, request: Request):
+    """Paquet de remise : rapport, captures choisies, journaux d'audit, dossier, manifeste SHA-256."""
+    sid = request.state.session.sid
+    b = bundle.Bundle()
+    generated_at = bundle.utc_now()
+    try:
+        await _report_files(b, body)
+        if body.redacted:  # partage : rien qui ne soit passé par l'expurgation de l'interface, aucune capture
+            for n, j in enumerate(body.journals, 1):
+                b.add(f"journal/recherche-{n:02d}.json", bundle._json(j), "journal d'audit (expurgé)")
+            b.add("dossier.json", bundle._json(body.dossier), "dossier (expurgé)")
+        else:
+            for hid in dict.fromkeys(body.history_ids):
+                h = await store.history_get(sid, hid)
+                if h is None:
+                    raise HTTPException(404, f"Recherche {hid} introuvable dans votre historique.")
+                b.add(f"journal/recherche-{hid}.json", bundle._json({
+                    "id": h["id"], "query": h["query"], "type": h["type"], "started_at": _utc(h["started_at"]),
+                    "duration": h["duration"], "journal": h["audit"]}), "journal d'audit")
+            for cid in dict.fromkeys(body.capture_ids):
+                png, html = (await store.capture_file(sid, cid, "png"), await store.capture_file(sid, cid, "html"))
+                if png is None or html is None:
+                    raise HTTPException(404, f"Capture {cid} introuvable.")
+                b.add_capture(png[0], png[1], html[1])
+            dossier = await store.dossier_get(sid)
+            b.add("dossier.json", bundle._json({
+                "framing": dossier.get("framing", {}), "notes": dossier.get("notes", ""),
+                "reviews": await store.reviews_list(sid), "previous_deliveries": dossier.get("deliveries", [])}),
+                "dossier")
+        data, fingerprint = b.build(generated_at=generated_at, redacted=body.redacted,
+                                    tool_version=await asyncio.to_thread(bundle.tool_version))
+    except ValueError as e:
+        raise HTTPException(413, str(e))
+    # traçabilité des remises : quand, quelle empreinte, quelle version (gardé avec le dossier)
+    dossier = await store.dossier_get(sid)
+    dossier.pop("updated_at", None)
+    delivery = {"at": generated_at, "sha256": fingerprint, "redacted": body.redacted, "files": len(b.files) + 1,
+                "recipient": (dossier.get("framing") or {}).get("recipient", "")}
+    await store.dossier_save(sid, {**dossier, "deliveries": [*dossier.get("deliveries", []), delivery][-50:]})
+    headers = {**attachment("expurge" if body.redacted else "remise", "zip"), "X-Bundle-SHA256": fingerprint,
+               "Access-Control-Expose-Headers": "X-Bundle-SHA256"}
+    return Response(data, media_type="application/zip", headers=headers)

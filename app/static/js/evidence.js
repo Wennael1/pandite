@@ -225,6 +225,49 @@ async function exportServer(kind) {
   }
 }
 
+// ---------- paquet de remise (ZIP vérifiable hors ligne) ----------
+async function downloadBundle() {
+  const model = reportModel();
+  if (!model.rows.length) return;
+  const redacted = $("#report-redacted").checked;
+  const btn = $("#report-bundle"), note = $("#report-note");
+  const label = btn.textContent;
+  btn.disabled = true; btn.textContent = "Préparation du paquet…"; note.hidden = true;
+  try {
+    const html = await buildReport(model, { forPdf: true }); // joint aussi les journaux d'audit
+    const body = {
+      report_html: html, report_md: reportMarkdown(reportContent(model)),
+      title: model.meta.case || "Rapport OSINT", classification: model.meta.class || "", redacted,
+      history_ids: [...new Set(model.rows.map((x) => x.history_id).filter(Boolean))],
+      // version expurgée : aucune capture (une image ne se masque pas), journaux et dossier masqués ici
+      capture_ids: redacted ? [] : [...new Set(model.rows.flatMap((x) => (x.captures || []).map((c) => c.id)))],
+    };
+    if (redacted) {
+      body.journals = model.journals || [];
+      const masked = redactExport({ targets: reportTargets(), framing: dossier.framing || {}, notes: dossier.notes || "",
+        reviews: reviewsFor(reportEntries().map((e) => e.result)) });
+      body.dossier = { framing: masked.framing, notes: masked.notes, reviews: masked.reviews };
+    }
+    const r = await fetch("/api/bundle", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    });
+    if (!r.ok) {
+      const d = await r.json().catch(() => ({}));
+      throw new Error(typeof d.detail === "string" ? d.detail : `erreur ${r.status}`);
+    }
+    const fingerprint = r.headers.get("X-Bundle-SHA256") || "";
+    const name = /filename="([^"]+)"/.exec(r.headers.get("Content-Disposition") || "")?.[1] || "remise.zip";
+    saveBlob(await r.blob(), name);
+    note.textContent = `Paquet téléchargé. Empreinte à transmettre par un autre canal que le paquet : ${fingerprint}. `
+      + "Le destinataire la vérifie avec « python verifier.py " + name + " » (fichier inclus).";
+  } catch (e) {
+    note.textContent = `Paquet de remise impossible : ${e.message}`;
+  } finally {
+    note.hidden = false;
+    btn.disabled = false; btn.textContent = label;
+  }
+}
+
 // relectures des résultats d'un ensemble (exports) : clé -> relecture
 function reviewsFor(results) {
   const out = {};
