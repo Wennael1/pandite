@@ -3,7 +3,8 @@
 - métadonnées EXIF : appareil, objectif, date de prise de vue, logiciel, auteur/copyright, GPS ;
 - GPS -> adresse approximative (Nominatim / OpenStreetMap, 1 requête/s, cache) et liens de carte ;
 - empreinte perceptuelle (dHash 64 bits) pour comparer avec des avatars ;
-- liens de recherche d'image inversée (Google Lens, Yandex, Bing, TinEye) quand l'image a une URL publique.
+- liens de recherche d'image inversée (Google Lens, Yandex, Bing, TinEye) quand l'image a une URL publique ;
+- métadonnées étendues lues localement (imint_meta) : XMP, IPTC, manifeste C2PA, marqueurs d'IA générative.
 Une image republiée par un réseau social a presque toujours perdu son EXIF : c'est signalé, pas une erreur.
 """
 from __future__ import annotations
@@ -17,7 +18,7 @@ from urllib.parse import quote, urljoin
 import httpx
 from PIL import ExifTags, Image, ImageOps
 
-from app.core import store
+from app.core import imint_meta, store
 from app.core.http import PANDITE_UA
 from app.core.public_http import public_stream
 
@@ -29,11 +30,14 @@ COMPONENTS = [
     ("image_geoloc", "Position GPS de la photo -> adresse (OpenStreetMap / Nominatim) et liens de cartes, Street View"),
     ("image_hash", "Empreintes SHA-256 et dHash (comparaison avec d'autres images ou avatars)"),
     ("image_reverse", "Recherche d'image inversée : Google Lens, Yandex, Bing, TinEye"),
+    ("image_meta", "XMP, IPTC, manifeste C2PA (lu, non vérifié) et marqueurs d'IA générative : indices, jamais preuve"),
 ]
 NOMINATIM = "https://nominatim.openstreetmap.org/reverse"
 UA = {"User-Agent": PANDITE_UA}
 KEEP_TAGS = {"Make", "Model", "LensModel", "Software", "DateTimeOriginal", "DateTime", "Artist", "Copyright",
-             "ImageDescription", "XPAuthor", "XPComment", "BodySerialNumber", "OffsetTimeOriginal"}
+             "ImageDescription", "XPAuthor", "XPComment", "BodySerialNumber", "OffsetTimeOriginal", "UserComment"}
+# en-tête de 8 octets de UserComment (jeu de caractères)
+USER_COMMENT_CODES = {b"ASCII\x00\x00\x00": "ascii", b"UNICODE\x00": "utf-16", b"JIS\x00\x00\x00\x00\x00": "shift_jis"}
 
 
 def dhash(img: Image.Image, size: int = 8) -> str:
@@ -65,7 +69,13 @@ def read_exif(img: Image.Image) -> tuple[dict, dict | None]:
         for k, v in ifd.items():
             name = ExifTags.TAGS.get(k, str(k))
             if name in KEEP_TAGS and v not in (None, b"", ""):
-                if isinstance(v, bytes):
+                if name == "UserComment" and isinstance(v, bytes):
+                    head = v[:8]
+                    v = v[8:] if head in USER_COMMENT_CODES or head == b"\x00" * 8 else v
+                    v = v.decode(USER_COMMENT_CODES.get(head, "utf-8"), errors="ignore").strip("\x00 ")
+                    if not v:
+                        continue
+                elif isinstance(v, bytes):
                     v = v.decode("utf-16-le" if name.startswith("XP") else "utf-8", errors="ignore").strip("\x00 ")
                 tags[name] = str(v).strip()
     gps = None
@@ -135,6 +145,21 @@ async def fetch_image(url: str, *, max_bytes: int = MAX_BYTES) -> bytes:
     raise ValueError("trop de redirections")
 
 
+def read_meta(img: Image.Image, data: bytes, exif: dict) -> dict:
+    """XMP, IPTC, C2PA et marqueurs IA : lus dans les octets, aucune requête. Une erreur de lecture d'un bloc
+    n'empêche pas les autres."""
+    def safe(fn, *args, default):
+        try:
+            return fn(*args)
+        except Exception:  # fichier mal formé : ce bloc est ignoré, ce n'est qu'un indice
+            return default
+    xmp = safe(imint_meta.read_xmp, img, default={})
+    iptc = safe(imint_meta.read_iptc, img, default={})
+    c2pa = safe(imint_meta.read_c2pa, img, data, default={"present": False})
+    markers = safe(imint_meta.ai_markers, img, exif, xmp, iptc, c2pa, default=[])
+    return {"xmp": xmp, "iptc": iptc, "c2pa": c2pa, "ai_markers": markers, "note": imint_meta.NOTE}
+
+
 async def analyze(data: bytes, client: httpx.AsyncClient, source_url: str | None = None) -> dict:
     if len(data) > MAX_BYTES:
         raise ValueError("image trop lourde (15 Mo max)")
@@ -152,6 +177,7 @@ async def analyze(data: bytes, client: httpx.AsyncClient, source_url: str | None
         "exif": tags, "gps": gps,
         "notes": [],
     }
+    out["meta"] = read_meta(img, data, tags)
     if not tags and not gps:
         out["notes"].append("Aucune métadonnée EXIF : image probablement republiée par un réseau social "
                             "(ils les suppriment) ou nettoyée.")

@@ -181,6 +181,18 @@ main { max-width: 1440px; margin: 0 auto; padding: 0 32px 80px; }
   border-radius: var(--radius-sm); text-decoration: none; font-size: 13px; }
 .img-links a:hover { background: var(--raised); color: var(--text); }
 .img-notes { color: var(--text-2); font-size: 13px; padding-left: 20px; }
+.img-sec { margin-top: 16px; border: 1px solid var(--line); border-radius: var(--radius); padding: 0 16px; }
+.img-sec[open] { padding-bottom: 12px; }
+.img-sec-title { cursor: pointer; padding: 12px 0; font-weight: 600; }
+.img-sub { font-size: 14px; margin: 16px 0 6px; }
+.img-list { font-size: 13px; padding-left: 20px; margin: 4px 0; overflow-wrap: anywhere; }
+.img-hint { font-size: 12px; color: var(--text-3); margin: 8px 0 0; }
+.img-sec .facts dd { overflow-wrap: anywhere; }
+.img-sec img.img-ela { max-width: 100%; border-radius: var(--radius-sm); margin-top: 8px; }
+.img-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+.img-thumbs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.img-thumbs a { display: block; width: 120px; font-size: 11px; overflow-wrap: anywhere; }
+.img-thumbs img { width: 120px; height: 90px; object-fit: cover; border-radius: var(--radius-sm); display: block; }
 #img-map iframe { width: 100%; height: 300px; border: 1px solid var(--line); border-radius: var(--radius); margin-top: 16px; }
 
 /* ---------- dialogues ---------- */
