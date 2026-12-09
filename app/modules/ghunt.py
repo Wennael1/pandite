@@ -27,7 +27,7 @@ def clean(data: dict) -> dict:
     return {k: v for k, v in data.items() if v not in (None, "", [], {})}
 
 
-@module(name="ghunt", inputs={InputType.EMAIL}, timeout=120,
+@module(name="ghunt", inputs={InputType.EMAIL}, timeout=120, account="google",
         description="Compte Google (GHunt) : Gaia ID, photo, avis Maps, agenda public — nécessite votre connexion Google")
 async def run(query: Query, client: httpx.AsyncClient) -> list[Result]:
     base = dict(module="ghunt", platform="Google (GHunt)", domain="google.com")

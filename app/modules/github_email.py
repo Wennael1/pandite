@@ -54,7 +54,7 @@ async def _search(email: str, client: httpx.AsyncClient) -> dict | None:
     return out
 
 
-@module(name="github_email", inputs={InputType.EMAIL}, timeout=20,
+@module(name="github_email", inputs={InputType.EMAIL}, timeout=20, account="github", account_optional=True,
         description="Compte GitHub lié à l'email (commits publics)")
 async def run(query: Query, client: httpx.AsyncClient) -> list[Result]:
     evidence = str(httpx.URL(API, params={"q": f"author-email:{query.value} is:public", "per_page": 5}))
