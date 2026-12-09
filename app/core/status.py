@@ -13,15 +13,37 @@ INFO_MODULES = {"dns_mx", "crtsh", "ip_info", "phone_info", "phone_arcep", "rdap
 LINK_MODULES = {"name_links", "phone_links", "domain_dorks"}
 
 # (fragment du message d'erreur en minuscules, cause) : le premier qui correspond gagne
+# causes : action_required | quota | timeout | outage (panne) | blocked (anti-robot) | network | error
 _RULES = [
     ("connexion google requise", "action_required"), ("session google expirée", "action_required"),
     ("clé requise", "action_required"), ("quota", "quota"), ("rate limit", "quota"), ("429", "quota"),
+    # panne du site (5xx) : distincte d'un quota (429) et d'un blocage anti-robot (403, CAPTCHA)
+    ("http 5", "outage"), ("500 internal", "outage"), ("502", "outage"), ("503", "outage"), ("504", "outage"),
+    ("bad gateway", "outage"), ("service unavailable", "outage"), ("panne", "outage"),
     ("temps dépassé", "timeout"), ("timeout", "timeout"), ("timed out", "timeout"), ("délai", "timeout"),
     ("readtimeout", "timeout"), ("waf", "blocked"), ("403", "blocked"), ("captcha", "blocked"),
     ("bot challenge", "blocked"), ("cloudflare", "blocked"), ("réponse ambiguë", "blocked"),
     ("connecterror", "network"), ("connection", "network"), ("curl:", "network"), ("recv failure", "network"),
     ("injoignable", "network"), ("certificate", "network"), ("ssl", "network"), ("remoteprotocolerror", "network"),
 ]
+
+
+_ANTI_BOT = ("captcha", "cf-chl", "challenge-platform", "just a moment...", "are you a robot", "perimeterx", "datadome")
+
+
+def classify_http(status: int | None, body: str = "") -> str | None:
+    """Cause d'une réponse HTTP notée au journal : quota (429), panne (5xx), blocage anti-robot (403 ou page
+    de défi) ; None pour une réponse ordinaire."""
+    if status is None:
+        return None
+    if status == 429:
+        return "quota"
+    if status >= 500:
+        return "outage"
+    low = body[:4000].lower()
+    if status == 403 or any(marker in low for marker in _ANTI_BOT):
+        return "blocked"
+    return None
 
 
 def classify_error(error: str | None) -> str:

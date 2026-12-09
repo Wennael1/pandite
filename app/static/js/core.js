@@ -8,7 +8,7 @@ const TYPE_LABEL = { email: "Email", username: "Pseudo", phone: "Téléphone", i
 const CAUSE_LABEL = {
   timeout: "délai dépassé", blocked: "bloqué par le site (anti-robot)", network: "site injoignable",
   quota: "limite de requêtes", error: "erreur du site", action_required: "action requise",
-  not_configured: "non configuré",
+  not_configured: "non configuré", outage: "panne du site",
 };
 
 const state = {
