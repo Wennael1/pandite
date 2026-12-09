@@ -190,6 +190,10 @@ main { max-width: 1440px; margin: 0 auto; padding: 0 32px 80px; }
 .img-sec .facts dd { overflow-wrap: anywhere; }
 .img-sec img.img-ela { max-width: 100%; border-radius: var(--radius-sm); margin-top: 8px; }
 .img-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+.img-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-2); }
+.img-field .field { height: 36px; min-width: 0; width: 11em; }
+.img-actions .btn { align-self: flex-end; }
+.img-course summary { cursor: pointer; font-size: 13px; color: var(--text-2); margin-top: 8px; }
 .img-thumbs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .img-thumbs a { display: block; width: 120px; font-size: 11px; overflow-wrap: anywhere; }
 .img-thumbs img { width: 120px; height: 90px; object-fit: cover; border-radius: var(--radius-sm); display: block; }

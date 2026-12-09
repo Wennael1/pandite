@@ -4,7 +4,8 @@
 - GPS -> adresse approximative (Nominatim / OpenStreetMap, 1 requête/s, cache) et liens de carte ;
 - empreinte perceptuelle (dHash 64 bits) pour comparer avec des avatars ;
 - liens de recherche d'image inversée (Google Lens, Yandex, Bing, TinEye) quand l'image a une URL publique ;
-- métadonnées étendues lues localement (imint_meta) : XMP, IPTC, manifeste C2PA, marqueurs d'IA générative.
+- métadonnées étendues lues localement (imint_meta) : XMP, IPTC, manifeste C2PA, marqueurs d'IA générative ;
+- position du soleil au lieu et à l'heure de la prise de vue (imint_sun, calcul local) si l'heure UTC est établie.
 Une image republiée par un réseau social a presque toujours perdu son EXIF : c'est signalé, pas une erreur.
 """
 from __future__ import annotations
@@ -13,12 +14,13 @@ import base64
 import hashlib
 import io
 import warnings
+from datetime import datetime, timedelta, timezone
 from urllib.parse import quote, urljoin
 
 import httpx
 from PIL import ExifTags, Image, ImageOps
 
-from app.core import imint_meta, store
+from app.core import imint_meta, imint_sun, store
 from app.core.http import PANDITE_UA
 from app.core.public_http import public_stream
 
@@ -30,6 +32,7 @@ COMPONENTS = [
     ("image_geoloc", "Position GPS de la photo -> adresse (OpenStreetMap / Nominatim) et liens de cartes, Street View"),
     ("image_hash", "Empreintes SHA-256 et dHash (comparaison avec d'autres images ou avatars)"),
     ("image_reverse", "Recherche d'image inversée : Google Lens, Yandex, Bing, TinEye"),
+    ("image_sun", "Position du soleil (azimut, élévation, ombres) au lieu et à l'heure de la photo : calcul local"),
     ("image_meta", "XMP, IPTC, manifeste C2PA (lu, non vérifié) et marqueurs d'IA générative : indices, jamais preuve"),
 ]
 NOMINATIM = "https://nominatim.openstreetmap.org/reverse"
@@ -86,7 +89,51 @@ def read_exif(img: Image.Image) -> tuple[dict, dict | None]:
             gps = {"lat": round(lat, 6), "lon": round(lon, 6)}
             if g.get(6) is not None:
                 gps["altitude_m"] = round(_ratio(g.get(6)), 1)
+            utc = _gps_utc(g.get(29), g.get(7))
+            if utc:
+                gps["utc"] = utc
     return tags, gps
+
+
+def _gps_utc(date, hms) -> str | None:
+    """GPSDateStamp (« AAAA:MM:JJ ») + GPSTimeStamp (3 rationnels) : heure UTC donnée par le récepteur GPS."""
+    if not isinstance(date, str) or not isinstance(hms, tuple) or len(hms) != 3:
+        return None
+    try:
+        h, m, sec = (_ratio(x) for x in hms)
+        t = datetime.strptime(date.strip(), "%Y:%m:%d").replace(tzinfo=timezone.utc)
+        t += timedelta(hours=h, minutes=m, seconds=sec)
+    except (TypeError, ValueError, ZeroDivisionError, OverflowError):
+        return None
+    return t.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def capture_time(tags: dict, gps: dict | None) -> dict | None:
+    """Heure de prise de vue : locale EXIF (+ fuseau OffsetTimeOriginal) et, si possible, heure UTC.
+    Sans fuseau ni heure GPS, l'heure UTC reste inconnue : on ne devine pas le fuseau."""
+    out: dict = {}
+    local = tags.get("DateTimeOriginal")
+    if local:
+        out["local"] = local
+        offset = tags.get("OffsetTimeOriginal")
+        if offset:
+            out["offset"] = offset
+            try:
+                t = imint_sun.parse_when(local, offset)
+                if t.tzinfo:
+                    out["utc"] = t.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                    out["source"] = "heure EXIF + fuseau EXIF"
+            except ValueError:
+                pass
+    if "utc" not in out and gps and gps.get("utc"):
+        out["utc"], out["source"] = gps["utc"], "heure GPS (UTC)"
+    return out or None
+
+
+def sun_at(lat: float, lon: float, when: datetime) -> dict:
+    """Position du soleil à l'instant donné + course de la journée (heure locale de `when`)."""
+    return {**imint_sun.sun_position(lat, lon, when), "course": imint_sun.day_course(lat, lon, when),
+            "note": imint_sun.NOTE}
 
 
 def map_links(lat: float, lon: float) -> dict:
@@ -184,6 +231,16 @@ async def analyze(data: bytes, client: httpx.AsyncClient, source_url: str | None
     if gps:
         gps["address"] = await reverse_geocode(gps["lat"], gps["lon"], client)
         gps["maps"] = map_links(gps["lat"], gps["lon"])
+    out["capture"] = capture_time(tags, gps)
+    cap = out["capture"]
+    if gps and cap and cap.get("utc"):
+        # heure locale avec fuseau si connue (course du soleil affichée en heure locale), sinon UTC
+        when = imint_sun.parse_when(cap["local"], cap["offset"]) if cap.get("offset") and cap.get("source", "").startswith(
+            "heure EXIF") else imint_sun.parse_when(cap["utc"])
+        try:
+            out["sun"] = sun_at(gps["lat"], gps["lon"], when)
+        except ValueError:
+            pass
     if source_url:
         out["reverse_search"] = reverse_search_links(source_url)
         # L'aperçu utilise les octets déjà validés et téléchargés par le serveur.

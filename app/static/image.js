@@ -92,6 +92,85 @@ window.imint = (() => {
     sec.append(hint(m.note));
   }
 
+  async function postJSON(path, body) {
+    const res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const msg = typeof d.detail === "string" ? d.detail : Array.isArray(d.detail) ? "valeurs invalides" : `Erreur ${res.status}`;
+      throw new Error(msg);
+    }
+    return d;
+  }
+  function input(label, attrs) {
+    const lab = el("label", "img-field");
+    lab.append(el("span", null, label));
+    const i = el("input", "field");
+    Object.assign(i, attrs);
+    lab.append(i);
+    return [lab, i];
+  }
+  // « 2024:06:21 13:51:30 » -> « 2024-06-21T13:51 » (valeur d'un champ datetime-local)
+  function exifToLocal(v) {
+    const m = /^(\d{4})[:-](\d{2})[:-](\d{2})[ T](\d{2}):(\d{2})/.exec(v || "");
+    return m ? `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}` : "";
+  }
+
+  function sunFacts(s) {
+    const dl = el("dl", "facts");
+    fact(dl, "Instant (UTC)", s.utc);
+    fact(dl, "Azimut du soleil", `${s.azimuth}° (${s.compass})`);
+    fact(dl, "Élévation", `${s.elevation}°${s.daylight ? "" : " : nuit ou crépuscule"}`);
+    if (s.shadow_azimuth != null) {
+      fact(dl, "Direction des ombres", `${s.shadow_azimuth}° (${s.shadow_compass})`);
+      fact(dl, "Longueur d'ombre", `${s.shadow_ratio} m pour 1 m de hauteur`);
+    }
+    return dl;
+  }
+  function sunCourse(s) {
+    const det = el("details", "img-course");
+    det.append(el("summary", null, "Course du soleil sur la journée (heure locale)"));
+    const ul = el("ul", "img-list");
+    (s.course || []).forEach((r) => ul.append(el("li", null,
+      `${r.local} · azimut ${r.azimuth}° · élévation ${r.elevation}°${r.shadow_ratio != null ? ` · ombre ×${r.shadow_ratio}` : ""}`)));
+    det.append(ul);
+    return det;
+  }
+
+  // position du soleil : calculée à l'analyse si l'heure UTC est connue, sinon sur hypothèse saisie
+  function renderSun(d) {
+    const sec = section("Position du soleil (chronolocalisation)", !!d.sun);
+    const cap = d.capture || {};
+    const info = el("dl", "facts");
+    fact(info, "Heure EXIF (locale)", cap.local);
+    fact(info, "Fuseau", cap.offset || (cap.local ? "inconnu" : null));
+    fact(info, "Heure UTC", cap.utc ? `${cap.utc} (${cap.source})` : null);
+    sec.append(info);
+    const out = el("div");
+    if (d.sun) out.append(sunFacts(d.sun), sunCourse(d.sun));
+    else sec.append(el("p", null, d.gps ? "Heure UTC inconnue (pas de fuseau ni d'heure GPS) : saisissez une hypothèse ci-dessous."
+      : "Pas de position GPS : saisissez un lieu et une heure supposés pour comparer avec les ombres de la photo."));
+    const form = el("form", "img-actions");
+    const [l1, lat] = input("Latitude", { type: "number", step: "any", min: -90, max: 90, required: true, value: d.gps?.lat ?? "" });
+    const [l2, lon] = input("Longitude", { type: "number", step: "any", min: -180, max: 180, required: true, value: d.gps?.lon ?? "" });
+    const [l3, when] = input("Date et heure locales", { type: "datetime-local", required: true, value: exifToLocal(cap.local) });
+    const [l4, off] = input("Décalage UTC", { type: "text", placeholder: "+02:00", pattern: "[+\\-]\\d{2}:\\d{2}", required: true,
+      value: cap.offset || "", size: 6 });
+    const go = el("button", "btn", "Calculer");
+    go.type = "submit";
+    const err = el("p", "error");
+    err.hidden = true;
+    form.append(l1, l2, l3, l4, go);
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      err.hidden = true;
+      try {
+        const s = await postJSON("/api/image/sun", { lat: +lat.value, lon: +lon.value, when: when.value, offset: off.value.trim() });
+        out.replaceChildren(sunFacts(s), sunCourse(s));
+      } catch (ex) { err.textContent = ex.message; err.hidden = false; }
+    });
+    sec.append(out, form, err, hint(d.sun?.note || "Calcul astronomique local (aucune requête) : un indice à comparer avec les ombres, pas une preuve de l'heure."));
+  }
+
   // envoie un fichier OU une adresse d'image ; renvoie le JSON d'analyse (ou lève une erreur lisible)
   async function analyze({ file, url }) {
     const fd = new FormData();
@@ -140,6 +219,7 @@ window.imint = (() => {
     const extra = $("#img-extra");
     if (extra) {
       extra.replaceChildren();
+      renderSun(d);
       renderMeta(d.meta);
     }
   }

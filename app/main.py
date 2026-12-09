@@ -453,3 +453,34 @@ async def image_analysis(request: Request, file: UploadFile | None = File(None),
     except (ValueError, httpx.HTTPError) as e:
         raise HTTPException(status_code=422, detail=str(e))
     raise HTTPException(status_code=422, detail="envoyez une image ou l'adresse (http…) d'une image")
+
+
+class ImagePlace(BaseModel):
+    lat: float = Field(ge=-90, le=90)
+    lon: float = Field(ge=-180, le=180)
+
+
+class ImageMoment(ImagePlace):
+    when: str = Field(max_length=40)  # « AAAA-MM-JJTHH:MM » (+ offset) ou ISO avec fuseau / Z
+    offset: str | None = Field(default=None, max_length=8)  # « +02:00 » si `when` n'a pas de fuseau
+
+
+def _moment(req: ImageMoment) -> datetime:
+    from app.core import imint_sun
+    try:
+        t = imint_sun.parse_when(req.when, req.offset)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    if t.tzinfo is None:
+        raise HTTPException(status_code=422, detail="fuseau horaire requis (ex. +02:00) : sans lui, l'heure UTC est inconnue")
+    return t
+
+
+@app.post("/api/image/sun")
+async def image_sun(req: ImageMoment, request: Request):
+    """Position du soleil pour une heure saisie (hypothèse de l'utilisateur) : calcul local, aucune requête."""
+    require_terms(request)
+    try:
+        return imint.sun_at(req.lat, req.lon, _moment(req))
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
