@@ -37,6 +37,12 @@ Extension v2 (décidée le 2026-11-30 avec le propriétaire) — objectif : anal
 
 - Décisions du propriétaire (2026-11-30) : imitation d'empreinte TLS de Chrome (curl_cffi) autorisée pour LIRE des pages publiques de profil bloquées (9GAG…), jamais pour se connecter ; Playwright + Chromium autorisé pour lire les avis Google Maps publics.
 
+Décisions du propriétaire (2026-12-09), recherche dans notes-internes/recherche-2026-12-09/SYNTHESE.md :
+- Boîte à outils : page /outils, liens choisis dans OSINT4ALL (start.me) classés par type d'entrée. Jamais de base de fuites, de courtier en données, de reconnaissance faciale, de générateur de fausse identité ni de scan actif.
+- Sock puppets : remplace l'exclusion « outils de faux comptes » ci-dessus. Autorisés : guide OPSEC, fiche de persona aux données visiblement fictives (marquées FICTIF, sans visage), suivi local des personas (objectif, date de fin, journal), contrôle du persona par PANDITE. Interdits : création de comptes automatique ou en masse, contournement CAPTCHA / SMS, numéros jetables, photo ou identité d'une personne réelle, visage généré par IA, aide à l'engagement actif (messages, demandes d'ami).
+- Ordre : boîte à outils, sources personnes (Bluesky, Mastodon, dates des ID, hash d'avatars, Docker Hub, dev.to), preuve et fiabilité, personas, puis domaine / image / registres.
+- Code : Codex (`codex exec`, compte ChatGPT Team admin de l'association) écrit chaque module à partir d'une fiche ; Claude relit le diff, lance les tests et commite. Sous Windows, Codex tourne sans bac à sable (`--dangerously-bypass-approvals-and-sandbox`, accord du 2026-12-09) : toujours sur une branche propre, sans `--search` pour coder, avec les garde-fous en tête de fiche (jamais `data/`, ni commit / push / reset, ni installation). La recherche web de Codex reste en lecture seule.
+
 Environnement :
 - Passation (pour reprendre avec une autre IA) : notes-internes/HANDOFF.md, plan complet notes-internes/PLAN_DEBAT.md, fiches de tâches notes-internes/tasks/ (dossier local, ignoré par git).
 - Tests : `.\.venv\Scripts\python.exe -m pytest -q` (hors ligne, ~5 s) ; `-m live` pour les tests qui interrogent de vrais sites. Banc de bout en bout (serveur lancé) : `python -m scripts.bench` ; évaluation sur les cas de TP : `python -m scripts.eval_tp` (cas dans data/tp_cases.json, LOCAL et ignoré par git).

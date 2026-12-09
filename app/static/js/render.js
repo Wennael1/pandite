@@ -29,6 +29,7 @@ function defaultTab(c) {
 }
 
 function render() {
+  $("#r-tools").href = `/outils#${({ username: "pseudo", email: "email", phone: "telephone", name: "nom", domain: "domaine", ip: "domaine" })[state.query?.type] || ""}`;
   state.shown = dedupResults(state.results);
   const c = counts();
   if (!state.tabChosen) state.tab = defaultTab(c);

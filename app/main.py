@@ -32,10 +32,12 @@ from app.core.sessions import COOKIE, KEYS, Session, new_sid, set_current, valid
 logging.basicConfig(level=logging.INFO)
 install_shared_ssl_context()
 STATIC = Path(__file__).parent / "static"
+TOOLS_FILE = STATIC.parent / "resources" / "tools.json"
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    app.state.tools = json.loads(TOOLS_FILE.read_text(encoding="utf-8"))
     # threads : DNS de httpx + modules synchrones (curl_cffi de user-scanner) ; 20 par défaut, affamé sinon
     executor = ThreadPoolExecutor(max_workers=128, thread_name_prefix="pandite")
     asyncio.get_running_loop().set_default_executor(executor)
@@ -88,7 +90,9 @@ async def session_cookie(request: Request, call_next):
     if is_new:
         response.set_cookie(COOKIE, sid, max_age=365 * 86400, httponly=True, samesite="lax")
     # pages et scripts : toujours revalidés, sinon le navigateur garde une ancienne interface après une mise à jour
-    if request.url.path.startswith("/static/") or request.url.path in ("/", "/comptes", "/image", "/mentions-legales"):
+    if request.url.path.startswith("/static/") or request.url.path in (
+        "/", "/comptes", "/image", "/mentions-legales", "/outils", "/api/tools",
+    ):
         response.headers["Cache-Control"] = "no-cache"
     for name, value in SECURITY_HEADERS.items():
         response.headers.setdefault(name, value)
@@ -126,6 +130,16 @@ def _prepare(req: SearchRequest):
 @app.get("/", include_in_schema=False)
 async def index():
     return FileResponse(STATIC / "index.html")
+
+
+@app.get("/outils", include_in_schema=False)
+async def tools_page():
+    return FileResponse(STATIC / "outils.html")
+
+
+@app.get("/api/tools")
+async def tools_catalog(request: Request):
+    return request.app.state.tools
 
 
 @app.get("/api/icon/{domain}", include_in_schema=False)
