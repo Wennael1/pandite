@@ -205,3 +205,36 @@ console.log(JSON.stringify({{ sent, name: run("globalThis.savedName"), error: fi
     assert "zoe.fictive" not in str(body) and body["reviews"]["account|exemple.test|fictif_42"]["verdict"] == "validated"
     assert out["name"] == "osint.csv"
     assert "Obsidian impossible" in out["error"] and out["enabled"] is True
+
+
+def test_captures_load_create_show_and_report():
+    out = run_node(f"""
+const r = {RESULT};
+responses["GET /api/captures"] = {{ status: 200, body: {{ available: true, items: [
+  {{ id: 1, result_key: r.data._key, url: r.url, final_url: r.url, status: 200, captured_at: "2026-01-01T00:00:00.000Z",
+    png_sha256: "a".repeat(64), html_sha256: "b".repeat(64) }} ] }} }};
+await run("loadCaptures")();
+const loaded = run("capturesOf")(r).length;
+responses["POST /api/captures"] = {{ status: 200, body: {{ id: 2, result_key: r.data._key, url: r.url, final_url: r.url,
+  status: 200, captured_at: "2026-01-02T00:00:00.000Z", png_sha256: "c".repeat(64), html_sha256: "d".repeat(64) }} }};
+const btn = {{ textContent: "Capturer", disabled: false }};
+await run("captureResult")(r, btn);
+const posted = calls[calls.length - 1];
+responses["POST /api/captures"] = {{ status: 503, body: {{ detail: "Chromium absent" }} }};
+await run("captureResult")(r, btn);
+const parts = {{}};
+const node = {{ _result: r, querySelector: (k) => parts[k] || (parts[k] = {{ hidden: false, replaceChildren(...xs) {{ this.children = xs; }} }}) }};
+run("fillCaptures")(node, r);
+const model = {{ meta: {{}}, rows: [{{ result: r, query: {{ type: "username", value: "fictif_42" }}, level: "4 — Douteuse",
+  evidence: "", captures: run("capturesOf")(r) }}] }};
+const md = run("reportMarkdown")(run("reportContent")(model));
+console.log(JSON.stringify({{ loaded, posted, after: run("capturesOf")(r).length, error: field("#error").textContent,
+  available: run("captureAvailable"), btnHidden: parts[".capture-btn"].hidden, lines: parts[".captures"].children.length,
+  btn, md }}));
+""")
+    assert out["loaded"] == 1 and out["after"] == 2
+    assert out["posted"]["body"] == {"url": "https://exemple.test/fictif_42", "result_key": "account|exemple.test|fictif_42"}
+    assert "Chromium absent" in out["error"] and out["available"] is False
+    assert out["btnHidden"] is True and out["lines"] == 2  # Chromium absent : plus de bouton, les preuves restent
+    assert out["btn"] == {"textContent": "Capturer", "disabled": False}
+    assert "Captures de preuve" in out["md"] and "c" * 64 in out["md"]

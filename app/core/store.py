@@ -4,6 +4,7 @@
 - quota : fenêtres de comptage pour ne jamais dépasser une limite d'API gratuite ;
 - site_health : sites toujours sans réponse (sautés un temps) et sites « non fiables » (témoin négatif) ;
 - reviews : relecture de l'analyste par résultat (validé / faux positif, motif, note), clé stable du résultat ;
+- captures : preuves capturées à la demande (PNG + HTML, SHA-256, heure UTC), par session ;
 - dossier : notes du dossier et fiche de cadrage (objectif, base légale, consentement, destinataire, fin) ;
 - history : requêtes passées (cible, type, durée, résumé), avec le journal d'audit de la collecte
   (audit.py) et un relevé minimal des observations (clé stable, existe, niveau, URL, empreinte des données)
@@ -63,6 +64,10 @@ CREATE TABLE IF NOT EXISTS reviews (
     sid TEXT NOT NULL, key TEXT NOT NULL, verdict TEXT, reason TEXT NOT NULL DEFAULT '',
     note TEXT NOT NULL DEFAULT '', updated_at REAL NOT NULL, PRIMARY KEY (sid, key));
 CREATE TABLE IF NOT EXISTS dossier (sid TEXT PRIMARY KEY, data_json TEXT NOT NULL, updated_at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS captures (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, sid TEXT NOT NULL, result_key TEXT NOT NULL DEFAULT '',
+    meta_json TEXT NOT NULL, png BLOB NOT NULL, html BLOB NOT NULL, created REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS captures_sid ON captures (sid);
 """
 
 
@@ -113,6 +118,7 @@ def purge(now: float | None = None) -> None:
         con.execute("DELETE FROM personas WHERE unixepoch(end_date) + 86400 < ?", (now - HISTORY_DAYS * 86400,))
         con.execute("DELETE FROM reviews WHERE updated_at < ?", (now - HISTORY_DAYS * 86400,))
         con.execute("DELETE FROM dossier WHERE updated_at < ?", (now - HISTORY_DAYS * 86400,))
+        con.execute("DELETE FROM captures WHERE created < ?", (now - HISTORY_DAYS * 86400,))
         con.execute("DELETE FROM cache WHERE expires_at < ?", (now,))
         con.execute("DELETE FROM access_sessions WHERE expires_at <= ?", (now,))
         con.execute("DELETE FROM access_failures WHERE expires_at <= ?", (now,))
@@ -328,11 +334,61 @@ def _dossier_delete(sid: str) -> None:
     with _connect() as con:
         con.execute("DELETE FROM dossier WHERE sid=?", (sid,))
         con.execute("DELETE FROM reviews WHERE sid=?", (sid,))
+        con.execute("DELETE FROM captures WHERE sid=?", (sid,))
 
 
 async def dossier_delete(sid: str) -> None:
-    """« Nouvelle analyse » : notes, cadrage et relectures du dossier en cours."""
+    """« Nouvelle analyse » : notes, cadrage, relectures et captures du dossier en cours."""
     await _write(_dossier_delete, sid)
+
+
+MAX_CAPTURES = 50  # par session : la capture reste un geste choisi, pas une collecte
+
+
+def _capture_add(sid: str, result_key: str, meta: dict, png: bytes, html: bytes) -> dict | None:
+    with _connect() as con:
+        if con.execute("SELECT COUNT(*) FROM captures WHERE sid=?", (sid,)).fetchone()[0] >= MAX_CAPTURES:
+            return None
+        cur = con.execute("INSERT INTO captures (sid, result_key, meta_json, png, html, created) VALUES (?, ?, ?, ?, ?, ?)",
+                          (sid, result_key, json.dumps(meta), png, html, time.time()))
+    return {"id": cur.lastrowid, "result_key": result_key, **meta}
+
+
+async def capture_add(sid: str, result_key: str, meta: dict, png: bytes, html: bytes) -> dict | None:
+    """Range une capture ; None si le visiteur a atteint MAX_CAPTURES."""
+    return await _write(_capture_add, sid, result_key, meta, png, html)
+
+
+def _captures_list(sid: str) -> list[dict]:
+    with _connect() as con:
+        rows = con.execute("SELECT id, result_key, meta_json FROM captures WHERE sid=? ORDER BY id", (sid,)).fetchall()
+    return [{"id": r[0], "result_key": r[1], **json.loads(r[2])} for r in rows]
+
+
+async def captures_list(sid: str) -> list[dict]:
+    return await run(_captures_list, sid)
+
+
+def _capture_file(sid: str, id_: int, kind: str) -> tuple[dict, bytes] | None:
+    column = {"png": "png", "html": "html"}[kind]
+    with _connect() as con:
+        row = con.execute(f"SELECT id, result_key, meta_json, {column} FROM captures WHERE sid=? AND id=?",
+                          (sid, id_)).fetchone()
+    return ({"id": row[0], "result_key": row[1], **json.loads(row[2])}, bytes(row[3])) if row else None
+
+
+async def capture_file(sid: str, id_: int, kind: str) -> tuple[dict, bytes] | None:
+    """(métadonnées, contenu) du PNG ou du HTML d'une capture de CE visiteur."""
+    return await run(_capture_file, sid, id_, kind)
+
+
+def _capture_delete(sid: str, id_: int) -> bool:
+    with _connect() as con:
+        return con.execute("DELETE FROM captures WHERE sid=? AND id=?", (sid, id_)).rowcount > 0
+
+
+async def capture_delete(sid: str, id_: int) -> bool:
+    return await _write(_capture_delete, sid, id_)
 
 
 # --- personas ---
@@ -424,6 +480,7 @@ def _session_delete(sid: str) -> None:
         con.execute("DELETE FROM cache WHERE sid=?", (sid,))
         con.execute("DELETE FROM reviews WHERE sid=?", (sid,))
         con.execute("DELETE FROM dossier WHERE sid=?", (sid,))
+        con.execute("DELETE FROM captures WHERE sid=?", (sid,))
         con.execute("DELETE FROM quota WHERE name=?", (f"github_search:{sid}",))
 
 

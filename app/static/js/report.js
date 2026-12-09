@@ -219,6 +219,8 @@ function reportModel() {
       evidence: row.querySelector(".report-row-ev").value.trim(),
       review: reviewOf(it.result),
       history_id: it.history_id || null,
+      captures: capturesOf(it.result).map(({ id, url, final_url, status, captured_at, png_sha256, html_sha256 }) =>
+        ({ id, url, final_url, status, captured_at, png_sha256, html_sha256 })),
     };
   }).filter(Boolean);
   const model = { meta, rows };
@@ -465,6 +467,16 @@ function reportContent({ meta, rows, journals }, { icons = new Map(), photo = nu
         { validated: "Validé", false_positive: "Faux positif" }[x.review.verdict] || "Non tranché",
         x.review.reason || "—", x.review.note || "—"]),
     } }] }] : []),
+    ...(items.some((x) => x.captures?.length) ? [{ title: "Captures de preuve", blocks: [
+      { p: "Copies d'écran (PNG) et HTML des pages, faites à la demande de l'analyste. L'empreinte SHA-256 permet de vérifier qu'une pièce n'a pas été modifiée (pièces jointes dans le paquet de remise)." },
+      { table: {
+        head: ["Réf.", "Élément", "Page (finale)", "Capture (UTC)", "SHA-256"],
+        rows: items.flatMap((x) => (x.captures || []).map((c) => [ref(x), plat(x),
+          [{ t: c.url, mono: true, small: true }, c.final_url && c.final_url !== c.url ? [" → ", { t: c.final_url, mono: true, small: true }] : "",
+            ` (HTTP ${c.status ?? "?"})`],
+          { t: c.captured_at, mono: true },
+          [{ t: `PNG ${c.png_sha256}`, mono: true, small: true }, { br: true }, { t: `HTML ${c.html_sha256}`, mono: true, small: true }]])),
+      } }] }] : []),
     ...(journals?.length ? [{ title: "Journal d'audit de la collecte", blocks: journalBlocks(journals) }] : []),
     { title: "Échelle de confiance", blocks: [{ table: {
       head: ["Niveau", "Confiance", "Signification"],

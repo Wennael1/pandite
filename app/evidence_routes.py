@@ -12,7 +12,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, HTTPException, Path, Query, Request, Response
 from pydantic import BaseModel, Field, model_validator
 
-from app.core import exports, store
+from app.core import capture, exports, store
 from app.core.models import Query as SearchQuery, Result
 from app.core.observations import compare
 
@@ -141,3 +141,53 @@ async def export_csv(body: ExportBody):
 async def export_obsidian(body: ExportBody):
     data = exports.obsidian_vault(body.query, body.results, body.reviews, body.notes)
     return Response(data, media_type="application/zip", headers=attachment(_stem(body) + "-obsidian", "zip"))
+
+
+# ---------- capture de preuve à la demande ----------
+
+class CaptureRequest(BaseModel):
+    url: str = Field(min_length=8, max_length=2000)
+    result_key: str = Field("", max_length=500)
+
+
+@router.get("/captures")
+async def captures(request: Request):
+    return {"available": capture.available(), "items": await store.captures_list(request.state.session.sid)}
+
+
+@router.post("/captures")
+async def capture_create(body: CaptureRequest, request: Request):
+    """Capture une page publique choisie par le visiteur (PNG + HTML, SHA-256, heure UTC)."""
+    try:
+        shot = await capture.capture(body.url)
+    except capture.CaptureUnavailable as e:
+        raise HTTPException(503, str(e))
+    except capture.CaptureRefused as e:
+        raise HTTPException(422, str(e))
+    except Exception as e:  # page injoignable, délai dépassé…
+        raise HTTPException(502, f"capture impossible ({type(e).__name__})")
+    png, html = shot.pop("png"), shot.pop("html")
+    saved = await store.capture_add(request.state.session.sid, body.result_key, shot, png, html)
+    if saved is None:
+        raise HTTPException(409, f"{store.MAX_CAPTURES} captures au plus par dossier : supprimez-en avant d'en ajouter.")
+    return saved
+
+
+@router.get("/captures/{capture_id}/{kind}")
+async def capture_download(capture_id: HistoryId, kind: Literal["png", "html"], request: Request):
+    found = await store.capture_file(request.state.session.sid, capture_id, kind)
+    if found is None:
+        raise HTTPException(404, "Capture introuvable.")
+    meta, data = found
+    headers = {"X-Content-SHA256": meta[f"{kind}_sha256"], "Content-Security-Policy": "sandbox"}
+    if kind == "html":  # jamais affiché depuis l'origine de PANDITE : téléchargé tel quel
+        headers["Content-Disposition"] = f'attachment; filename="capture-{capture_id}.html"'
+        return Response(data, media_type="application/octet-stream", headers=headers)
+    return Response(data, media_type="image/png", headers=headers)
+
+
+@router.delete("/captures/{capture_id}")
+async def capture_remove(capture_id: HistoryId, request: Request):
+    if not await store.capture_delete(request.state.session.sid, capture_id):
+        raise HTTPException(404, "Capture introuvable.")
+    return Response(status_code=204)

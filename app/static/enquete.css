@@ -141,6 +141,8 @@
 .card .review.rejected { border-color: var(--failure); }
 .card .review.rejected b { color: var(--failure-text); }
 .card .review-note { color: var(--text-3); white-space: pre-wrap; }
+.card .captures { font-size: 12px; color: var(--text-2); overflow-wrap: anywhere; }
+.card .capture-line .link { font-family: var(--font); }
 .card .card-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .review-verdict { display: flex; flex-wrap: wrap; gap: var(--space-4); border: 1px solid var(--line); border-radius: var(--radius-sm); margin: var(--space-3) 0; padding: var(--space-2) var(--space-3); }
 .review-verdict legend { font-size: 12px; color: var(--text-3); padding: 0 var(--space-1); }

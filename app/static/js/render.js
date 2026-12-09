@@ -355,7 +355,7 @@ function cardId(r) { return r.data?._id ? `card-${r.data._id}` : `card-${r.modul
 const cardCache = new Map();
 function cardSignature(r) {
   return [bucket(r), r.platform, r.module, r.url, r.confirmation, r.confirmation_reason, r.via, r.error, r.availability, r.evidence_url, r.collected_at, r.created_at,
-    r.data?._sources?.join(", "), Object.keys(r.data || {}).length, JSON.stringify(reviewOf(r))].join("");
+    r.data?._sources?.join(", "), Object.keys(r.data || {}).length, JSON.stringify(reviewOf(r)), capturesOf(r).length].join("");
 }
 
 function buildCard(r) {
@@ -408,6 +408,7 @@ function buildCard(r) {
     rvBox.replaceChildren(...[label && el("b", null, label), label && rv.reason && el("span", null, ` · ${rv.reason}`),
       rv.note && el("div", "review-note", `Note : ${rv.note}`)].filter(Boolean));
   }
+  fillCaptures(node, r);
   const reviewBtn = node.querySelector(".review-btn");
   reviewBtn.hidden = !resultKey(r) || isLink(r) || r.exists === null;
   reviewBtn.addEventListener("click", () => openReview(node._result));

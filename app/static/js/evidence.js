@@ -43,6 +43,59 @@ async function saveReview() {
   render();
 }
 
+// ---------- capture de preuve à la demande ----------
+const captures = new Map(); // clé stable du résultat -> [capture]
+let captureAvailable = null; // null : inconnu, false : Chromium absent du serveur
+const capturesOf = (r) => (resultKey(r) && captures.get(resultKey(r))) || [];
+async function loadCaptures() {
+  try {
+    const r = await fetch("/api/captures");
+    if (!r.ok) return;
+    const d = await r.json();
+    captureAvailable = d.available;
+    captures.clear();
+    for (const c of d.items) (captures.get(c.result_key) || captures.set(c.result_key, []).get(c.result_key)).push(c);
+  } catch {}
+}
+const fmtUtc = (iso) => String(iso || "").replace("T", " ").replace(/\.\d+Z$/, " UTC").replace(/Z$/, " UTC");
+// bloc « Preuves capturées » et bouton « Capturer » d'une carte
+function fillCaptures(node, r) {
+  const btn = node.querySelector(".capture-btn");
+  btn.hidden = !(r.exists && r.url && safeUrl(r.url) && !isLink(r) && resultKey(r)) || captureAvailable === false;
+  btn.onclick = () => captureResult(node._result, btn);
+  const box = node.querySelector(".captures");
+  const list = capturesOf(r);
+  box.hidden = !list.length;
+  box.replaceChildren(...list.map((c) => {
+    const line = el("div", "capture-line");
+    line.append(el("span", null, `Capturé le ${fmtUtc(c.captured_at)} · SHA-256 ${c.png_sha256.slice(0, 12)}… `));
+    const png = el("a", "link", "PNG"); png.href = `/api/captures/${c.id}/png`; png.target = "_blank"; png.rel = "noopener";
+    const html = el("a", "link", "HTML"); html.href = `/api/captures/${c.id}/html`;
+    line.append(png, " · ", html);
+    line.title = `URL finale : ${c.final_url} (HTTP ${c.status ?? "?"})\nSHA-256 PNG : ${c.png_sha256}\nSHA-256 HTML : ${c.html_sha256}`;
+    return line;
+  }));
+}
+async function captureResult(r, btn) {
+  const label = btn.textContent;
+  btn.disabled = true; btn.textContent = "Capture…";
+  try {
+    const res = await fetch("/api/captures", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url: r.url, result_key: resultKey(r) }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (res.status === 503) captureAvailable = false;
+    if (!res.ok) throw new Error(typeof d.detail === "string" ? d.detail : `erreur ${res.status}`);
+    (captures.get(d.result_key) || captures.set(d.result_key, []).get(d.result_key)).push(d);
+  } catch (e) {
+    fail(`Capture de ${r.platform} impossible : ${e.message}`);
+  } finally {
+    btn.disabled = false; btn.textContent = label;
+  }
+  render();
+}
+
 // ---------- dossier : notes (et fiche de cadrage) ----------
 const dossier = { notes: "", framing: {}, expired: false };
 async function loadDossier() {
@@ -72,6 +125,7 @@ async function saveDossier() {
 // « Nouvelle analyse » : notes, cadrage et relectures du dossier sont effacés sur le serveur
 async function resetDossier() {
   reviews.clear();
+  captures.clear();
   Object.assign(dossier, { notes: "", framing: {}, expired: false });
   try { await fetch("/api/dossier", { method: "DELETE" }); } catch {}
 }
