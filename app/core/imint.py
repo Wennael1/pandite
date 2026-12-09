@@ -211,7 +211,24 @@ def read_meta(img: Image.Image, data: bytes, exif: dict) -> dict:
     iptc = safe(imint_meta.read_iptc, img, default={})
     c2pa = safe(imint_meta.read_c2pa, img, data, default={"present": False})
     markers = safe(imint_meta.ai_markers, img, exif, xmp, iptc, c2pa, default=[])
-    return {"xmp": xmp, "iptc": iptc, "c2pa": c2pa, "ai_markers": markers, "note": imint_meta.NOTE}
+    return _jsonable({"xmp": xmp, "iptc": iptc, "c2pa": c2pa, "ai_markers": markers, "note": imint_meta.NOTE})
+
+
+def _jsonable(v, depth: int = 0):
+    """Valeurs lues dans un fichier arbitraire (CBOR, XMP) -> JSON sûr : octets abrégés, profondeur bornée."""
+    if depth > 8:
+        return None
+    if isinstance(v, dict):
+        return {str(k): _jsonable(x, depth + 1) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [_jsonable(x, depth + 1) for x in v]
+    if isinstance(v, bytes):
+        return f"<{len(v)} octets>"
+    if v is None or isinstance(v, (str, int, bool)):
+        return v
+    if isinstance(v, float):
+        return v if v == v and abs(v) != float("inf") else None
+    return str(v)
 
 
 async def analyze(data: bytes, client: httpx.AsyncClient, source_url: str | None = None) -> dict:

@@ -194,3 +194,8 @@ def test_user_comment_sd_parameters():
     d = asyncio.run(imint.analyze(buf.getvalue(), None))
     assert "Steps: 30" in d["exif"]["UserComment"]
     assert any(m["where"] == "EXIF UserComment" for m in d["meta"]["ai_markers"])
+
+
+def test_meta_values_are_json_safe():
+    assert imint._jsonable({"a": b"\x00\x01", "b": [float("nan"), 1.5], 3: {"c": object}}) == \
+        {"a": "<2 octets>", "b": [None, 1.5], "3": {"c": "<class 'object'>"}}
