@@ -68,3 +68,30 @@ def test_compare_separates_every_case():
     assert [o["key"] for o in out["not_rerun"]] == ["c"]
     assert out["changed"][0]["changes"] == [{"field": "niveau", "before": "possible", "after": "confirmé"}]
     assert out["unchanged"] == 1
+
+
+def test_compare_route_orders_searches_and_stays_per_visitor(tmp_path, monkeypatch):
+    import asyncio
+    import time
+
+    from fastapi.testclient import TestClient
+
+    from app.core import store
+
+    monkeypatch.setattr("app.core.sessions.DATA_DIR", tmp_path / "data")
+    monkeypatch.setattr(store, "DB_PATH", tmp_path / "pandite.db")
+    from app.main import app
+    with TestClient(app) as client:
+        client.post("/api/terms")
+        sid = client.cookies.get("pandite_sid")
+        now = time.time()
+        before = [{"key": "a", "platform": "A", "exists": True, "url": "u"}]
+        after = [{"key": "a", "platform": "A", "exists": False}, {"key": "b", "platform": "B", "exists": True}]
+        old = asyncio.run(store.history_add(sid, "fictif", "username", now - 60, 1.0, {}, [], before))
+        new = asyncio.run(store.history_add(sid, "fictif", "username", now, 1.0, {}, [], after))
+        foreign = asyncio.run(store.history_add("y" * 43, "fictif", "username", now, 1.0, {}, [], after))
+        r = client.get(f"/api/history/compare?old={new}&new={old}")  # ordre rétabli par la date
+        body = r.json()
+        assert r.status_code == 200 and body["old"]["id"] == old and body["new"]["id"] == new
+        assert [o["key"] for o in body["disappeared"]] == ["a"] and [o["key"] for o in body["appeared"]] == ["b"]
+        assert client.get(f"/api/history/compare?old={old}&new={foreign}").status_code == 404

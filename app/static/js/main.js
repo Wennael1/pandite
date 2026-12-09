@@ -209,7 +209,8 @@ fetch("/api/terms").then((r) => r.json()).then((t) => {
 
 // historique des recherches
 // menu commun (shell.js) : /#historique, /#rapport et /#modules ouvrent les fenêtres correspondantes
-function openHistory() { renderHistory(); $("#history-dialog").showModal(); }
+function openHistory() { renderHistory(); loadCompareChoices(); $("#history-dialog").showModal(); }
+$("#compare-go").addEventListener("click", runCompare);
 const ROUTES = { "#historique": openHistory, "#rapport": openReport, "#modules": () => modulesLoaded.finally(showModules) };
 function route() {
   const open = ROUTES[location.hash];

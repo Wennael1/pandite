@@ -151,3 +151,12 @@
   .dialog-actions, .report-head-actions { flex-wrap: wrap; }
   .report-head-actions .btn { white-space: normal; height: auto; min-height: 28px; }
 }
+
+/* comparaison de deux recherches (fenêtre Historique) */
+.compare { margin-top: var(--space-4); border-top: 1px solid var(--line); padding-top: var(--space-3); }
+.compare summary { cursor: pointer; font-weight: 500; }
+.compare-pick { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: end; margin: var(--space-2) 0; }
+.compare-pick label { display: flex; flex-direction: column; gap: var(--space-1); font-size: 12px; color: var(--text-3); }
+.compare-out h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-1); }
+.compare-out ul { margin: 0; padding-left: 18px; font-size: 13px; }
+.compare-out li { margin: 2px 0; overflow-wrap: anywhere; }

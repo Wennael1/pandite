@@ -223,6 +223,17 @@
       <button class="btn small" id="history-close" type="button">Fermer</button></div>
     <p class="muted">Les recherches de l'analyse en cours. Cliquez-en une pour la réafficher (sans relancer les modules). Vidé par « Nouvelle analyse ».</p>
     <div id="history-list" class="history-list"></div>
+    <details class="compare" id="compare">
+      <summary>Comparer deux recherches</summary>
+      <p class="muted">Ce qui a changé entre deux recherches gardées sur le serveur : comptes apparus, disparus,
+        sources sans réponse (rien n'est conclu), modules non relancés et profils modifiés.</p>
+      <div class="compare-pick">
+        <label>Ancienne <select class="field" id="compare-old"></select></label>
+        <label>Récente <select class="field" id="compare-new"></select></label>
+        <button class="btn small" id="compare-go" type="button">Comparer</button>
+      </div>
+      <div id="compare-out" class="compare-out" aria-live="polite"></div>
+    </details>
   </dialog>
 
   <dialog class="report-dialog" id="report-dialog" aria-labelledby="report-title">

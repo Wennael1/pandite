@@ -237,6 +237,54 @@ function renderHistory() {
   }));
 }
 
+// ---------- comparaison de deux recherches (historique du serveur) ----------
+const COMPARE_GROUPS = [
+  ["appeared", "Apparus"], ["disappeared", "Disparus (absence constatée)"], ["changed", "Changés"],
+  ["unreachable", "Sans réponse cette fois (rien n'est conclu)"], ["not_rerun", "Non relancés"],
+];
+async function loadCompareChoices() {
+  let rows = [];
+  try { rows = await (await fetch("/api/history")).json(); } catch {}
+  const label = (h) => `${TYPE_LABEL[h.type] || h.type} · ${h.query} · ${new Date(h.started_at * 1000).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })}`;
+  for (const [id, pick] of [["#compare-old", 1], ["#compare-new", 0]]) {
+    const sel = $(id);
+    sel.replaceChildren(...rows.map((h) => { const o = el("option", null, label(h)); o.value = h.id; return o; }));
+    if (rows[pick]) sel.value = rows[pick].id;
+  }
+  $("#compare-go").disabled = rows.length < 2;
+  if (rows.length < 2) $("#compare-out").replaceChildren(el("p", "muted", "Il faut au moins deux recherches dans l'historique du serveur."));
+}
+async function runCompare() {
+  const out = $("#compare-out");
+  const p = new URLSearchParams({ old: $("#compare-old").value, new: $("#compare-new").value });
+  out.replaceChildren(el("p", "muted", "Comparaison…"));
+  let d;
+  try {
+    const r = await fetch(`/api/history/compare?${p}`);
+    d = await r.json();
+    if (!r.ok) throw new Error(typeof d.detail === "string" ? d.detail : `erreur ${r.status}`);
+  } catch (e) { out.replaceChildren(el("p", "error", `Comparaison impossible : ${e.message}`)); return; }
+  const parts = [el("p", "muted", `${d.unchanged} inchangé(s).`)];
+  for (const [k, title] of COMPARE_GROUPS) {
+    if (!d[k].length) continue;
+    parts.push(el("h3", null, `${title} (${d[k].length})`));
+    const ul = el("ul");
+    for (const o of d[k]) {
+      const li = el("li");
+      li.append(el("b", null, o.platform));
+      if (o.url && safeUrl(o.url)) li.append(" ", valueNode(o.url));
+      if (o.cause) li.append(el("span", "muted", ` · ${CAUSE_LABEL[o.cause] || o.cause}`));
+      for (const c of o.changes || []) {
+        const short = (v) => v == null ? "—" : String(v).length > 40 ? String(v).slice(0, 12) + "…" : String(v);
+        li.append(el("span", "muted", ` · ${c.field} : ${short(c.before)} → ${short(c.after)}`));
+      }
+      ul.append(li);
+    }
+    parts.push(ul);
+  }
+  out.replaceChildren(...parts);
+}
+
 // lit un flux NDJSON ligne par ligne et appelle onMsg(objet) pour chacune
 async function readStream(res, onMsg) {
   const reader = res.body.getReader();
