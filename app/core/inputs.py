@@ -2,7 +2,12 @@
 
 Ordre de détection automatique (le premier type dont l'analyse réussit gagne) :
 email > IP > URL de profil (-> pseudo) > URL ou domaine connu (-> domaine) > @pseudo
-> téléphone > nom (+ mot-clé) > pseudo.
+> SIREN / SIRET (clé de Luhn valide) > téléphone > nom (+ mot-clé) > pseudo.
+
+SIREN / SIRET : 9 ou 14 chiffres, collés ou groupés 3-3-3(-5), clé de Luhn vérifiée. Un numéro de téléphone
+saisi avec son 0 (10 chiffres), en +33 ou groupé par deux n'est jamais lu comme SIREN ; seul un numéro collé
+à 9 chiffres sans 0 initial dont la clé de Luhn tombe juste (1 cas sur 10) est pris pour un SIREN :
+forcer « Téléphone » dans ce cas.
 """
 from __future__ import annotations
 
@@ -25,6 +30,10 @@ PHONE_CHARS_RE = re.compile(r"^\+?[\d\s.()-]{6,}$")
 DOMAIN_RE = re.compile(r"^(?=.{4,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}$")
 # un mot de nom : lettres (accents compris), reliées par tiret ou apostrophe
 WORD_RE = re.compile(r"^[^\W\d_]+(?:['’-][^\W\d_]+)*$")
+# SIREN / SIRET : chiffres collés, ou groupés 3-3-3(-5) comme dans les registres (espaces insécables compris) ;
+# « 6 12 34 56 78 » (groupement d'un téléphone) n'en est donc pas un
+COMPANY_ID_RE = re.compile(r"^(?:\d{9}|\d{14}|\d{3}[ \u00a0\u202f]\d{3}[ \u00a0\u202f]\d{3}(?:[ \u00a0\u202f]\d{5})?)$")
+DIGITS_SPACES_RE = re.compile(r"^[\d \u00a0\u202f]+$")
 HOSTLIKE_RE = re.compile(r"^[a-z0-9.-]+\.[a-z]{2,}/", re.I)  # « x.com/johndoe » sans http://
 
 # segments d'URL qui précèdent le pseudo (linkedin.com/in/x, reddit.com/user/x…)
@@ -96,6 +105,49 @@ def _is_bare_domain(raw: str) -> bool:
     return tld in tlds() and (len(tld) == 2 or tld in COMMON_GTLDS)
 
 
+def luhn_ok(digits: str) -> bool:
+    total = 0
+    for i, c in enumerate(reversed(digits)):
+        d = int(c) * (2 if i % 2 else 1)
+        total += d - 9 if d > 9 else d
+    return total % 10 == 0
+
+
+LA_POSTE_SIREN = "356000000"
+
+
+def company_id(raw: str) -> str | None:
+    """« 380 129 866 » -> « 380129866 » ; SIREN (9) ou SIRET (14) dont la clé de Luhn est valide, sinon None.
+
+    Exception connue (vérifiée le 2026-12-09 sur l'API Recherche d'entreprises) : les établissements de
+    La Poste (SIREN 356000000) ont des SIRET hors Luhn (ex. 35600000071120) ; pour eux, la somme des
+    chiffres est un multiple de 5.
+    """
+    if not COMPANY_ID_RE.match(raw):
+        return None
+    digits = re.sub(r"\s", "", raw)
+    if len(digits) not in (9, 14) or not luhn_ok(digits[:9]):
+        return None
+    if len(digits) == 14 and not luhn_ok(digits):
+        if not (digits.startswith(LA_POSTE_SIREN) and sum(map(int, digits)) % 5 == 0):
+            return None
+    return digits
+
+
+def _parse_company(raw: str) -> Query:
+    """SIREN / SIRET (clé vérifiée) ou, type choisi explicitement, nom d'entreprise libre."""
+    digits = company_id(raw)
+    if digits:
+        return Query(raw=raw, type=InputType.COMPANY, value=digits, siren=digits[:9],
+                     siret=digits if len(digits) == 14 else None)
+    if DIGITS_SPACES_RE.match(raw):
+        raise ValueError("SIREN / SIRET invalide : 9 ou 14 chiffres avec une clé de contrôle correcte")
+    name = " ".join(raw.split())
+    if len(name) < 2 or not any(ch.isalpha() for ch in name):
+        raise ValueError("nom d'entreprise invalide : au moins deux caractères dont une lettre")
+    return Query(raw=raw, type=InputType.COMPANY, value=name[:200])
+
+
 def _parse_phone(raw: str, region: str) -> Query:
     try:
         num = phonenumbers.parse(raw, region)
@@ -151,6 +203,8 @@ def _parse_as(kind: InputType, raw: str, region: str, allow_single: bool = False
         return Query(raw=raw, type=kind, value=host)
     if kind is InputType.NAME:
         return _parse_name(raw, allow_single=allow_single)
+    if kind is InputType.COMPANY:
+        return _parse_company(raw)
     username = _username_from_url(raw) if "/" in raw else raw.removeprefix("@")
     if not username or not USERNAME_RE.match(username):
         raise ValueError("pseudo invalide (lettres, chiffres, . _ - ; 64 caractères max)")
@@ -170,6 +224,8 @@ def _candidates(raw: str) -> list[InputType]:
     if raw.startswith("@"):
         return [InputType.USERNAME]
     kinds = []
+    if company_id(raw):  # nom libre d'entreprise : seulement par le type forcé
+        kinds.append(InputType.COMPANY)
     if PHONE_CHARS_RE.match(raw):
         kinds.append(InputType.PHONE)
     if " " in raw or "," in raw:

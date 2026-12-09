@@ -15,6 +15,7 @@ class InputType(str, Enum):
     IP = "ip"
     DOMAIN = "domain"
     NAME = "name"  # prénom + nom
+    COMPANY = "company"  # entreprise : SIREN (9 chiffres), SIRET (14) ou nom libre si type forcé
 
 
 class Query(BaseModel):
@@ -26,6 +27,8 @@ class Query(BaseModel):
     phone_country_code: int | None = None  # ex. 33
     phone_national: str | None = None  # ex. "612345678"
     keyword: str | None = None  # nom + prénom : mot-clé optionnel (ville, année, employeur…)
+    siren: str | None = None  # entreprise : SIREN (9 chiffres), absent pour un nom libre
+    siret: str | None = None  # entreprise : SIRET (14 chiffres) si c'est ce qui a été saisi
 
     @property
     def email_domain(self) -> str | None:
