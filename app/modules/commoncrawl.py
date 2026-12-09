@@ -79,7 +79,7 @@ def _day(stamp: str) -> str:
     return f"{stamp[:4]}-{stamp[4:6]}-{stamp[6:8]}"
 
 
-@module(name="commoncrawl", inputs={InputType.DOMAIN, InputType.EMAIL}, timeout=60,
+@module(name="commoncrawl", inputs={InputType.DOMAIN}, timeout=60,
         description="Pages du domaine archivées par Common Crawl (dernière collecte)")
 async def run(query: Query, client: httpx.AsyncClient) -> list[Result]:
     domain = query.domain

@@ -89,7 +89,7 @@ async def archived_icon(client: httpx.AsyncClient, host: str) -> tuple[bytes | N
     return body, str(r.url).replace("id_/", "/", 1), None
 
 
-@module(name="favicon_hash", inputs={InputType.DOMAIN, InputType.EMAIL}, timeout=60,
+@module(name="favicon_hash", inputs={InputType.DOMAIN}, timeout=60,
         description="Empreinte du favicon archivé (format Shodan) et lien de recherche des serveurs qui l'exposent")
 async def run(query: Query, client: httpx.AsyncClient) -> list[Result]:
     domain = query.domain

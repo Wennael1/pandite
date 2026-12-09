@@ -129,7 +129,7 @@ def proposed_pivots(query: Query, results: list[Result], *, launched: Sequence[P
 
 MAX_EMAIL_PIVOTS = 2
 # modules d'infrastructure du domaine : sans intérêt pour un email découvert en cours de route
-EMAIL_WAVE_EXCLUDED = {"dns_mx", "crtsh"}
+EMAIL_WAVE_EXCLUDED = {"dns_mx", "crtsh", "email_policy"}
 
 
 def collect_email_pivots(query: Query, results: list[Result], limit: int = 2) -> list[Pivot]:
