@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Dorks · PANDITE</title>
+  <link rel="stylesheet" href="/static/theme.css">
+  <link rel="stylesheet" href="/static/style.css?v=22">
+  <link rel="stylesheet" href="/static/comptes.css?v=9">
+  <link rel="stylesheet" href="/static/dorks.css">
+  <script src="/static/theme.js?v=2"></script>
+</head>
+<body class="with-shell">
+  <script src="/static/shell.js?v=2"></script>
+
+  <main id="contenu" tabindex="-1" class="accounts dorks">
+    <h1 class="acc-title">Dorks</h1>
+    <p class="sub">Construisez une requête pour rechercher des mentions publiques d’une cible.</p>
+    <p class="error" id="dork-error" role="alert" hidden></p>
+    <p id="dork-terms" hidden><a href="/">Accepter les conditions d’utilisation sur la page Recherche</a></p>
+    <noscript><p>Activez JavaScript pour construire une requête.</p></noscript>
+    <section class="acc-card" id="dork-builder" hidden>
+      <form id="dork-form" method="post" action="/api/dorks" autocomplete="off">
+        <fieldset class="dork-fields">
+          <legend>Constructeur</legend>
+          <div class="dork-grid">
+            <label>Type de cible
+              <select class="field" name="type">
+                <option value="username">Pseudo</option>
+                <option value="name">Nom</option>
+                <option value="email">Email</option>
+                <option value="domain">Domaine</option>
+              </select>
+            </label>
+            <label>Cible
+              <input class="field" name="target" maxlength="320" required>
+            </label>
+            <label>Modèle
+              <select class="field" name="template"></select>
+            </label>
+            <label class="dork-check"><input name="exact" type="checkbox" checked> Cible entre guillemets</label>
+            <label>Domaine (<code>site:</code>)
+              <input class="field" name="site" maxlength="253">
+            </label>
+            <label>Dans le titre (<code>intitle:</code>)
+              <input class="field" name="title" maxlength="100">
+            </label>
+            <label>Dans l’URL (<code>inurl:</code>)
+              <input class="field" name="path" maxlength="100">
+            </label>
+            <label>Format de document (<code>filetype:</code>)
+              <select class="field" name="filetype"><option value="">Tous les formats</option></select>
+            </label>
+            <label>Après
+              <input class="field" type="date" name="after">
+            </label>
+            <label>Avant
+              <input class="field" type="date" name="before">
+            </label>
+            <label class="dork-wide">Exclusions, séparées par des virgules
+              <input class="field" name="exclusions" maxlength="160">
+            </label>
+          </div>
+          <div class="dork-actions">
+            <button type="submit" class="btn primary">Construire</button>
+            <button type="submit" class="btn" id="dork-searxng" hidden>Rechercher avec SearXNG local</button>
+          </div>
+        </fieldset>
+      </form>
+      <p class="muted" id="dork-config" hidden>SearXNG non configuré. Renseignez <code>PANDITE_SEARXNG_URL</code> sur le serveur pour l’activer.</p>
+    </section>
+    <section class="acc-card" id="dork-output" hidden>
+      <label for="dork-expression">Requête</label>
+      <textarea class="field" id="dork-expression" rows="3" readonly></textarea>
+      <div class="dork-actions">
+        <button type="button" class="btn" id="dork-copy">Copier</button>
+        <span id="dork-copy-status" role="status"></span>
+      </div>
+      <div class="dork-actions" id="dork-engines" aria-label="Ouvrir sur un moteur de recherche"></div>
+      <p class="muted">Les opérateurs pris en charge varient selon le moteur.</p>
+    </section>
+    <section class="acc-card" id="dork-results" hidden>
+      <h2>Résultats SearXNG</h2>
+      <p id="dork-summary" role="status"></p>
+      <ul id="dork-matches"></ul>
+    </section>
+  </main>
+
+  <script type="module" src="/static/auth.js"></script>
+  <script type="module" src="/static/dorks.js"></script>
+</body>
+</html>

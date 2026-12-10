@@ -9,7 +9,7 @@ passe (« Passwords », « Password hints », hachages…) et les champs passwor
   année), data.sectors (nombre de fuites par secteur) ;
 - un compte par fuite liée à un site (l'email avait un compte sur ce site à la date de la fuite), marqué
   data.breach_only : seul, il n'est qu'un indice ; il ne vaut que s'il est corroboré par une autre source
-  liée à l'email (user-scanner…) sur le même site (règle c de investigation.py) ;
+  liée à l'email sur le même site (règle c de investigation.py) ; une disponibilité seule ne suffit pas ;
 - les compilations sans site (Collection #1…) et les fuites marquées fabriquées ou listes de spam dans le
   catalogue public HIBP (app/core/breach_catalog.py) ne créent aucun compte : elles restent dans l'info.
 Quotas documentés (xposedornot.com/api_doc, vérifiés le 2026-12-01) : 2 req/s, 25 req/h et 100 req/jour

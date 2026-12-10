@@ -1,6 +1,10 @@
 /* Pages « Mes comptes », « Image » et « Conditions » : chargées après style.css, avec ses variables. */
 
 .accounts { max-width: 760px; margin: 0 auto; padding: 32px 24px 80px; }
+/* dans le menu commun : même gabarit que les écrans Historique / Rapport / Modules (calé à gauche) */
+body.with-shell .accounts { margin: 0; padding: 32px 32px 80px; }
+body.with-shell .acc-title { font-size: 28px; font-weight: 600; letter-spacing: -.01em; margin: 0 0 8px; }
+@media (width < 640px) { body.with-shell .accounts { padding: 16px 16px 64px; } }
 .acc-title { font-size: 32px; letter-spacing: -.02em; margin: 16px 0 8px; }
 .acc-title .muted { color: var(--text-3); }
 .accounts > .sub { color: var(--text-2); font-size: 15px; line-height: 1.6; margin: 0 0 32px; }
@@ -41,6 +45,7 @@
   margin-bottom: 16px; padding: 24px; border: 1px dashed var(--line-strong); border-radius: 12px; background: var(--raised);
   color: var(--text-2); text-align: center; cursor: pointer; transition: border-color .15s var(--ease); }
 .drop:hover, .drop.over { border-color: var(--accent); }
+.drop:focus-within { border-color: var(--accent); outline: 2px solid var(--accent); outline-offset: 2px; }
 .drop svg { color: var(--text-3); }
 .url-input { flex: 1 1 280px; min-width: 0; }
 
@@ -53,3 +58,16 @@
   .acc-title { font-size: 28px; }
   .key-input { flex-wrap: wrap; }
 }
+
+.login { max-width: 460px; }
+.login .acc-title { margin: 0 0 20px; }
+.security-form { display: grid; gap: 12px; max-width: 390px; margin: 16px 0; }
+.security-form h3 { margin: 8px 0 0; }
+.security-form .field { display: block; width: 100%; margin-top: 4px; }
+.security-form .btn { justify-self: start; }
+.security-check { display: flex; align-items: center; gap: 8px; }
+
+.login-page { min-height: 100dvh; display: grid; place-items: center; }
+.login-page .login { width: 100%; padding: var(--space-4); }
+.login-page .acc-card { margin: 0; border-radius: var(--radius); }
+.login-brand { color: var(--accent); font-weight: 750; letter-spacing: .12em; }

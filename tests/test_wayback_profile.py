@@ -63,7 +63,7 @@ def test_published_email_is_relaunched_but_guesses_are_not():
 
 def test_direct_source_on_published_email_is_probable_not_confirmed():
     r = Result(module="gravatar", platform="Gravatar", exists=True, domain="gravatar.com",
-               data={"_id": "g", "_origin": "pivot", "_pivot_type": "email", "_pivot_strong": True,
+               data={"_id": "g", "verified_by_gravatar": True, "_origin": "pivot", "_pivot_type": "email", "_pivot_strong": True,
                      "_pivot_source": "Wayback : email publié sur Reddit"})
     assert inv.confirm([r])["g"]["level"] == "probable"
 

@@ -1,0 +1,151 @@
+[
+  {
+    "group": "Messagerie",
+    "sites": [
+      {
+        "name": "Gmail",
+        "url": "https://accounts.google.com/signup?service=mail",
+        "requirements": "15 ans en France (13 ans dans de nombreux pays) · téléphone parfois demandé.",
+        "opsec": "Créez la boîte dans le profil de navigateur dédié."
+      },
+      {
+        "name": "Outlook",
+        "url": "https://signup.live.com/",
+        "requirements": "Âge selon le pays et accord parental si nécessaire · téléphone parfois demandé.",
+        "opsec": "Gardez la récupération du compte séparée de votre messagerie personnelle."
+      },
+      {
+        "name": "Proton Mail",
+        "url": "https://account.proton.me/mail/signup",
+        "requirements": "13 ans, avec accord parental pour les mineurs · vérification parfois demandée par email ou SMS.",
+        "opsec": "Conservez les moyens de récupération dans le coffre du persona."
+      },
+      {
+        "name": "Mailfence",
+        "url": "https://app.mailfence.com/registration/?back=1&lg=en&nextPage=%2Fsw%3Ftype%3DL%26state%3D0%26lf%3Dmailfence",
+        "requirements": "Âge minimum non précisé dans les conditions consultées · email d’activation demandé.",
+        "opsec": "Utilisez une adresse de récupération dédiée au persona."
+      },
+      {
+        "name": "Tuta",
+        "url": "https://app.tuta.com/signup",
+        "requirements": "Âge minimum non précisé dans les conditions consultées · inscription sans numéro de téléphone.",
+        "opsec": "Conservez le code de récupération hors du navigateur."
+      },
+      {
+        "name": "GMX",
+        "url": "https://signup.gmx.com/",
+        "requirements": "Âge selon le pays (16 ans pour le service allemand) · mobile requis sur GMX.com.",
+        "opsec": "Utilisez le coffre du persona pour protéger le mot de passe."
+      }
+    ]
+  },
+  {
+    "group": "Réseaux",
+    "sites": [
+      {
+        "name": "Facebook",
+        "url": "https://www.facebook.com/r.php",
+        "requirements": "13 ans ou plus selon le pays · email ou mobile, vérification supplémentaire possible.",
+        "opsec": "Vérifiez les règles sur le nom et limitez l’accès au profil."
+      },
+      {
+        "name": "Instagram",
+        "url": "https://www.instagram.com/accounts/emailsignup/",
+        "requirements": "13 ans ou plus selon le pays · email ou mobile.",
+        "opsec": "Désactivez la synchronisation des contacts."
+      },
+      {
+        "name": "X",
+        "url": "https://x.com/i/flow/signup",
+        "requirements": "13 ans ou plus selon le pays · email ou téléphone, vérification supplémentaire possible.",
+        "opsec": "Vérifiez qui peut vous retrouver à partir de votre adresse."
+      },
+      {
+        "name": "LinkedIn",
+        "url": "https://www.linkedin.com/signup",
+        "requirements": "16 ans ou plus selon le pays · email ou téléphone.",
+        "opsec": "Réservez ce lien aux usages conformes aux règles d’identité de LinkedIn."
+      },
+      {
+        "name": "Reddit",
+        "url": "https://www.reddit.com/register/",
+        "requirements": "13 ans ou plus selon le pays · email, téléphone selon le parcours.",
+        "opsec": "Utilisez l’adresse du persona et un mot de passe unique."
+      },
+      {
+        "name": "TikTok",
+        "url": "https://www.tiktok.com/signup",
+        "requirements": "13 ans ou plus selon le pays · email ou mobile.",
+        "opsec": "Désactivez la synchronisation des contacts et les suggestions liées."
+      },
+      {
+        "name": "Bluesky",
+        "url": "https://bsky.app/",
+        "requirements": "13 ans ou plus selon le pays · email et date de naissance, contrôles d’âge selon la région.",
+        "opsec": "Choisissez un identifiant sans lien avec votre domaine personnel.",
+        "linkLabel": "Ouvrir Bluesky et choisir S’inscrire"
+      },
+      {
+        "name": "Mastodon",
+        "url": "https://mastodon.social/auth/sign_up",
+        "requirements": "Âge selon les règles de l’instance et le pays · email requis sur mastodon.social.",
+        "opsec": "Lisez les règles de l’instance et utilisez l’adresse du persona."
+      }
+    ]
+  },
+  {
+    "group": "Messageries instantanées",
+    "sites": [
+      {
+        "name": "Telegram",
+        "url": "https://telegram.org/apps",
+        "requirements": "18 ans dans l’UE · numéro mobile requis, inscription dans l’application.",
+        "opsec": "Limitez la visibilité du numéro et la synchronisation des contacts.",
+        "linkLabel": "Télécharger Telegram pour s’inscrire"
+      },
+      {
+        "name": "Discord",
+        "url": "https://discord.com/register",
+        "requirements": "13 ans ou plus selon le pays (15 ans en France) · email requis, téléphone parfois demandé.",
+        "opsec": "Limitez les demandes d’amis et la découverte par vos contacts."
+      },
+      {
+        "name": "Signal",
+        "url": "https://signal.org/download/",
+        "requirements": "13 ans ou plus selon le pays · mobile et code de vérification, inscription dans l’application.",
+        "opsec": "Vérifiez qui peut voir votre numéro et vous trouver avec celui-ci.",
+        "linkLabel": "Télécharger Signal pour s’inscrire"
+      }
+    ]
+  },
+  {
+    "group": "Autres utiles en OSINT",
+    "sites": [
+      {
+        "name": "GitHub",
+        "url": "https://github.com/signup",
+        "requirements": "13 ans ou plus selon le pays · email valide et vérification humaine.",
+        "opsec": "Vérifiez la limite de comptes autorisée et réglez la confidentialité des emails de commit."
+      },
+      {
+        "name": "YouTube / Google",
+        "url": "https://accounts.google.com/signup?service=youtube",
+        "requirements": "15 ans en France (13 ans dans de nombreux pays) · compte Google, téléphone parfois demandé.",
+        "opsec": "Utilisez le compte Google réservé au persona."
+      },
+      {
+        "name": "Pinterest",
+        "url": "https://www.pinterest.com/join/signup/",
+        "requirements": "13 ans ou plus selon le pays · email et âge demandés.",
+        "opsec": "Utilisez l’adresse du persona et vérifiez la visibilité des tableaux."
+      },
+      {
+        "name": "Twitch",
+        "url": "https://www.twitch.tv/signup",
+        "requirements": "13 ans ou plus selon le pays · email ou mobile avec code de vérification.",
+        "opsec": "Utilisez l’adresse du persona et un mot de passe unique."
+      }
+    ]
+  }
+]

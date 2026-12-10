@@ -1,5 +1,9 @@
 "use strict";
 
+function toolsHref(type, value) {
+  return `/outils#${new URLSearchParams({ type, q: value || "" })}`;
+}
+
 // ---------- recherche (flux NDJSON) ----------
 // ---------- recherche par image (IMINT / GEOINT) : app/static/image.js ----------
 async function searchImage() {
@@ -27,12 +31,13 @@ function pickImage(f) {
   refreshDetected();
 }
 
-async function search(ev) {
+async function search(ev, pivot = null) {
   ev?.preventDefault();
-  if (state.forcedType === "image") return searchImage();
+  if (!pivot && state.forcedType === "image") return searchImage();
   $("#img-result").hidden = true;
-  const q = $("#q").value.trim();
+  const q = pivot?.value || $("#q").value.trim();
   if (!q) return;
+  if (pivot) { $("#q").value = q; selectType(pivot.type); }
   $("#error").hidden = true;
   $("#go").disabled = true;
 
@@ -40,24 +45,32 @@ async function search(ev) {
   const abort = new AbortController();
   cardCache.clear(); // une autre recherche : les cartes gardées ne valent plus
   Object.assign(state, {
-    query: null, modules: [], results: [], pivots: [], incomplete: [], done: false, cancelled: false,
-    tabChosen: false, abort, shown: [], t0: performance.now(), collectedAt: new Date().toISOString(),
+    query: null, modules: [], results: [], pivots: [], proposedPivots: [], incomplete: [], done: false,
+    cancelled: false, interrupted: false, elapsedFinal: null, historyId: null,
+    hypothesis: !!pivot || (state.hypothesis && state.query?.value === q),
+    ancestorKeys: pivot?.ancestor_keys || (state.query?.value === q ? state.ancestorKeys : []) || [],
+    tabChosen: false, abort, shown: [], t0: performance.now(),
   });
   updateReportBtn(); // le dossier d'enquête est conservé entre les recherches
   clearInterval(state.timer);
+  state.activeId = "";
+  try { localStorage.removeItem("pandite-active"); } catch {}
 
   let res;
   try {
     res = await fetch("/api/search/stream", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ query: q, type: state.forcedType || null, modules: selectedModules() }),
+      body: JSON.stringify({ query: q, type: pivot?.type || state.forcedType || null,
+        modules: selectedModules(), hypothesis: !!state.hypothesis, ancestor_keys: state.ancestorKeys }),
       signal: abort.signal,
     });
   } catch (e) {
+    if (state.abort !== abort) return;
     if (e.name === "AbortError") return; // annulée avant même la réponse
     return fail("Serveur injoignable");
   }
+  if (state.abort !== abort) return;
   if (!res.ok) {
     let msg = `Erreur ${res.status}`;
     try { const j = await res.json(); if (typeof j.detail === "string") msg = j.detail; } catch {}
@@ -71,10 +84,14 @@ async function search(ev) {
   state.timer = setInterval(renderTime, 100);
 
   try {
-    await readStream(res, handle);
+    const completed = await readStream(res, (msg) => {
+      if (state.abort === abort) handle(msg);
+    });
+    if (state.abort !== abort) return;
+    state.interrupted = !completed && !state.cancelled;
   } catch (e) {
-    if (e.name === "AbortError") state.cancelled = true;
-    else { state.cancelled = true; } // flux interrompu : on finalise proprement avec le partiel
+    if (state.abort !== abort) return;
+    if (!state.cancelled) state.interrupted = true;
   }
   finish();
 }
@@ -88,14 +105,21 @@ function cancelSearch() {
 // réinitialise tout (dossier de rapport + vue) pour repartir sur une nouvelle analyse
 function newAnalysis() {
   if (report.items.size && !confirm("Nouvelle analyse : vider le dossier d'enquête en cours ?")) return;
-  state.abort?.abort();
   report.items.clear();
   try { localStorage.removeItem("pandite-report-items"); } catch {}
+  resetDossier();
   updateReportBtn();
+  clearSearch();
+}
+
+// Revient à l'accueil vierge (clic sur le logo) : la recherche affichée disparaît,
+// mais le dossier du rapport et l'historique sont gardés.
+function clearSearch() {
+  state.abort?.abort();
   cardCache.clear(); // une autre recherche : les cartes gardées ne valent plus
   Object.assign(state, {
-    query: null, modules: [], results: [], pivots: [], incomplete: [], shown: [],
-    done: false, cancelled: false, tabChosen: false, abort: null, text: "",
+    query: null, modules: [], results: [], pivots: [], proposedPivots: [], incomplete: [], shown: [],
+    done: false, cancelled: false, interrupted: false, hypothesis: false, tabChosen: false, abort: null, text: "",
   });
   clearInterval(state.timer);
   $("#q").value = "";
@@ -107,37 +131,42 @@ function newAnalysis() {
   $("#go").disabled = false;
   $("#cancel-btn").hidden = true;
   selectType(""); // revient sur « Auto » (réinitialise aussi l'image et le détecteur)
-  state.history = [];
+  // les recherches gardées restent rouvrables depuis l'écran Historique ; aucune n'est plus affichée ici
   state.activeId = "";
-  try { localStorage.removeItem("pandite-history"); localStorage.removeItem("pandite-active"); } catch {}
-  updateHistoryBtn();
+  try { localStorage.removeItem("pandite-active"); } catch {}
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
-// ---------- historique des recherches (persisté, survit au rafraîchissement) ----------
-function searchId() { return `${state.query.type || "auto"}:${state.query.value}`; }
+// ---------- recherches gardées dans ce navigateur (pour « Rouvrir » sans relancer) ----------
+// La liste qui fait foi est celle du serveur (GET /api/history, écran Historique) : elle donne la date, la cible,
+// les compteurs, la durée et l'état annulé, mais pas les résultats complets. Ceux-ci restent ici, dans
+// localStorage, rattachés à la recherche du serveur par son id (historyId).
+const SNAPSHOTS_KEPT = 20;
+function searchId() {
+  return state.historyId ? `h${state.historyId}` : `${state.query.type || "auto"}:${state.query.value}:${Date.now()}`;
+}
 
 function snapshot() {
   return {
-    id: searchId(), value: state.query.value, type: state.query.type,
-    at: new Date().toISOString(), counts: counts(), cancelled: state.cancelled,
+    id: searchId(), value: state.query.value, type: state.query.type, hypothesis: state.hypothesis,
+    ancestorKeys: state.ancestorKeys,
+    at: new Date().toISOString(), counts: counts(), cancelled: state.cancelled, interrupted: state.interrupted,
     elapsed: state.elapsedFinal != null ? state.elapsedFinal : (performance.now() - state.t0) / 1000,
-    query: state.query, results: state.results, modules: state.modules,
-    pivots: state.pivots, incomplete: state.incomplete,
+    query: state.query, results: state.results, modules: state.modules, historyId: state.historyId,
+    pivots: state.pivots, proposedPivots: state.proposedPivots, incomplete: state.incomplete,
   };
 }
 
-// enregistre la recherche terminée en tête d'historique (sans doublon) + la marque active
+// enregistre la recherche terminée en tête (sans doublon) + la marque active
 function pushHistory() {
   if (!state.query) return;
   const snap = snapshot();
   state.activeId = snap.id;
-  state.history = [snap, ...state.history.filter((h) => h.id !== snap.id)];
+  state.history = [snap, ...state.history.filter((h) => h.id !== snap.id)].slice(0, SNAPSHOTS_KEPT);
   saveHistory();
-  updateHistoryBtn();
 }
 
-// persiste l'historique ; en cas de quota dépassé, réduit jusqu'à ce que ça passe
+// persiste les recherches ; en cas de quota dépassé, réduit jusqu'à ce que ça passe
 function saveHistory() {
   for (let keep = state.history.length; keep >= 0; keep--) {
     try {
@@ -149,15 +178,42 @@ function saveHistory() {
   }
 }
 
-function loadHistory(restore = true) {
+function readSnapshots() {
   try {
-    state.history = JSON.parse(localStorage.getItem("pandite-history") || "[]");
-    state.activeId = localStorage.getItem("pandite-active") || "";
-  } catch { state.history = []; }
-  updateHistoryBtn();
-  if (restore && state.history.length) {
-    restoreSnapshot(state.history.find((h) => h.id === state.activeId) || state.history[0]);
-  }
+    const list = JSON.parse(localStorage.getItem("pandite-history") || "[]");
+    for (const snap of list) {
+      const results = snap.results || [];
+      snap.results = results.filter((r) => !(r.module || "").split(", ").some((source) =>
+        excludedSites.get(source.split(" · ")[0])?.includes(r.platform)));
+      if (snap.results.length !== results.length) snap.counts = counts(dedupResults(snap.results));
+    }
+    return { list,
+      active: localStorage.getItem("pandite-active") || "" };
+  } catch { return { list: [], active: "" }; }
+}
+
+// recherche active (celle affichée sur l'écran Enquête), ou null
+function activeSnapshot() {
+  const { list, active } = readSnapshots();
+  return (active && list.find((h) => h.id === active)) || null;
+}
+
+// recherche gardée ici qui correspond à une ligne de l'historique du serveur : même id, sinon (recherche
+// annulée, sans id) même cible terminée à deux minutes près
+function snapshotFor(row, list) {
+  const byId = list.find((h) => h.historyId === row.id);
+  if (byId) return byId;
+  const end = (row.started_at + (row.duration || 0)) * 1000;
+  return list.find((h) => !h.historyId && h.value === row.query && (h.type || "") === row.type
+    && Math.abs(new Date(h.at).getTime() - end) < 120000) || null;
+}
+
+function loadHistory(restore = true) {
+  const { list, active } = readSnapshots();
+  state.history = list;
+  state.activeId = active;
+  const snap = restore && active && list.find((h) => h.id === active);
+  if (snap) restoreSnapshot(snap);
 }
 
 // réaffiche une recherche enregistrée sans relancer les modules
@@ -167,11 +223,14 @@ function restoreSnapshot(snap) {
   cardCache.clear(); // une autre recherche : les cartes gardées ne valent plus
   Object.assign(state, {
     query: snap.query, results: snap.results || [], modules: snap.modules || [],
-    pivots: snap.pivots || [], incomplete: snap.incomplete || [], shown: [],
-    done: true, cancelled: !!snap.cancelled, tabChosen: false, abort: null,
-    text: "", elapsedFinal: snap.elapsed, activeId: snap.id, collectedAt: snap.at,
+    pivots: snap.pivots || [], proposedPivots: snap.proposedPivots || [], incomplete: snap.incomplete || [], shown: [],
+    done: true, hypothesis: !!snap.hypothesis, cancelled: !!snap.cancelled, interrupted: !!snap.interrupted, tabChosen: false, abort: null,
+    ancestorKeys: snap.ancestorKeys || [],
+    text: "", elapsedFinal: snap.elapsed, activeId: snap.id, historyId: snap.historyId || null,
   });
   $("#q").value = snap.query?.value || "";
+  $("#r-query").textContent = (snap.query?.value || "") + (snap.query?.keyword ? ` + ${snap.query.keyword}` : "");
+  $("#r-type").textContent = `${TYPE_LABEL[snap.query?.type] || ""} · ${(snap.modules || []).length} module(s)`;
   $("#filter").value = "";
   $("#results").hidden = false;
   $("#img-result").hidden = true;
@@ -179,69 +238,43 @@ function restoreSnapshot(snap) {
   $("#error").hidden = true;
   $("#go").disabled = false;
   $("#export").disabled = false;
+  $("#export-csv").disabled = $("#export-obsidian").disabled = false;
   $("#cancel-btn").hidden = true;
   try { localStorage.setItem("pandite-active", state.activeId); } catch {}
   renderTime();
   render();
-  updateHistoryBtn();
-}
-
-function updateHistoryBtn() {
-  const n = state.history.length;
-  const c = $("#history-count");
-  if (c) c.textContent = n;
-  const btn = $("#history-btn");
-  if (btn) btn.disabled = n === 0;
-}
-
-function renderHistory() {
-  const box = $("#history-list");
-  if (!state.history.length) {
-    box.replaceChildren(el("p", "muted", "Aucune recherche dans cette analyse."));
-    return;
-  }
-  box.replaceChildren(...state.history.map((h) => {
-    const row = el("div", "history-row" + (h.id === state.activeId ? " active" : ""));
-    const main = el("button", "history-main");
-    main.type = "button";
-    const head = el("div", "history-head");
-    head.append(el("span", "history-type", TYPE_LABEL[h.type] || h.type || "Auto"));
-    head.append(el("b", null, h.value));
-    if (h.cancelled) head.append(el("span", "history-badge", "annulée"));
-    const meta = el("div", "history-meta");
-    const c = h.counts || {};
-    const when = new Date(h.at).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" });
-    meta.textContent = `${c.confirmed || 0} confirmés · ${c.possible || 0} possibles · ${when}`;
-    main.append(head, meta);
-    main.addEventListener("click", () => { restoreSnapshot(h); $("#history-dialog").close(); });
-    const rm = el("button", "history-rm");
-    rm.innerHTML = ICON_X;
-    rm.type = "button"; rm.title = "Retirer de l'historique"; rm.setAttribute("aria-label", rm.title);
-    rm.addEventListener("click", (e) => {
-      e.stopPropagation();
-      state.history = state.history.filter((x) => x.id !== h.id);
-      saveHistory(); updateHistoryBtn(); renderHistory();
-    });
-    row.append(main, rm);
-    return row;
-  }));
 }
 
 // lit un flux NDJSON ligne par ligne et appelle onMsg(objet) pour chacune
 async function readStream(res, onMsg) {
   const reader = res.body.getReader();
   const dec = new TextDecoder();
-  let buf = "";
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buf += dec.decode(value, { stream: true });
-    let i;
-    while ((i = buf.indexOf("\n")) >= 0) {
-      const line = buf.slice(0, i).trim();
-      buf = buf.slice(i + 1);
-      if (line) onMsg(JSON.parse(line));
+  let buf = "", completed = false;
+  function deliver(line) {
+    if (!line.trim()) return;
+    const msg = JSON.parse(line);
+    if (msg.type === "done") completed = true;
+    onMsg(msg);
+  }
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) {
+        deliver(buf + dec.decode());
+        return completed;
+      }
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf("\n")) >= 0) {
+        deliver(buf.slice(0, i));
+        buf = buf.slice(i + 1);
+      }
     }
+  } catch (error) {
+    await reader.cancel().catch(() => {});
+    throw error;
+  } finally {
+    reader.releaseLock();
   }
 }
 
@@ -249,7 +282,9 @@ async function readStream(res, onMsg) {
 function updateModuleCount() {
   if (!allModules.length) return;
   const n = allModules.filter((m) => m.enabled).length;
-  $("#module-count").textContent = `${n} module${n > 1 ? "s" : ""} actif${n > 1 ? "s" : ""}`;
+  const link = $("#module-count"); // lien vers l'écran Modules
+  link.textContent = `${n} module${n > 1 ? "s" : ""} actif${n > 1 ? "s" : ""}`;
+  link.hidden = false;
 }
 
 function handle(msg) {
@@ -278,11 +313,19 @@ function handle(msg) {
       const c = msg.confirmations[r.data?._id];
       if (c) { r.confirmation = c.level; r.confirmation_reason = c.reason; }
     }
+    if (report.items.size) saveReport();
     if (msg.pivots) state.pivots = msg.pivots; // état final des relances, avec compteurs
     state.incomplete = msg.incomplete || [];
+    state.proposedPivots = msg.proposed_pivots || [];
     scheduleRender();
   } else if (msg.type === "done") {
     state.elapsedFinal = msg.elapsed;
+    state.historyId = msg.history_id || null; // recherche rangée côté serveur : journal d'audit, comparaison
+    // éléments ajoutés au dossier pendant la recherche : rattachés à son journal
+    for (const it of report.items.values()) {
+      if (!it.history_id && it.query?.value === state.query?.value) it.history_id = state.historyId;
+    }
+    if (report.items.size) saveReport();
   }
 }
 
@@ -293,13 +336,15 @@ function finish() {
   renderTime();
   $("#go").disabled = false;
   $("#export").disabled = false;
+  $("#export-csv").disabled = $("#export-obsidian").disabled = false;
   $("#cancel-btn").hidden = true;
   $("#bar").classList.add("done");
-  if (state.cancelled) for (const m of state.modules) if (m.status === "running") m.status = "warn";
+  if (state.cancelled || state.interrupted) for (const m of state.modules) if (m.status === "running") m.status = "warn";
   const c = counts();
   const p = $("#aria-progress");
   if (p) p.textContent = state.cancelled
     ? "Recherche annulée. Résultats partiels."
+    : state.interrupted ? "Flux de recherche interrompu. Résultats partiels."
     : `Recherche terminée : ${c.confirmed} confirmés, ${c.possible} possibles.`;
   render();
   pushHistory(); // garde la recherche dans l'historique (restaurée au rafraîchissement)
@@ -307,5 +352,6 @@ function finish() {
 function fail(msg) {
   $("#error").textContent = msg;
   $("#error").hidden = false;
-  $("#go").disabled = false;
+  const go = $("#go"); // absent hors de l'écran Enquête
+  if (go) go.disabled = false;
 }

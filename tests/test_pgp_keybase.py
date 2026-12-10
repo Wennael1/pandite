@@ -195,7 +195,9 @@ def test_pgp_keys_found_with_keybase(db):
             assert req.url.raw_path.endswith(b"/by-email/security%40example.org")
             return httpx.Response(200, text=armor)
         assert req.url.params["key_fingerprint"] == fpr.lower()
-        return httpx.Response(200, json=kb_user(PROOFS[:3]))
+        payload = kb_user(PROOFS[:3])
+        payload["them"][0]["public_keys"]["primary"]["key_fingerprint"] = fpr.lower()
+        return httpx.Response(200, json=payload)
 
     out = _run(pgp_keys, "security@example.org", handler)
     key = out[0]

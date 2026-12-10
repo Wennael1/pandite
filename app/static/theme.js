@@ -1,21 +1,22 @@
-// Thème clair / sombre, mémorisé par navigateur et commun à toutes les pages.
-// Chargé dans <head> : le thème est appliqué avant l'affichage (pas de flash de l'autre thème).
+// Le thème est appliqué avant le premier affichage.
 (() => {
-  const current = () => {
-    try { return localStorage.getItem("pandite-theme") || "auto"; } catch { return "auto"; }
-  };
-  const apply = (mode) => {
-    if (mode === "light" || mode === "dark") document.documentElement.setAttribute("data-theme", mode);
-    else document.documentElement.removeAttribute("data-theme");
-  };
-  apply(current());
+  const root = document.documentElement;
+  let mode = "dark";
+  try { if (localStorage.getItem("pandite-theme") === "light") mode = "light"; } catch {}
+  root.dataset.theme = mode;
+
   document.addEventListener("DOMContentLoaded", () => {
-    document.getElementById("theme-btn")?.addEventListener("click", () => {
-      const sysDark = matchMedia("(prefers-color-scheme: dark)").matches;
-      const now = current() === "auto" ? (sysDark ? "dark" : "light") : current();
-      const next = now === "dark" ? "light" : "dark";
-      try { localStorage.setItem("pandite-theme", next); } catch {}
-      apply(next);
+    const button = document.getElementById("theme-btn");
+    if (!button) return;
+    const apply = () => {
+      root.dataset.theme = mode;
+      button.setAttribute("aria-pressed", String(mode === "light"));
+    };
+    apply();
+    button.addEventListener("click", () => {
+      mode = mode === "dark" ? "light" : "dark";
+      try { localStorage.setItem("pandite-theme", mode); } catch {}
+      apply();
     });
   });
 })();

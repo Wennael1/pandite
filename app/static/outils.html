@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Boîte à outils · PANDITE</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='14' cy='14' r='9' fill='none' stroke='%23e0890c' stroke-width='3'/%3E%3Cpath d='M21 21l7 7' stroke='%23e0890c' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/theme.css">
+  <link rel="stylesheet" href="/static/style.css?v=22">
+  <link rel="stylesheet" href="/static/comptes.css?v=9">
+  <link rel="stylesheet" href="/static/outils.css?v=3">
+  <script src="/static/theme.js?v=2"></script>
+  <script src="/static/outils.js?v=3" defer></script>
+</head>
+<body class="with-shell">
+  <script src="/static/shell.js?v=2"></script>
+
+  <main id="contenu" tabindex="-1" class="accounts toolbox">
+    <h1 class="acc-title">Boîte à outils</h1>
+    <p class="sub">Ces liens vers des sites tiers sont tirés d’<a href="https://start.me/p/L1rEYQ/osint4all" target="_blank" rel="noopener noreferrer">OSINT4ALL sur start.me</a>, ont été vérifiés le 9 décembre 2026 et PANDITE n’envoie rien à ces sites.</p>
+    <div id="tools-controls" hidden>
+      <label for="tools-filter">Filtrer</label>
+      <input class="field" id="tools-filter" type="search" autocomplete="off">
+      <label for="tools-category">Catégorie</label>
+      <select class="field" id="tools-category">
+        <option value="">Toutes les catégories</option>
+      </select>
+      <nav class="tools-anchors" id="tools-anchors" aria-label="Catégories d’outils"></nav>
+    </div>
+    <p class="muted" id="tools-status" role="status"></p>
+    <div id="tools-categories"></div>
+    <noscript><p>Activez JavaScript pour afficher la liste des outils.</p></noscript>
+  </main>
+  <script type="module" src="/static/auth.js"></script>
+</body>
+</html>

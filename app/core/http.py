@@ -8,7 +8,10 @@ recherche, pour éviter toute course entre modules concurrents.
 """
 from __future__ import annotations
 
+import asyncio
 import ssl
+import time
+from email.utils import parsedate_to_datetime
 
 import httpx
 
@@ -38,10 +41,32 @@ def install_shared_ssl_context() -> ssl.SSLContext:
     return SSL_CONTEXT
 
 
+# attente maximale acceptée sur un Retry-After : au-delà, la réponse 429 est rendue telle quelle (quota)
+MAX_RETRY_AFTER = 10.0
+
+
+def retry_after_seconds(value: str | None, now: float | None = None) -> float | None:
+    """Délai demandé par l'en-tête Retry-After (secondes ou date HTTP), None s'il est absent ou illisible."""
+    if not value:
+        return None
+    value = value.strip()
+    if value.isdigit():
+        return float(value)
+    try:
+        when = parsedate_to_datetime(value)
+    except (TypeError, ValueError, IndexError):
+        return None
+    if when is None or when.tzinfo is None:
+        return None
+    return max(0.0, when.timestamp() - (time.time() if now is None else now))
+
+
 async def get_with_retry(client: httpx.AsyncClient, url: str, *, timeout: float = 7, **kwargs) -> httpx.Response:
     """GET avec une nouvelle tentative sur délai dépassé, erreur de connexion ou erreur serveur (5xx).
 
     Pour les sources clés (Gravatar, LastPass) : un échec passager faisait perdre les relances de pseudos.
+    Une réponse 429 (ou 503) avec Retry-After est respectée : on attend le délai demandé s'il est court
+    (MAX_RETRY_AFTER), sinon on rend la réponse sans insister.
     """
     for attempt in range(2):
         try:
@@ -50,6 +75,14 @@ async def get_with_retry(client: httpx.AsyncClient, url: str, *, timeout: float 
             if attempt:
                 raise
             continue
-        if r.status_code < 500 or attempt:
+        if attempt:
+            return r
+        if r.status_code in (429, 503) and "retry-after" in r.headers:
+            delay = retry_after_seconds(r.headers.get("retry-after"))
+            if delay is None or delay > MAX_RETRY_AFTER:
+                return r
+            await asyncio.sleep(delay)
+            continue
+        if r.status_code == 429 or r.status_code < 500:
             return r
     raise AssertionError("inaccessible")

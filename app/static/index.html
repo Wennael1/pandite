@@ -3,71 +3,98 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>PANDITE · OSINT</title>
+  <meta name="robots" content="noindex">
+  <title>Enquête · PANDITE</title>
+  <script>try { if (localStorage.getItem("pandite-theme") === "light") document.documentElement.dataset.theme = "light"; } catch {}</script>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='14' cy='14' r='9' fill='none' stroke='%23e0890c' stroke-width='3'/%3E%3Cpath d='M21 21l7 7' stroke='%23e0890c' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/static/style.css?v=20">
-  <script src="/static/theme.js?v=1"></script>
+  <link rel="preload" href="/static/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/static/fonts/JetBrainsMonoVariable.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/static/theme.css">
+  <link rel="stylesheet" href="/static/style.css?v=23">
+  <link rel="stylesheet" href="/static/enquete.css?v=4">
+  <script defer src="/static/theme.js?v=2"></script>
+  <script defer src="/static/shell.js?v=2"></script>
+  <script defer src="/static/js/terms.js?v=2"></script>
+  <script defer src="/static/image.js?v=22"></script>
+  <script defer src="/static/js/core.js?v=25"></script>
+  <script defer src="/static/js/search.js?v=27"></script>
+  <script defer src="/static/js/render.js?v=26"></script>
+  <script defer src="/static/js/graph.js?v=22"></script>
+  <script defer src="/static/js/redaction.js?v=1"></script>
+  <script defer src="/static/js/report.js?v=26"></script>
+  <script defer src="/static/js/evidence.js?v=3"></script>
+  <script defer src="/static/js/main.js?v=26"></script>
 </head>
-<body>
-  <header class="topbar">
-    <a class="brand" href="/">
-      <svg viewBox="0 0 32 32" width="20" height="20" aria-hidden="true"><circle cx="14" cy="14" r="9" fill="none" stroke="currentColor" stroke-width="3"/><path d="M21 21l7 7" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
-      <span class="brand-name" title="Pseudo · Auto · Nom · Domaine · Image · Téléphone · Email">PANDITE</span>
-    </a>
-    <nav class="topnav">
-      <button class="nav-btn" id="module-count" type="button" title="Voir la liste des modules">…</button>
-      <button class="nav-btn" id="history-btn" type="button" disabled title="Historique des recherches de cette analyse">Historique <span class="n" id="history-count">0</span></button>
-      <button class="nav-btn" id="report-nav" type="button" disabled title="Rapport sur le dossier d'enquête : tout ce qui est coché, toutes recherches confondues">Rapport <span class="n" id="report-nav-count">0</span></button>
-      <button class="nav-btn" id="new-analysis" type="button" title="Vider le dossier et repartir d'une page blanche">Nouvelle analyse</button>
-      <a class="nav-btn" href="/comptes" id="accounts-link">Mes comptes</a>
-      <button class="icon-btn" id="theme-btn" type="button" title="Thème clair / sombre" aria-label="Changer de thème">
-        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
-      </button>
-    </nav>
-  </header>
+<body class="with-shell investigation" data-google="" data-terms-accepted="false">
+  <main id="contenu" tabindex="-1">
+    <div class="investigation-toolbar">
+      <a class="module-count" id="module-count" href="/modules" hidden></a>
+      <button class="btn small" id="new-analysis" type="button" title="Vider le dossier et repartir d'une page blanche">Nouvelle analyse</button>
+    </div>
 
-  <div class="banner" id="google-banner" hidden>
-    <span>Connecter un compte Google pour enrichir les recherches d'emails avec GHunt ?</span>
-    <span class="banner-actions">
-      <a class="btn primary small" href="/comptes#google">Oui</a>
-      <button class="btn small" id="banner-later" type="button">Plus tard</button>
-    </span>
-  </div>
+    <div class="banner" id="google-banner" hidden>
+      <span>Connecter un compte Google pour enrichir les recherches d'emails avec GHunt ?</span>
+      <span class="banner-actions">
+        <a class="btn primary small" href="/comptes#google">Connecter</a>
+        <button class="btn small" id="banner-later" type="button">Plus tard</button>
+      </span>
+    </div>
+    <script>
+      try { if (localStorage.getItem("google-banner")) document.body.dataset.google = ""; } catch {}
+      if (document.body.dataset.google === "available" && document.body.dataset.termsAccepted === "true")
+        document.getElementById("google-banner").hidden = false;
+    </script>
 
-  <main>
     <section class="hero" id="hero">
-      <h1>Qu'est-ce qui est public à votre sujet ?</h1>
-      <p class="sub">Pseudo, nom, domaine, IP, image, téléphone ou email. Usage légal uniquement : vous-même, une personne consentante, un exercice ou un CTF.</p>
-
+      <h1>Qui cherchez-vous ?</h1>
+      <p class="hero-description">Recherchez des informations publiques à partir d’un identifiant, d’un domaine ou d’une image.</p>
       <form class="search" id="search-form" autocomplete="off">
-        <div class="types" role="radiogroup" aria-label="Type d'entrée">
-          <button type="button" class="type" data-type="username"><b>P</b>seudo</button>
-          <button type="button" class="type active" data-type=""><b>A</b>uto</button>
-          <button type="button" class="type" data-type="name"><b>N</b>om</button>
-          <button type="button" class="type" data-type="domain"><b>D</b>omaine / IP</button>
-          <button type="button" class="type" data-type="image"><b>I</b>mage</button>
-          <button type="button" class="type" data-type="phone"><b>T</b>éléphone</button>
-          <button type="button" class="type" data-type="email"><b>E</b>mail</button>
-        </div>
         <div class="search-box">
-          <span class="detected" id="detected">—</span>
-          <input id="q" name="q" type="text" placeholder="jane.doe@gmail.com, janedoe, +33 6 12 34 56 78, 8.8.8.8, Jane Doe" spellcheck="false" aria-label="Cible">
+          <div class="search-type">
+            <span class="search-type-label" aria-hidden="true">
+              <span id="type-label">Auto</span><span class="type-chevron"></span>
+            </span>
+            <select id="input-type" aria-label="Type de cible" aria-describedby="detected">
+              <option value="">Automatique</option>
+              <option value="email">Email</option>
+              <option value="username">Pseudo</option>
+              <option value="phone">Téléphone</option>
+              <option value="domain">Domaine</option>
+              <option value="ip">IP</option>
+              <option value="name">Nom</option>
+              <option value="company">Entreprise / SIREN</option>
+              <option value="image">Image</option>
+            </select>
+            <output class="sr-only" id="detected" for="q input-type" aria-live="polite">—</output>
+          </div>
+          <label class="sr-only" for="q">Cible de l’enquête</label>
+          <input id="q" name="q" type="text" placeholder="Email, pseudo, téléphone, domaine, SIREN…" spellcheck="false">
           <input type="file" id="img-file" accept="image/*" hidden>
-          <button class="btn attach" id="attach" type="button" hidden title="Choisir une image sur l'ordinateur">
-            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m21.4 11-9.2 9.2a6 6 0 0 1-8.5-8.5l8.6-8.6a4 4 0 1 1 5.7 5.7l-8.6 8.6a2 2 0 0 1-2.8-2.8l8.5-8.5"/></svg>
-            Fichier
-          </button>
-          <button class="btn primary go" id="go" type="submit" aria-label="Rechercher">
-            <span>Rechercher</span>
-            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <button class="btn attach" id="attach" type="button" hidden>Fichier</button>
+          <fieldset id="mode" class="search-mode" aria-describedby="mode-help">
+            <legend class="sr-only">Mode d’analyse</legend>
+            <label><input class="sr-only" type="radio" name="mode" value="simple" checked><span>Simple</span></label>
+            <label><input class="sr-only" type="radio" name="mode" value="advanced"><span>Avancé</span></label>
+            <span id="mode-help" class="mode-help" role="tooltip">Simple utilise les modules habituels. Avancé vérifie les pseudos sur davantage de plateformes et peut prendre plus de temps.</span>
+          </fieldset>
+          <button class="btn primary go" id="go" type="submit">
+            Analyser
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </button>
         </div>
         <div class="search-opts">
-          <label class="advanced"><input type="checkbox" id="advanced"> Mode avancé pour les pseudos (≈ 690 sites, plus lent)</label>
-          <span class="hint-keys" aria-hidden="true"><kbd>/</kbd> pour chercher · glissez une image ou <kbd>Ctrl</kbd><kbd>V</kbd></span>
+          <label class="advanced" title="Contacte directement le site"><input type="checkbox" id="web-fingerprint" autocomplete="off" disabled aria-describedby="fingerprint-help"> Empreinte web</label>
+          <span id="fingerprint-help" class="sr-only">Contacte directement le site.</span>
         </div>
-        <p class="error" id="error" hidden></p>
+        <p class="error" id="error" role="alert" hidden></p>
       </form>
+      <div class="examples">
+        <span>Exemples fictifs</span>
+        <button class="btn small" type="button" data-example="camille@example.invalid">camille@example.invalid</button>
+        <button class="btn small" type="button" data-example="pandite_exemple_fictif">pandite_exemple_fictif</button>
+        <button class="btn small" type="button" data-example="192.0.2.42">192.0.2.42</button>
+      </div>
+      <a class="hero-terms" href="/mentions-legales">Conditions d’utilisation</a>
     </section>
 
     <section class="results image-results" id="img-result" hidden>
@@ -77,33 +104,34 @@
           <dl class="facts" id="img-facts"></dl>
         </div>
         <div id="img-map" hidden></div>
+        <a class="query-meta" id="img-tools" href="/outils#type=image">Outils pour cette cible</a>
         <h2 class="img-h">Recherche inversée</h2>
         <div class="img-links" id="img-links"></div>
         <ul class="img-notes" id="img-notes"></ul>
+      <div id="img-extra"></div>
       </div>
     </section>
 
     <section class="results" id="results" hidden>
-      <div class="summary">
-        <div class="target">
-          <div class="label">Cible</div>
-          <div class="query-value" id="r-query"></div>
-          <div class="query-meta" id="r-type"></div>
+      <section class="panel target-panel" aria-label="Progression de l’enquête">
+        <div class="target-head">
+          <div class="target">
+            <h2>Cible</h2>
+            <div class="query-value" id="r-query"></div>
+            <span class="query-meta" id="r-type"></span>
+          </div>
+          <div class="target-actions">
+            <a class="query-meta" id="r-tools" href="/outils">Outils pour cette cible</a>
+            <button class="btn small cancel-btn" id="cancel-btn" type="button" hidden>Annuler</button>
+          </div>
         </div>
-        <dl class="stats">
-          <div class="stat main"><dt><i class="mark found"></i><span id="s-found-label">Confirmés</span></dt><dd class="num ok" id="s-found">0</dd></div>
-          <div class="stat main"><dt><i class="mark possible"></i>Possibles</dt><dd class="num maybe" id="s-possible">0</dd></div>
-          <div class="stat"><dt><i class="mark notfound"></i>Non trouvés</dt><dd class="num" id="s-notfound">0</dd></div>
-          <div class="stat"><dt><i class="mark unknown"></i>Sans réponse</dt><dd class="num" id="s-unknown">0</dd></div>
-          <div class="stat"><dt id="s-progress">Modules</dt><dd class="num" id="s-time">0 s</dd></div>
-        </dl>
-      </div>
-
-      <div class="progress-row">
-        <div class="progress"><div class="bar" id="bar"></div></div>
-        <button class="btn small cancel-btn" id="cancel-btn" type="button" hidden title="Arrêter la recherche en cours">Annuler</button>
-      </div>
-      <div class="modules-row" id="modules-row"></div>
+        <div class="progress-label"><span id="s-progress">Modules 0/0</span><span id="s-time">0 s</span></div>
+        <progress id="bar" max="1" value="0" aria-labelledby="s-progress"></progress>
+        <details class="module-details" id="module-details" hidden>
+          <summary>Détail des modules</summary>
+          <div class="modules-row" id="modules-row"></div>
+        </details>
+      </section>
       <p class="sr-only" id="aria-progress" aria-live="polite"></p>
 
       <div class="notice action" id="actions" hidden></div>
@@ -111,10 +139,39 @@
         <span id="incomplete-text"></span>
         <button class="btn small" id="rerun" type="button">Relancer l'enquête</button>
       </div>
-      <div class="pivots" id="pivots" hidden></div>
-
       <div class="overview">
-        <section class="panel profile" id="profile" hidden>
+        <section class="panel synthesis" aria-labelledby="synthesis-title">
+          <div class="panel-head"><h2 id="synthesis-title">Synthèse</h2></div>
+          <dl class="stats">
+            <div class="stat confirmed"><dt>Confirmés</dt><dd id="s-found">0</dd></div>
+            <div class="stat probable"><dt>Probables</dt><dd id="s-probable">0</dd></div>
+            <div class="stat possible"><dt>Possibles</dt><dd id="s-possible">0</dd></div>
+            <div class="stat"><dt>Pistes</dt><dd id="s-links">0</dd></div>
+            <div class="stat validated"><dt>Validés</dt><dd id="s-validated">0</dd></div>
+            <div class="stat rejected"><dt>Faux positifs</dt><dd id="s-rejected">0</dd></div>
+          </dl>
+          <p class="muted" id="no-pivots">Aucun pivot pour l’instant.</p>
+          <div class="pivots" id="pivots" hidden></div>
+          <div class="pivots" id="proposed-pivots" hidden></div>
+        </section>
+
+        <section class="panel graph-panel" id="graph-panel">
+          <div class="panel-head">
+            <h2>Graphe des pivots</h2>
+            <label class="check"><input type="checkbox" id="show-possible"> Afficher les possibles</label>
+          </div>
+          <svg id="graph" viewBox="0 0 1000 560" role="group" aria-label="Graphe des comptes trouvés, reliés à la cible et aux pseudos relancés"></svg>
+          <div class="legend">
+            <span><i class="mark found"></i>Confirmé</span>
+            <span><i class="mark probable"></i>Probable</span>
+            <span><i class="mark possible"></i>Possible</span>
+            <span><i class="hub-key"></i>Pseudo relancé</span>
+            <span class="muted">Cliquez un nœud pour voir sa carte</span>
+          </div>
+        </section>
+      </div>
+
+      <section class="panel profile" id="profile" hidden>
           <div class="profile-photo" id="p-photo"></div>
           <div class="profile-body">
             <div class="label">Fiche</div>
@@ -123,131 +180,66 @@
           </div>
         </section>
 
-        <section class="panel graph-panel" id="graph-panel">
-          <div class="panel-head">
-            <h2>Graphe des pivots</h2>
-            <label class="check"><input type="checkbox" id="show-possible"> Afficher les possibles</label>
-          </div>
-          <svg id="graph" viewBox="0 0 1000 560" role="img" aria-label="Graphe des comptes trouvés, reliés à la cible et aux pseudos relancés"></svg>
-          <div class="legend">
-            <span><i class="mark found"></i>Confirmé</span>
-            <span><i class="mark possible"></i>Possible</span>
-            <span><i class="hub-key"></i>Pseudo relancé</span>
-            <span class="muted">Cliquez un nœud pour voir sa carte</span>
-          </div>
-        </section>
-      </div>
-
-      <section class="panel list-panel">
+      <section class="panel list-panel" aria-label="Résultats">
         <div class="panel-head">
-          <div class="tabs" id="tabs" role="tablist">
-            <button class="tab active" data-filter="confirmed" role="tab" aria-selected="true"><i class="mark found"></i>Confirmés</button>
-            <button class="tab" data-filter="possible" role="tab" aria-selected="false"><i class="mark possible"></i>Possibles</button>
-            <button class="tab" data-filter="info" role="tab" aria-selected="false"><i class="mark info"></i>Infos</button>
-            <button class="tab" data-filter="links" role="tab" aria-selected="false"><i class="mark info"></i>Pistes</button>
-            <button class="tab" data-filter="notfound" role="tab" aria-selected="false"><i class="mark notfound"></i>Non trouvés</button>
-            <button class="tab" data-filter="all" role="tab" aria-selected="false">Tous</button>
+          <div class="tabs" id="tabs" role="tablist" aria-label="Catégories de résultats">
+            <button class="tab active" type="button" id="tab-confirmed" data-filter="confirmed" role="tab" aria-selected="true" aria-controls="result-panel" tabindex="0"><i class="mark found" aria-hidden="true"></i>Confirmés</button>
+            <button class="tab" type="button" id="tab-possible" data-filter="possible" role="tab" aria-selected="false" aria-controls="result-panel" tabindex="-1"><i class="mark possible" aria-hidden="true"></i>Probables/Possibles</button>
+            <button class="tab" type="button" id="tab-info" data-filter="info" role="tab" aria-selected="false" aria-controls="result-panel" tabindex="-1"><i class="mark info" aria-hidden="true"></i>Infos</button>
+            <button class="tab" type="button" id="tab-links" data-filter="links" role="tab" aria-selected="false" aria-controls="result-panel" tabindex="-1"><i class="mark info" aria-hidden="true"></i>Pistes</button>
+            <button class="tab" type="button" id="tab-failures" data-filter="failures" role="tab" aria-selected="false" aria-controls="result-panel" tabindex="-1"><i class="mark notfound" aria-hidden="true"></i>Échecs</button>
+            <button class="tab" type="button" id="tab-all" data-filter="all" role="tab" aria-selected="false" aria-controls="result-panel" tabindex="-1">Tous</button>
           </div>
           <div class="tools">
             <input class="filter" id="filter" type="search" placeholder="Filtrer" aria-label="Filtrer les résultats">
-            <button class="btn" id="report-btn" type="button" disabled title="Dossier d'enquête : rapport avec tout ce qui est coché, toutes recherches confondues">
+            <button class="btn" id="report-btn" type="button" disabled title="Écran Rapport : le dossier d'enquête, avec tout ce qui est ajouté, toutes recherches confondues">
               <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M8 4h8a2 2 0 012 2v14l-6-3-6 3V6a2 2 0 012-2z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
               Rapport <span class="n" id="report-count">0</span>
             </button>
+            <label class="check"><input id="export-redacted" type="checkbox"> Export expurgé</label>
             <button class="btn" id="export" type="button" disabled>
               <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M12 4v11m0 0l-4-4m4 4l4-4M5 19h14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
               JSON
             </button>
+            <button class="btn" id="export-csv" type="button" disabled title="Tableur : une ligne par résultat, avec la relecture de l'analyste">CSV</button>
+            <button class="btn" id="export-obsidian" type="button" disabled title="Coffre Obsidian : une note par compte et un index (ZIP)">Obsidian</button>
           </div>
         </div>
-        <div class="cards" id="cards"></div>
-        <div class="empty" id="empty" hidden></div>
-        <div class="unknown-groups" id="unknown-groups" hidden></div>
+        <div id="result-panel" role="tabpanel" aria-labelledby="tab-confirmed" tabindex="0">
+          <div class="cards" id="cards"></div>
+          <div class="empty" id="empty" hidden></div>
+          <div class="unknown-groups" id="unknown-groups" hidden></div>
+        </div>
       </section>
     </section>
   </main>
 
-  <footer class="site-footer">
-    PANDITE lit des informations publiques. Usage légal uniquement : vous-même, personnes consentantes, exercices.
-    <a href="/mentions-legales">Conditions d'utilisation et données</a>
-  </footer>
-
-  <dialog class="terms-dialog" id="terms-dialog">
-    <div class="dialog-head"><h2>Avant de commencer</h2></div>
-    <p>PANDITE lit des informations <b>publiques</b>. Même publiques, ce sont des données personnelles :
-      rechercher une personne est encadré par la loi (RGPD, Code pénal).</p>
-    <p><b>Autorisé :</b> vous-même, une personne qui vous a donné son accord, des comptes fictifs d'exercice (TP, CTF),
-      un domaine que vous gérez.</p>
-    <p><b>Interdit :</b> rechercher ou surveiller quelqu'un à son insu, harceler, usurper une identité, divulguer
-      de quoi localiser une personne.</p>
-    <p class="muted">L'historique de vos recherches est gardé <span id="terms-days">30</span> jours sur le serveur,
-      puis supprimé. Vous pouvez l'effacer à tout moment.</p>
-    <label class="terms-check"><input type="checkbox" id="terms-check">
-      J'ai lu les <a href="/mentions-legales" target="_blank">conditions d'utilisation</a> et je m'engage à les respecter.</label>
-    <div class="dialog-actions"><button class="btn primary" id="terms-accept" type="button" disabled>Accepter et continuer</button></div>
-  </dialog>
-
-  <dialog id="modules-dialog">
+  <dialog id="review-dialog" aria-labelledby="review-title">
     <div class="dialog-head">
-      <h2>Modules</h2>
-      <button class="btn small" id="modules-close" type="button">Fermer</button>
+      <h2 id="review-title">Relecture</h2>
+      <button class="btn small" id="review-close" type="button">Fermer</button>
     </div>
-    <p class="muted">Chaque recherche lance les modules actifs qui acceptent le type d'entrée détecté, puis relance les pseudos et emails découverts.</p>
-    <div id="modules-list"></div>
-  </dialog>
-
-  <dialog id="history-dialog">
-    <div class="dialog-head"><h2>Historique des recherches</h2>
-      <button class="btn small" id="history-close" type="button">Fermer</button></div>
-    <p class="muted">Les recherches de l'analyse en cours. Cliquez-en une pour la réafficher (sans relancer les modules). Vidé par « Nouvelle analyse ».</p>
-    <div id="history-list" class="history-list"></div>
-  </dialog>
-
-  <dialog class="report-dialog" id="report-dialog">
-    <div class="dialog-head">
-      <h2>Générer un rapport</h2>
-      <button class="btn small" id="report-close" type="button">Fermer</button>
-    </div>
-    <p class="muted">Le dossier rassemble <b>tout ce que vous cochez, sur toutes vos recherches</b> (pseudo, email, téléphone, domaine, nom, image), pour corréler plusieurs sections. Ajustez le niveau de fiabilité et la preuve de chaque ligne, remplissez l'en-tête, puis affichez l'aperçu, ou téléchargez le rapport en PDF ou en Markdown. Le PDF est fabriqué par ce serveur PANDITE : rien n'est envoyé ailleurs.</p>
-
-    <label class="report-full">Question de départ
-      <input id="rm-question" type="text" placeholder="Ce que l'enquête cherche à établir"></label>
-    <div class="report-meta">
-      <label>Cas / enquête <input id="rm-case" type="text" placeholder="Investigation — cible"></label>
-      <label>Commanditaire <input id="rm-client" type="text" placeholder="Cours, CTF, recherche sur soi"></label>
-      <label>Analyste <input id="rm-analyst" type="text" placeholder="Votre nom"></label>
-      <label>Classification <input id="rm-class" type="text" placeholder="Interne — TLP:AMBER"></label>
-    </div>
-    <label class="report-full">Synthèse exécutive (5 à 10 lignes)
-      <textarea id="rm-summary" rows="4" placeholder="L'essentiel d'abord, avec le niveau de confiance (pré-rempli à partir des éléments cochés)"></textarea></label>
-
-    <div class="report-head-row">
-      <h3>Dossier d'enquête <span class="n" id="report-rows-count">0</span></h3>
-      <div class="report-head-actions">
-        <button class="btn small" id="report-pick-confirmed" type="button">Ajouter les confirmés de cette recherche</button>
-        <button class="btn small" id="report-clear" type="button">Vider le dossier</button>
-      </div>
-    </div>
-    <div id="report-rows" class="report-rows"></div>
-
-    <label class="report-full">Analyse (facultatif)
-      <textarea id="rm-analysis" rows="3" placeholder="Vos déductions, avec leur niveau de confiance et ce qui reste à confirmer"></textarea></label>
-
-    <label class="report-full">Recommandations
-      <textarea id="rm-reco" rows="3" placeholder="Une recommandation par ligne"></textarea></label>
-
-    <p class="report-note muted" id="report-note" hidden></p>
+    <p class="muted" id="review-target"></p>
+    <fieldset class="review-verdict">
+      <legend>Décision de l'analyste</legend>
+      <label><input type="radio" name="review-verdict" value="" checked> Non tranché</label>
+      <label><input type="radio" name="review-verdict" value="validated"> Validé</label>
+      <label><input type="radio" name="review-verdict" value="false_positive"> Faux positif</label>
+    </fieldset>
+    <label class="report-full">Motif (obligatoire pour une décision)
+      <input id="review-reason" type="text" maxlength="500" placeholder="Ce qui fonde la décision : même avatar, lien dans la bio, homonyme…"></label>
+    <label class="report-full">Note
+      <textarea id="review-note" rows="3" maxlength="5000" placeholder="Remarque libre, gardée avec le dossier"></textarea></label>
+    <p class="muted">Gardé sur le serveur pour ce navigateur, effacé par « Nouvelle analyse », « Effacer mes données » ou après la durée de conservation.</p>
+    <p class="error" id="review-error" role="alert" hidden></p>
     <div class="dialog-actions">
-      <button class="btn" id="report-preview" type="button">Aperçu</button>
-      <button class="btn" id="report-md" type="button">Markdown</button>
-      <button class="btn primary" id="report-pdf" type="button">Télécharger le PDF</button>
+      <button class="btn primary" id="review-save" type="button">Enregistrer</button>
     </div>
   </dialog>
 
   <template id="card-tpl">
-    <article class="card">
+    <article class="card" tabindex="-1">
       <div class="card-head">
-        <input type="checkbox" class="pick" title="Cocher pour l'ajouter au rapport" aria-label="Ajouter au rapport">
         <div class="avatar"></div>
         <div class="titles">
           <div class="platform"></div>
@@ -255,21 +247,26 @@
         </div>
         <span class="status"></span>
       </div>
+      <div class="sources"></div>
       <div class="confirm"></div>
       <div class="via"></div>
       <a class="link" target="_blank" rel="noopener noreferrer"></a>
+      <div class="evidence" hidden><span>Preuve</span> <a class="link evidence-url" target="_blank" rel="noopener noreferrer"></a></div>
+      <time class="via collected-at"></time>
+      <div class="via created-at"></div>
       <dl class="data"></dl>
       <div class="err"></div>
+      <div class="review" hidden></div>
+      <div class="captures" hidden></div>
+      <div class="card-actions">
+        <button class="btn small pick" type="button" aria-pressed="false">+ Rapport</button>
+        <button class="btn small review-btn" type="button" title="Valider, écarter comme faux positif ou annoter ce résultat">Relire</button>
+        <button class="btn small capture-btn" type="button" title="Copie d'écran et HTML de la page, horodatés (UTC) et hachés (SHA-256). La page est ouverte par le serveur à ce moment-là.">Capturer</button>
+      </div>
       <a class="btn primary small login-btn" href="/comptes#google" hidden>Se connecter à Google</a>
     </article>
   </template>
 
-  <script src="/static/image.js?v=17"></script>
-  <script src="/static/js/core.js?v=1"></script>
-  <script src="/static/js/search.js?v=3"></script>
-  <script src="/static/js/render.js?v=2"></script>
-  <script src="/static/js/graph.js?v=2"></script>
-  <script src="/static/js/report.js?v=5"></script>
-  <script src="/static/js/main.js?v=4"></script>
+  <script type="module" src="/static/auth.js"></script>
 </body>
 </html>

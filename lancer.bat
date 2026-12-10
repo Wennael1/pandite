@@ -29,13 +29,23 @@ rem navigateur invisible utilise pour lire les avis Google Maps publics (faculta
 ".venv\Scripts\python.exe" -m playwright install chromium
 
 :lancer
+".venv\Scripts\python.exe" -c "from cryptography.fernet import Fernet" >nul 2>nul
+if errorlevel 1 (
+  echo === Mise a jour des dependances ===
+  ".venv\Scripts\python.exe" -m pip install -r requirements.txt
+  if errorlevel 1 (
+    echo La mise a jour des dependances a echoue.
+    pause
+    exit /b 1
+  )
+)
 echo.
 echo === PANDITE : http://127.0.0.1:%PORT% ===
 echo Le navigateur va s'ouvrir. Laissez cette fenetre ouverte ; fermez-la (ou Ctrl+C) pour arreter.
 echo.
 rem ouvre le navigateur 3 s plus tard, le temps que le serveur demarre
 start "" cmd /c "timeout /t 3 /nobreak >nul & start http://127.0.0.1:%PORT%"
-".venv\Scripts\python.exe" -m uvicorn app.main:app --host 127.0.0.1 --port %PORT%
+".venv\Scripts\python.exe" -m app.server --host 127.0.0.1 --port %PORT%
 echo.
 echo Le serveur s'est arrete.
 pause

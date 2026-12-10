@@ -3,35 +3,51 @@
 - métadonnées EXIF : appareil, objectif, date de prise de vue, logiciel, auteur/copyright, GPS ;
 - GPS -> adresse approximative (Nominatim / OpenStreetMap, 1 requête/s, cache) et liens de carte ;
 - empreinte perceptuelle (dHash 64 bits) pour comparer avec des avatars ;
-- liens de recherche d'image inversée (Google Lens, Yandex, Bing, TinEye) quand l'image a une URL publique.
+- liens de recherche d'image inversée (Google Lens, Yandex, Bing, TinEye) quand l'image a une URL publique ;
+- métadonnées étendues lues localement (imint_meta) : XMP, IPTC, manifeste C2PA, marqueurs d'IA générative ;
+- indices de retouche (imint_forensics) : ELA, tables de quantification JPEG, vignette EXIF (indices, pas verdict) ;
+- position du soleil au lieu et à l'heure de la prise de vue (imint_sun, calcul local) si l'heure UTC est établie.
 Une image republiée par un réseau social a presque toujours perdu son EXIF : c'est signalé, pas une erreur.
 """
 from __future__ import annotations
 
+import asyncio
+import base64
 import hashlib
 import io
 import warnings
-from urllib.parse import quote, urljoin, urlsplit
+from datetime import datetime, timedelta, timezone
+from urllib.parse import quote, urljoin
 
 import httpx
-from PIL import ExifTags, Image
+from PIL import ExifTags, Image, ImageOps
 
-from app.core import store
+from app.core import imint_forensics, imint_meta, imint_sun, store
 from app.core.http import PANDITE_UA
+from app.core.imint_similarity import image_history
+from app.core.public_http import public_stream
 
 MAX_BYTES = 15 * 1024 * 1024
 Image.MAX_IMAGE_PIXELS = 50_000_000  # au-delà : erreur (bombe de décompression)
 # composants affichés dans la liste des modules de l'interface (type d'entrée « image »)
 COMPONENTS = [
     ("image_exif", "Métadonnées EXIF : appareil, objectif, date de prise de vue, logiciel, auteur, n° de série"),
-    ("image_geoloc", "Position GPS de la photo -> adresse (OpenStreetMap / Nominatim) et liens de cartes, Street View"),
+    ("image_geoloc", "Position GPS de la photo -> adresse (OpenStreetMap / Nominatim) et liens de cartes, Street View, Esri Wayback"),
     ("image_hash", "Empreintes SHA-256 et dHash (comparaison avec d'autres images ou avatars)"),
+    ("image_similarity", "Indices de recadrage ou d'annotation par comparaison locale des blocs en session"),
     ("image_reverse", "Recherche d'image inversée : Google Lens, Yandex, Bing, TinEye"),
+    ("image_sun", "Position du soleil (azimut, élévation, ombres) au lieu et à l'heure de la photo : calcul local"),
+    ("image_weather", "Météo historique (Open-Meteo) au lieu et à l'heure de la photo : sur demande, coordonnées seules"),
+    ("image_nearby", "Articles Wikipedia et photos Wikimedia Commons autour du point GPS : sur demande"),
+    ("image_forensics", "Indices de retouche : ELA, tables de quantification JPEG, vignette EXIF (jamais un verdict)"),
+    ("image_meta", "XMP, IPTC, manifeste C2PA (lu, non vérifié) et marqueurs d'IA générative : indices, jamais preuve"),
 ]
 NOMINATIM = "https://nominatim.openstreetmap.org/reverse"
 UA = {"User-Agent": PANDITE_UA}
 KEEP_TAGS = {"Make", "Model", "LensModel", "Software", "DateTimeOriginal", "DateTime", "Artist", "Copyright",
-             "ImageDescription", "XPAuthor", "XPComment", "BodySerialNumber", "OffsetTimeOriginal"}
+             "ImageDescription", "XPAuthor", "XPComment", "BodySerialNumber", "OffsetTimeOriginal", "UserComment"}
+# en-tête de 8 octets de UserComment (jeu de caractères)
+USER_COMMENT_CODES = {b"ASCII\x00\x00\x00": "ascii", b"UNICODE\x00": "utf-16", b"JIS\x00\x00\x00\x00\x00": "shift_jis"}
 
 
 def dhash(img: Image.Image, size: int = 8) -> str:
@@ -63,7 +79,13 @@ def read_exif(img: Image.Image) -> tuple[dict, dict | None]:
         for k, v in ifd.items():
             name = ExifTags.TAGS.get(k, str(k))
             if name in KEEP_TAGS and v not in (None, b"", ""):
-                if isinstance(v, bytes):
+                if name == "UserComment" and isinstance(v, bytes):
+                    head = v[:8]
+                    v = v[8:] if head in USER_COMMENT_CODES or head == b"\x00" * 8 else v
+                    v = v.decode(USER_COMMENT_CODES.get(head, "utf-8"), errors="ignore").strip("\x00 ")
+                    if not v:
+                        continue
+                elif isinstance(v, bytes):
                     v = v.decode("utf-16-le" if name.startswith("XP") else "utf-8", errors="ignore").strip("\x00 ")
                 tags[name] = str(v).strip()
     gps = None
@@ -74,7 +96,51 @@ def read_exif(img: Image.Image) -> tuple[dict, dict | None]:
             gps = {"lat": round(lat, 6), "lon": round(lon, 6)}
             if g.get(6) is not None:
                 gps["altitude_m"] = round(_ratio(g.get(6)), 1)
+            utc = _gps_utc(g.get(29), g.get(7))
+            if utc:
+                gps["utc"] = utc
     return tags, gps
+
+
+def _gps_utc(date, hms) -> str | None:
+    """GPSDateStamp (« AAAA:MM:JJ ») + GPSTimeStamp (3 rationnels) : heure UTC donnée par le récepteur GPS."""
+    if not isinstance(date, str) or not isinstance(hms, tuple) or len(hms) != 3:
+        return None
+    try:
+        h, m, sec = (_ratio(x) for x in hms)
+        t = datetime.strptime(date.strip(), "%Y:%m:%d").replace(tzinfo=timezone.utc)
+        t += timedelta(hours=h, minutes=m, seconds=sec)
+    except (TypeError, ValueError, ZeroDivisionError, OverflowError):
+        return None
+    return t.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def capture_time(tags: dict, gps: dict | None) -> dict | None:
+    """Heure de prise de vue : locale EXIF (+ fuseau OffsetTimeOriginal) et, si possible, heure UTC.
+    Sans fuseau ni heure GPS, l'heure UTC reste inconnue : on ne devine pas le fuseau."""
+    out: dict = {}
+    local = tags.get("DateTimeOriginal")
+    if local:
+        out["local"] = local
+        offset = tags.get("OffsetTimeOriginal")
+        if offset:
+            out["offset"] = offset
+            try:
+                t = imint_sun.parse_when(local, offset)
+                if t.tzinfo:
+                    out["utc"] = t.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                    out["source"] = "heure EXIF + fuseau EXIF"
+            except ValueError:
+                pass
+    if "utc" not in out and gps and gps.get("utc"):
+        out["utc"], out["source"] = gps["utc"], "heure GPS (UTC)"
+    return out or None
+
+
+def sun_at(lat: float, lon: float, when: datetime) -> dict:
+    """Position du soleil à l'instant donné + course de la journée (heure locale de `when`)."""
+    return {**imint_sun.sun_position(lat, lon, when), "course": imint_sun.day_course(lat, lon, when),
+            "note": imint_sun.NOTE}
 
 
 def map_links(lat: float, lon: float) -> dict:
@@ -83,6 +149,9 @@ def map_links(lat: float, lon: float) -> dict:
         "google_maps": f"https://www.google.com/maps/search/?api=1&query={lat},{lon}",
         "google_street_view": f"https://www.google.com/maps/@?api=1&map_action=pano&viewpoint={lat},{lon}",
         "mapillary": f"https://www.mapillary.com/app/?lat={lat}&lng={lon}&z=17",
+        # imagerie satellite historique Esri : paramètre « mapCenter=lon,lat,zoom » (lu dans le code de l'appli
+        # livingatlas.arcgis.com/wayback le 2026-12-09) ; simple lien, rien n'est envoyé par le serveur
+        "esri_wayback": f"https://livingatlas.arcgis.com/wayback/#mapCenter={lon}%2C{lat}%2C17&mode=explore",
     }
 
 
@@ -113,17 +182,11 @@ async def reverse_geocode(lat: float, lon: float, client: httpx.AsyncClient) -> 
     return address
 
 
-async def fetch_image(url: str, client: httpx.AsyncClient) -> bytes:
+async def fetch_image(url: str, *, max_bytes: int = MAX_BYTES) -> bytes:
     """Téléchargement borné : chaque saut de redirection doit viser une adresse publique (pas 127.0.0.1,
-    192.168.x, métadonnées cloud…), et le flux est coupé au-delà de 15 Mo."""
-    from app.core.icons import _is_public_host
+    192.168.x, métadonnées cloud…), et le flux est coupé à la taille demandée (15 Mio par défaut)."""
     for _ in range(5):
-        parts = urlsplit(url)
-        if parts.scheme not in ("http", "https") or not parts.hostname:
-            raise ValueError("adresse invalide (http ou https attendu)")
-        if not await _is_public_host(parts.hostname):
-            raise ValueError("adresse refusée : elle ne pointe pas vers un serveur public")
-        async with client.stream("GET", url, headers=UA, timeout=20, follow_redirects=False) as r:
+        async with public_stream(url, headers=UA, timeout=20) as r:
             if r.is_redirect and "location" in r.headers:
                 url = urljoin(url, r.headers["location"])
                 continue
@@ -132,14 +195,46 @@ async def fetch_image(url: str, client: httpx.AsyncClient) -> bytes:
                 raise ValueError("l'adresse ne renvoie pas une image")
             buf = bytearray()
             async for chunk in r.aiter_bytes():
+                if len(buf) + len(chunk) > max_bytes:
+                    raise ValueError(f"image trop lourde ({max_bytes // (1024 * 1024)} Mo max)")
                 buf += chunk
-                if len(buf) > MAX_BYTES:
-                    raise ValueError("image trop lourde (15 Mo max)")
             return bytes(buf)
     raise ValueError("trop de redirections")
 
 
-async def analyze(data: bytes, client: httpx.AsyncClient, source_url: str | None = None) -> dict:
+def read_meta(img: Image.Image, data: bytes, exif: dict) -> dict:
+    """XMP, IPTC, C2PA et marqueurs IA : lus dans les octets, aucune requête. Une erreur de lecture d'un bloc
+    n'empêche pas les autres."""
+    def safe(fn, *args, default):
+        try:
+            return fn(*args)
+        except Exception:  # fichier mal formé : ce bloc est ignoré, ce n'est qu'un indice
+            return default
+    xmp = safe(imint_meta.read_xmp, img, default={})
+    iptc = safe(imint_meta.read_iptc, img, default={})
+    c2pa = safe(imint_meta.read_c2pa, img, data, default={"present": False})
+    markers = safe(imint_meta.ai_markers, img, exif, xmp, iptc, c2pa, default=[])
+    return _jsonable({"xmp": xmp, "iptc": iptc, "c2pa": c2pa, "ai_markers": markers, "note": imint_meta.NOTE})
+
+
+def _jsonable(v, depth: int = 0):
+    """Valeurs lues dans un fichier arbitraire (CBOR, XMP) -> JSON sûr : octets abrégés, profondeur bornée."""
+    if depth > 8:
+        return None
+    if isinstance(v, dict):
+        return {str(k): _jsonable(x, depth + 1) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [_jsonable(x, depth + 1) for x in v]
+    if isinstance(v, bytes):
+        return f"<{len(v)} octets>"
+    if v is None or isinstance(v, (str, int, bool)):
+        return v
+    if isinstance(v, float):
+        return v if v == v and abs(v) != float("inf") else None
+    return str(v)
+
+
+async def analyze(data: bytes, client: httpx.AsyncClient, source_url: str | None = None, *, sid: str | None = None) -> dict:
     if len(data) > MAX_BYTES:
         raise ValueError("image trop lourde (15 Mo max)")
     try:
@@ -156,14 +251,35 @@ async def analyze(data: bytes, client: httpx.AsyncClient, source_url: str | None
         "exif": tags, "gps": gps,
         "notes": [],
     }
+    out["meta"] = read_meta(img, data, tags)
+    out["forensics"] = imint_forensics.analyze(img)
     if not tags and not gps:
         out["notes"].append("Aucune métadonnée EXIF : image probablement republiée par un réseau social "
                             "(ils les suppriment) ou nettoyée.")
     if gps:
         gps["address"] = await reverse_geocode(gps["lat"], gps["lon"], client)
         gps["maps"] = map_links(gps["lat"], gps["lon"])
+    out["capture"] = capture_time(tags, gps)
+    cap = out["capture"]
+    if gps and cap and cap.get("utc"):
+        # heure locale avec fuseau si connue (course du soleil affichée en heure locale), sinon UTC
+        when = imint_sun.parse_when(cap["local"], cap["offset"]) if cap.get("offset") and cap.get("source", "").startswith(
+            "heure EXIF") else imint_sun.parse_when(cap["utc"])
+        try:
+            out["sun"] = sun_at(gps["lat"], gps["lon"], when)
+        except ValueError:
+            pass
+    if sid:
+        out["similarity"] = await asyncio.to_thread(image_history.analyze, sid, img, out["sha256"])
     if source_url:
         out["reverse_search"] = reverse_search_links(source_url)
+        # L'aperçu utilise les octets déjà validés et téléchargés par le serveur.
+        img.thumbnail((480, 480))
+        preview = io.BytesIO()
+        thumbnail = ImageOps.exif_transpose(img).convert("RGBA")
+        thumbnail.info.clear()
+        thumbnail.save(preview, format="PNG")
+        out["preview"] = "data:image/png;base64," + base64.b64encode(preview.getvalue()).decode("ascii")
     else:
         out["notes"].append("Recherche inversée : déposez l'image vous-même sur Google Lens, Yandex, Bing ou "
                             "TinEye (liens ci-dessous), ou donnez une adresse d'image publique.")

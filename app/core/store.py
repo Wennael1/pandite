@@ -1,12 +1,15 @@
 """Stockage SQLite unique du serveur : cache, quotas, santé des sites, historique.
 
-- cache : réponses d'API réutilisées pendant un TTL (GitHub, XposedOrNot… limités par IP du serveur,
-  donc partagés entre tous les visiteurs) ;
+- cache : réponses réutilisées pendant un TTL, isolées par session lors d'une demande visiteur ;
 - quota : fenêtres de comptage pour ne jamais dépasser une limite d'API gratuite ;
 - site_health : sites toujours sans réponse (sautés un temps) et sites « non fiables » (témoin négatif) ;
-- history : requêtes passées (cible, type, durée, résumé), sans le détail des résultats ; chaque
-  visiteur ne voit que les siennes (rattachées à sa session). Conservées HISTORY_DAYS jours (RGPD,
-  minimisation), effaçables à tout moment par le visiteur (« Effacer mes données »).
+- reviews : relecture de l'analyste par résultat (validé / faux positif, motif, note), clé stable du résultat ;
+- captures : preuves capturées à la demande (PNG + HTML, SHA-256, heure UTC), par session ;
+- dossier : notes du dossier et fiche de cadrage (objectif, base légale, consentement, destinataire, fin) ;
+- history : requêtes passées (cible, type, durée, résumé), avec le journal d'audit de la collecte
+  (audit.py) et un relevé minimal des observations (clé stable, existe, niveau, URL, empreinte des données)
+  qui sert à comparer deux recherches ; chaque visiteur ne voit que les siennes (rattachées à sa session).
+  Conservées HISTORY_DAYS jours (RGPD, minimisation), effaçables à tout moment (« Effacer mes données »).
 
 sqlite3 est synchrone : les appels passent par asyncio.to_thread (une connexion par appel).
 """
@@ -18,23 +21,54 @@ import os
 import sqlite3
 import threading
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from app.core.audit import record_cache_hit
 from app.core.config import DATA_DIR, HISTORY_DAYS
+from app.core.exclusions import excluded_site
+from app.core.models import Result
+from app.core.sessions import current_session
+from app.core.status import INFO_MODULES, LINK_MODULES
 
 DB_PATH = Path(os.environ.get("PANDITE_DB", str(DATA_DIR / "pandite.db")))
 
+CACHE_SCHEMA = """CREATE TABLE IF NOT EXISTS cache (
+    sid TEXT NOT NULL, module TEXT, key TEXT, value_json TEXT, expires_at REAL,
+    PRIMARY KEY (sid, module, key))"""
 SCHEMA = """
-CREATE TABLE IF NOT EXISTS cache (module TEXT, key TEXT, value_json TEXT, expires_at REAL,
-                                  PRIMARY KEY (module, key));
+CREATE TABLE IF NOT EXISTS access_settings (
+    id INTEGER PRIMARY KEY CHECK (id = 1), salt BLOB NOT NULL, password_hash BLOB NOT NULL,
+    enabled INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS access_sessions (token_hash BLOB PRIMARY KEY, expires_at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS access_failures (
+    ip TEXT PRIMARY KEY, failures INTEGER NOT NULL, blocked_until REAL NOT NULL, expires_at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS quota (name TEXT PRIMARY KEY, window_start REAL, count INTEGER);
 CREATE TABLE IF NOT EXISTS site_health (module TEXT, site TEXT, consecutive_unknown INTEGER DEFAULT 0,
                                         searches TEXT DEFAULT '[]', last_ok REAL, last_try REAL,
                                         unreliable INTEGER DEFAULT 0, witness_at REAL,
                                         PRIMARY KEY (module, site));
+CREATE TABLE IF NOT EXISTS site_health_samples (
+    module TEXT NOT NULL, site TEXT NOT NULL, collected REAL NOT NULL,
+    status TEXT NOT NULL, latency REAL NOT NULL,
+    FOREIGN KEY (module, site) REFERENCES site_health (module, site));
+CREATE INDEX IF NOT EXISTS site_health_samples_collected ON site_health_samples (collected);
 CREATE TABLE IF NOT EXISTS history (id INTEGER PRIMARY KEY AUTOINCREMENT, sid TEXT, query TEXT, type TEXT,
                                     started_at REAL, duration REAL, summary_json TEXT);
+CREATE TABLE IF NOT EXISTS personas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, sid TEXT NOT NULL, profile_json TEXT NOT NULL,
+    objective TEXT NOT NULL, investigation TEXT NOT NULL, end_date TEXT NOT NULL, journal_json TEXT NOT NULL,
+    data_json TEXT NOT NULL DEFAULT '{}');
+CREATE INDEX IF NOT EXISTS personas_sid ON personas (sid);
+CREATE TABLE IF NOT EXISTS reviews (
+    sid TEXT NOT NULL, key TEXT NOT NULL, verdict TEXT, reason TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '', updated_at REAL NOT NULL, PRIMARY KEY (sid, key));
+CREATE TABLE IF NOT EXISTS dossier (sid TEXT PRIMARY KEY, data_json TEXT NOT NULL, updated_at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS captures (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, sid TEXT NOT NULL, result_key TEXT NOT NULL DEFAULT '',
+    meta_json TEXT NOT NULL, png BLOB NOT NULL, html BLOB NOT NULL, created REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS captures_sid ON captures (sid);
 """
 
 
@@ -53,6 +87,19 @@ def _connect() -> sqlite3.Connection:
                 with sqlite3.connect(DB_PATH, timeout=10) as con:
                     con.execute("PRAGMA journal_mode=WAL")
                     con.executescript(SCHEMA)
+                    if not any(c[1] == "data_json" for c in con.execute("PRAGMA table_info(personas)")):
+                        con.execute("ALTER TABLE personas ADD COLUMN data_json TEXT NOT NULL DEFAULT '{}'")
+                    con.execute("BEGIN IMMEDIATE")
+                    columns = con.execute("PRAGMA table_info(cache)").fetchall()
+                    if columns and not any(c[1] == "sid" for c in columns):
+                        # Les anciennes réponses n'ont pas de propriétaire fiable.
+                        con.execute("DROP TABLE cache")
+                    con.execute(CACHE_SCHEMA)
+                    history = {c[1] for c in con.execute("PRAGMA table_info(history)").fetchall()}
+                    for column, kind in (("audit_json", "TEXT"), ("observations_json", "TEXT"),
+                                         ("cancelled", "INTEGER NOT NULL DEFAULT 0")):
+                        if column not in history:
+                            con.execute(f"ALTER TABLE history ADD COLUMN {column} {kind}")
                 _initialised.add(DB_PATH)
     return sqlite3.connect(DB_PATH, timeout=10)
 
@@ -64,38 +111,64 @@ def init() -> None:
 
 
 def purge(now: float | None = None) -> None:
-    """Supprime l'historique plus ancien que HISTORY_DAYS et le cache expiré."""
+    """Supprime l'historique ancien, les personas, le cache et les connexions expirées."""
     now = time.time() if now is None else now
     with _connect() as con:
+        con.execute("DELETE FROM site_health_samples WHERE collected < ?", (now - SITE_HEALTH_DAYS * 86400,))
         con.execute("DELETE FROM history WHERE started_at < ?", (now - HISTORY_DAYS * 86400,))
+        # La date de fin est incluse, jusqu'à la fin de la journée UTC.
+        con.execute("DELETE FROM personas WHERE unixepoch(end_date) + 86400 < ?", (now - HISTORY_DAYS * 86400,))
+        con.execute("DELETE FROM reviews WHERE updated_at < ?", (now - HISTORY_DAYS * 86400,))
+        con.execute("DELETE FROM dossier WHERE updated_at < ?", (now - HISTORY_DAYS * 86400,))
+        con.execute("DELETE FROM captures WHERE created < ?", (now - HISTORY_DAYS * 86400,))
         con.execute("DELETE FROM cache WHERE expires_at < ?", (now,))
+        con.execute("DELETE FROM access_sessions WHERE expires_at <= ?", (now,))
+        con.execute("DELETE FROM access_failures WHERE expires_at <= ?", (now,))
 
 
 async def run(fn, *args):
     return await asyncio.to_thread(fn, *args)
 
 
+async def _write(fn, *args):
+    task = asyncio.create_task(run(fn, *args))
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        # Le thread SQLite peut encore écrire après la déconnexion du navigateur.
+        await asyncio.gather(task, return_exceptions=True)
+        raise
+
+
 # --- cache ---
-def _cache_get(module: str, key: str) -> Any:
+def _cache_get(sid: str, module: str, key: str) -> Any:
     with _connect() as con:
-        row = con.execute("SELECT value_json, expires_at FROM cache WHERE module=? AND key=?", (module, key)).fetchone()
+        row = con.execute("SELECT value_json, expires_at FROM cache WHERE sid=? AND module=? AND key=?",
+                          (sid, module, key)).fetchone()
     if not row or row[1] < time.time():
         return None
     return json.loads(row[0])
 
 
-def _cache_set(module: str, key: str, value: Any, ttl: float) -> None:
+def _cache_set(sid: str, module: str, key: str, value: Any, ttl: float) -> None:
     with _connect() as con:
-        con.execute("INSERT OR REPLACE INTO cache VALUES (?, ?, ?, ?)",
-                    (module, key, json.dumps(value), time.time() + ttl))
+        con.execute("INSERT OR REPLACE INTO cache VALUES (?, ?, ?, ?, ?)",
+                    (sid, module, key, json.dumps(value), time.time() + ttl))
 
 
 async def cache_get(module: str, key: str) -> Any:
-    return await run(_cache_get, module, key)
+    session = current_session()
+    value = await run(_cache_get, session.sid if session else "", module, key)
+    if value is not None:
+        record_cache_hit(module, key)  # journal d'audit : réponse relue, pas collectée à nouveau
+    return value
 
 
 async def cache_set(module: str, key: str, value: Any, ttl: float) -> None:
-    await run(_cache_set, module, key, value, ttl)
+    session = current_session()
+    if session:
+        ttl = min(ttl, HISTORY_DAYS * 86400)
+    await _write(_cache_set, session.sid if session else "", module, key, value, ttl)
 
 
 # --- quotas ---
@@ -115,38 +188,347 @@ def _take_quota(name: str, limit: int, per: float) -> bool:
 
 async def take_quota(name: str, limit: int, per: float) -> bool:
     """True si une requête est encore permise dans la fenêtre courante (et la compte)."""
-    return await run(_take_quota, name, limit, per)
+    return await _write(_take_quota, name, limit, per)
+
+
+# --- santé des sites ---
+SITE_HEALTH_DAYS = 7
+
+
+def _record_site_health(module: str, samples: list[tuple[str, str, float]], now: float) -> None:
+    with _connect() as con:
+        con.executemany("""
+            INSERT INTO site_health (module, site, consecutive_unknown, last_ok, last_try)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT (module, site) DO UPDATE SET
+                consecutive_unknown = CASE WHEN excluded.last_ok IS NULL
+                    THEN site_health.consecutive_unknown + 1 ELSE 0 END,
+                last_ok = COALESCE(excluded.last_ok, site_health.last_ok),
+                last_try = excluded.last_try
+        """, [(module, site, int(status != "success"), now if status == "success" else None, now)
+              for site, status, _ in samples])
+        con.executemany("INSERT INTO site_health_samples VALUES (?, ?, ?, ?, ?)",
+                        [(module, site, now, status, latency) for site, status, latency in samples])
+
+
+async def record_site_health(module: str, results: list[Result], elapsed: float) -> None:
+    samples = []
+    for r in results:
+        if module in LINK_MODULES or r.category == "link" or r.data.get("action") == "login_required":
+            continue
+        # Les libellés d'infrastructure peuvent contenir la cible. La télémétrie ne conserve que la source.
+        site = module if module in INFO_MODULES or r.category == "info" else r.platform
+        status = "success" if r.exists is not None else "error" if r.error else "unknown"
+        samples.append((site, status, elapsed if r.latency is None else r.latency))
+    if samples:
+        await _write(_record_site_health, module, samples, time.time())
+
+
+def _site_health(now: float) -> list[dict]:
+    with _connect() as con:
+        con.row_factory = sqlite3.Row
+        rows = con.execute("""
+            SELECT module, site, COUNT(*) AS total,
+                   SUM(status = 'success') AS success, SUM(status = 'unknown') AS unknown,
+                   SUM(status = 'error') AS error, ROUND(AVG(latency) * 1000, 1) AS avg_latency_ms
+            FROM site_health_samples WHERE collected >= ?
+            GROUP BY module, site ORDER BY module, site
+        """, (now - SITE_HEALTH_DAYS * 86400,)).fetchall()
+    return [dict(row) for row in rows]
+
+
+async def site_health() -> list[dict]:
+    return await run(_site_health, time.time())
 
 
 # --- historique ---
-def _history_add(sid: str, query: str, type_: str, started_at: float, duration: float, summary: dict) -> None:
+def _history_add(sid: str, query: str, type_: str, started_at: float, duration: float, summary: dict,
+                 audit: list | None, observations: list | None, cancelled: bool = False) -> int:
     with _connect() as con:
-        con.execute("INSERT INTO history (sid, query, type, started_at, duration, summary_json) VALUES (?, ?, ?, ?, ?, ?)",
-                    (sid, query, type_, started_at, duration, json.dumps(summary)))
+        cur = con.execute("INSERT INTO history (sid, query, type, started_at, duration, summary_json, audit_json, "
+                          "observations_json, cancelled) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                          (sid, query, type_, started_at, duration, json.dumps(summary),
+                           json.dumps(audit or []), json.dumps(observations or []), int(cancelled)))
         con.execute("DELETE FROM history WHERE started_at < ?", (time.time() - HISTORY_DAYS * 86400,))
+        return cur.lastrowid
 
 
-async def history_add(sid: str, query: str, type_: str, started_at: float, duration: float, summary: dict) -> None:
-    await run(_history_add, sid, query, type_, started_at, duration, summary)
+async def history_add(sid: str, query: str, type_: str, started_at: float, duration: float, summary: dict,
+                      audit: list | None = None, observations: list | None = None, cancelled: bool = False) -> int:
+    """Range une recherche ; `cancelled` : arrêtée avant la fin (résultats partiels, comptes non confirmés)."""
+    return await _write(_history_add, sid, query, type_, started_at, duration, summary, audit, observations,
+                        cancelled)
+
+
+def _history_get(sid: str, id_: int) -> dict | None:
+    with _connect() as con:
+        r = con.execute("SELECT id, query, type, started_at, duration, summary_json, audit_json, observations_json "
+                        "FROM history WHERE sid=? AND id=?", (sid, id_)).fetchone()
+    if not r:
+        return None
+    observations = [item for item in json.loads(r[7] or "[]")
+                    if not excluded_site(item.get("module", ""), item.get("platform", ""))]
+    return {"id": r[0], "query": r[1], "type": r[2], "started_at": r[3], "duration": r[4],
+            "summary": json.loads(r[5] or "{}"), "audit": json.loads(r[6] or "[]"),
+            "observations": observations}
+
+
+async def history_get(sid: str, id_: int) -> dict | None:
+    """Une recherche de CE visiteur avec son journal et ses observations, None si elle n'est pas à lui."""
+    return await run(_history_get, sid, id_)
 
 
 def _history_list(sid: str, limit: int) -> list[dict]:
     with _connect() as con:
-        rows = con.execute("SELECT id, query, type, started_at, duration, summary_json FROM history "
+        rows = con.execute("SELECT id, query, type, started_at, duration, summary_json, cancelled FROM history "
                            "WHERE sid=? ORDER BY id DESC LIMIT ?", (sid, limit)).fetchall()
     return [{"id": r[0], "query": r[1], "type": r[2], "started_at": r[3], "duration": r[4],
-             "summary": json.loads(r[5] or "{}")} for r in rows]
+             "summary": json.loads(r[5] or "{}"), "cancelled": bool(r[6])} for r in rows]
 
 
 async def history_list(sid: str, limit: int = 50) -> list[dict]:
     return await run(_history_list, sid, limit)
 
 
-def _history_delete(sid: str) -> None:
+def _history_delete(sid: str, id_: int) -> bool:
+    with _connect() as con:
+        return con.execute("DELETE FROM history WHERE sid=? AND id=?", (sid, id_)).rowcount > 0
+
+
+async def history_delete(sid: str, id_: int) -> bool:
+    """Supprime une recherche de CE visiteur (et son journal) ; False si elle n'est pas à lui."""
+    return await _write(_history_delete, sid, id_)
+
+
+# --- relecture et dossier (preuve) ---
+def _reviews_list(sid: str) -> dict[str, dict]:
+    with _connect() as con:
+        rows = con.execute("SELECT key, verdict, reason, note, updated_at FROM reviews WHERE sid=?", (sid,)).fetchall()
+    return {r[0]: {"verdict": r[1], "reason": r[2], "note": r[3], "updated_at": r[4]} for r in rows}
+
+
+async def reviews_list(sid: str) -> dict[str, dict]:
+    """Relectures de CE visiteur, par clé stable de résultat."""
+    return await run(_reviews_list, sid)
+
+
+def _review_set(sid: str, key: str, verdict: str | None, reason: str, note: str) -> dict | None:
+    with _connect() as con:
+        if not verdict and not reason and not note:
+            con.execute("DELETE FROM reviews WHERE sid=? AND key=?", (sid, key))
+            return None
+        now = time.time()
+        con.execute("INSERT OR REPLACE INTO reviews VALUES (?, ?, ?, ?, ?, ?)", (sid, key, verdict, reason, note, now))
+    return {"verdict": verdict, "reason": reason, "note": note, "updated_at": now}
+
+
+async def review_set(sid: str, key: str, verdict: str | None, reason: str = "", note: str = "") -> dict | None:
+    """Enregistre (ou efface, si tout est vide) la relecture d'un résultat."""
+    return await _write(_review_set, sid, key, verdict, reason, note)
+
+
+def _dossier_get(sid: str) -> dict:
+    with _connect() as con:
+        row = con.execute("SELECT data_json, updated_at FROM dossier WHERE sid=?", (sid,)).fetchone()
+    return _dossier_data(row)
+
+
+def _framing_version(framing: dict, timestamp: float) -> dict:
+    return {"at": datetime.fromtimestamp(timestamp, timezone.utc).isoformat().replace("+00:00", "Z"),
+            "framing": framing}
+
+
+def _dossier_data(row) -> dict:
+    if not row:
+        return {}
+    data = json.loads(row[0])
+    # Le dernier enregistrement du dossier est le seul horodatage disponible pour l'ancienne fiche.
+    if "framing_versions" not in data and any(data.get("framing", {}).values()):
+        data["framing_versions"] = [_framing_version(data["framing"], row[1])]
+    return {**data, "updated_at": row[1]}
+
+
+async def dossier_get(sid: str) -> dict:
+    return await run(_dossier_get, sid)
+
+
+def _dossier_save(sid: str, changes: dict, delivery: dict | None = None) -> dict:
+    with _connect() as con:
+        con.execute("BEGIN IMMEDIATE")
+        previous = _dossier_data(con.execute("SELECT data_json, updated_at FROM dossier WHERE sid=?", (sid,)).fetchone())
+        now = time.time()
+        previous.pop("updated_at", None)
+        data = {**previous, **changes}
+        if "framing" in changes:
+            old = previous.get("framing", {})
+            framing = {**old, **changes["framing"]}
+            data["framing"] = framing
+            if {k: v for k, v in old.items() if v} != {k: v for k, v in framing.items() if v}:
+                data["framing_versions"] = [*previous.get("framing_versions", []), _framing_version(framing, now)]
+        if delivery is not None:
+            data["deliveries"] = [*previous.get("deliveries", []), delivery][-50:]
+        con.execute("INSERT OR REPLACE INTO dossier VALUES (?, ?, ?)", (sid, json.dumps(data), now))
+    return data
+
+
+async def dossier_save(sid: str, data: dict, *, delivery: dict | None = None) -> dict:
+    return await _write(_dossier_save, sid, data, delivery)
+
+
+def _dossier_delete(sid: str) -> None:
+    with _connect() as con:
+        con.execute("DELETE FROM dossier WHERE sid=?", (sid,))
+        con.execute("DELETE FROM reviews WHERE sid=?", (sid,))
+        con.execute("DELETE FROM captures WHERE sid=?", (sid,))
+
+
+async def dossier_delete(sid: str) -> None:
+    """« Nouvelle analyse » : notes, cadrage, relectures et captures du dossier en cours."""
+    await _write(_dossier_delete, sid)
+
+
+MAX_CAPTURES = 50  # par session : la capture reste un geste choisi, pas une collecte
+
+
+def _capture_add(sid: str, result_key: str, meta: dict, png: bytes, html: bytes) -> dict | None:
+    with _connect() as con:
+        if con.execute("SELECT COUNT(*) FROM captures WHERE sid=?", (sid,)).fetchone()[0] >= MAX_CAPTURES:
+            return None
+        cur = con.execute("INSERT INTO captures (sid, result_key, meta_json, png, html, created) VALUES (?, ?, ?, ?, ?, ?)",
+                          (sid, result_key, json.dumps(meta), png, html, time.time()))
+    return {"id": cur.lastrowid, "result_key": result_key, **meta}
+
+
+async def capture_add(sid: str, result_key: str, meta: dict, png: bytes, html: bytes) -> dict | None:
+    """Range une capture ; None si le visiteur a atteint MAX_CAPTURES."""
+    return await _write(_capture_add, sid, result_key, meta, png, html)
+
+
+def _captures_list(sid: str) -> list[dict]:
+    with _connect() as con:
+        rows = con.execute("SELECT id, result_key, meta_json FROM captures WHERE sid=? ORDER BY id", (sid,)).fetchall()
+    return [{"id": r[0], "result_key": r[1], **json.loads(r[2])} for r in rows]
+
+
+async def captures_list(sid: str) -> list[dict]:
+    return await run(_captures_list, sid)
+
+
+def _capture_file(sid: str, id_: int, kind: str) -> tuple[dict, bytes] | None:
+    column = {"png": "png", "html": "html"}[kind]
+    with _connect() as con:
+        row = con.execute(f"SELECT id, result_key, meta_json, {column} FROM captures WHERE sid=? AND id=?",
+                          (sid, id_)).fetchone()
+    return ({"id": row[0], "result_key": row[1], **json.loads(row[2])}, bytes(row[3])) if row else None
+
+
+async def capture_file(sid: str, id_: int, kind: str) -> tuple[dict, bytes] | None:
+    """(métadonnées, contenu) du PNG ou du HTML d'une capture de CE visiteur."""
+    return await run(_capture_file, sid, id_, kind)
+
+
+def _capture_delete(sid: str, id_: int) -> bool:
+    with _connect() as con:
+        return con.execute("DELETE FROM captures WHERE sid=? AND id=?", (sid, id_)).rowcount > 0
+
+
+async def capture_delete(sid: str, id_: int) -> bool:
+    return await _write(_capture_delete, sid, id_)
+
+
+# --- personas ---
+# v2 : toute la fiche (identité, comptes, enquêtes, assistant, notes, date de revue) dans data_json.
+# Les colonnes objective / investigation / end_date viennent de la v1 : lues pour migrer les anciennes fiches.
+_PERSONA_COLUMNS = "id, profile_json, objective, investigation, end_date, journal_json, data_json"
+_JOURNAL_ENTRY = "json_object('at', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'action', ?)"
+
+
+def _persona(row: tuple) -> dict:
+    id_, profile, objective, investigation, end_date, journal, data = row
+    data = json.loads(data or "{}")
+    if not data:  # fiche v1
+        data = {"profile": json.loads(profile), "notes": objective,
+                "investigations": [investigation] if investigation else [], "review_date": end_date,
+                "accounts": [], "checklist": {}, "email_created": "", "status": "actif", "version": 1}
+    review = data.get("review_date") or ""
+    return {"id": id_, **data, "journal": json.loads(journal),
+            "review_due": bool(review) and review < datetime.now(timezone.utc).date().isoformat()}
+
+
+def _personas_list(sid: str) -> list[dict]:
+    with _connect() as con:
+        rows = con.execute(f"SELECT {_PERSONA_COLUMNS} FROM personas WHERE sid=? ORDER BY id DESC", (sid,)).fetchall()
+    return [_persona(row) for row in rows]
+
+
+async def personas_list(sid: str) -> list[dict]:
+    return await run(_personas_list, sid)
+
+
+def _persona_get(sid: str, id_: int) -> dict | None:
+    with _connect() as con:
+        row = con.execute(f"SELECT {_PERSONA_COLUMNS} FROM personas WHERE sid=? AND id=?", (sid, id_)).fetchone()
+    return _persona(row) if row else None
+
+
+async def persona_get(sid: str, id_: int) -> dict | None:
+    return await run(_persona_get, sid, id_)
+
+
+def _persona_add(sid: str, data: dict) -> dict:
+    with _connect() as con:
+        row = con.execute(f"""
+            INSERT INTO personas (sid, profile_json, objective, investigation, end_date, journal_json, data_json)
+            VALUES (?, ?, '', '', '', json_array({_JOURNAL_ENTRY}), ?)
+            RETURNING {_PERSONA_COLUMNS}
+        """, (sid, json.dumps(data["profile"]), "Persona créé", json.dumps(data))).fetchone()
+    return _persona(row)
+
+
+async def persona_add(sid: str, data: dict) -> dict:
+    return await _write(_persona_add, sid, data)
+
+
+def _persona_update(sid: str, id_: int, action: str, data: dict | None) -> dict | None:
+    # enregistrer en v2 vide les colonnes v1 : une fiche migrée n'est plus purgée sur son ancienne date de fin
+    fields = "data_json=?, profile_json=?, end_date='', " if data is not None else ""
+    values = (json.dumps(data), json.dumps(data["profile"])) if data is not None else ()
+    with _connect() as con:
+        row = con.execute(f"""
+            UPDATE personas SET {fields}journal_json=json_insert(journal_json, '$[#]', {_JOURNAL_ENTRY})
+            WHERE sid=? AND id=? RETURNING {_PERSONA_COLUMNS}
+        """, (*values, action, sid, id_)).fetchone()
+    return _persona(row) if row else None
+
+
+async def persona_save(sid: str, id_: int, data: dict, action: str = "Fiche modifiée") -> dict | None:
+    return await _write(_persona_update, sid, id_, action, data)
+
+
+async def persona_log(sid: str, id_: int, action: str) -> dict | None:
+    return await _write(_persona_update, sid, id_, action, None)
+
+
+def _persona_delete(sid: str, id_: int) -> bool:
+    with _connect() as con:
+        return con.execute("DELETE FROM personas WHERE sid=? AND id=?", (sid, id_)).rowcount > 0
+
+
+async def persona_delete(sid: str, id_: int) -> bool:
+    return await _write(_persona_delete, sid, id_)
+
+
+def _session_delete(sid: str) -> None:
     with _connect() as con:
         con.execute("DELETE FROM history WHERE sid=?", (sid,))
+        con.execute("DELETE FROM personas WHERE sid=?", (sid,))
+        con.execute("DELETE FROM cache WHERE sid=?", (sid,))
+        con.execute("DELETE FROM reviews WHERE sid=?", (sid,))
+        con.execute("DELETE FROM dossier WHERE sid=?", (sid,))
+        con.execute("DELETE FROM captures WHERE sid=?", (sid,))
+        con.execute("DELETE FROM quota WHERE name=?", (f"github_search:{sid}",))
 
 
-async def history_delete(sid: str) -> None:
-    """Droit à l'effacement : toutes les recherches de CE visiteur."""
-    await run(_history_delete, sid)
+async def session_delete(sid: str) -> None:
+    """Droit à l'effacement des données SQLite de ce visiteur."""
+    await _write(_session_delete, sid)

@@ -6,15 +6,19 @@ Protection SSRF : domaine public uniquement, chaque redirection est revérifiée
 from __future__ import annotations
 
 import asyncio
-import ipaddress
 import re
+import shutil
 import time
 from html.parser import HTMLParser
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urljoin
+from weakref import WeakValueDictionary
 
 import httpx
 
-from app.core.config import DATA_DIR
+from app.core.config import DATA_DIR, HISTORY_DAYS
+from app.core.public_http import PublicURLRejected, public_stream
+from app.core.sessions import current_session
+from app.core import sessions
 
 ICON_DIR = DATA_DIR / "icons"
 DOMAIN_RE = re.compile(r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
@@ -22,7 +26,24 @@ MAX_BYTES = 300_000
 NEGATIVE_TTL = 7 * 86400  # on réessaie un site sans logo au bout d'une semaine
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36"
 
-_locks: dict[str, asyncio.Lock] = {}
+_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
+
+
+def purge_icons(*, legacy: bool = False) -> None:
+    now = time.time()
+    for folder in (sessions.DATA_DIR / "sessions").glob("*/icons"):
+        for path in folder.glob("*"):
+            ttl = HISTORY_DAYS * 86400
+            if path.suffix == ".none":
+                ttl = min(ttl, NEGATIVE_TTL)
+            try:
+                if path.stat().st_mtime < now - ttl:
+                    path.unlink(missing_ok=True)
+            except FileNotFoundError:
+                pass
+    if legacy:
+        # L'ancien cache partagé n'est rattaché à aucune session.
+        shutil.rmtree(sessions.DATA_DIR / "icons", ignore_errors=True)
 
 
 def sniff_type(data: bytes) -> str | None:
@@ -66,22 +87,11 @@ class _IconLinks(HTMLParser):
         self.links.append((prio, size, href))
 
 
-async def _is_public_host(host: str) -> bool:
-    try:
-        infos = await asyncio.get_running_loop().getaddrinfo(host, 443)
-    except OSError:
-        return False
-    return bool(infos) and all(ipaddress.ip_address(i[4][0].split("%")[0]).is_global for i in infos)
-
-
-async def _fetch(client: httpx.AsyncClient, url: str, limit: int, truncate: bool = False) -> tuple[str, bytes] | None:
+async def _fetch(url: str, limit: int, truncate: bool = False) -> tuple[str, bytes] | None:
     """GET avec redirections vérifiées une à une. Rend (url finale, octets) ou None.
     `truncate` : au-delà de `limit`, garder le début (suffisant pour le <head> d'une page)."""
     for _ in range(5):
-        parts = urlsplit(url)
-        if parts.scheme not in ("http", "https") or not parts.hostname or not await _is_public_host(parts.hostname):
-            return None
-        async with client.stream("GET", url, headers={"User-Agent": UA}, follow_redirects=False, timeout=8) as r:
+        async with public_stream(url, headers={"User-Agent": UA}, timeout=8) as r:
             if r.is_redirect and "location" in r.headers:
                 url = urljoin(url, r.headers["location"])
                 continue
@@ -96,11 +106,11 @@ async def _fetch(client: httpx.AsyncClient, url: str, limit: int, truncate: bool
     return None
 
 
-async def _download(domain: str, client: httpx.AsyncClient) -> bytes | None:
+async def _download(domain: str) -> bytes | None:
     candidates: list[str] = []
     try:
-        page = await _fetch(client, f"https://{domain}/", 300_000, truncate=True)
-    except httpx.HTTPError:
+        page = await _fetch(f"https://{domain}/", 300_000, truncate=True)
+    except (httpx.HTTPError, PublicURLRejected):
         page = None
     base = f"https://{domain}/"
     if page:
@@ -120,30 +130,33 @@ async def _download(domain: str, client: httpx.AsyncClient) -> bytes | None:
 
     for url in dict.fromkeys(candidates):  # dédoublonné, ordre conservé
         try:
-            got = await _fetch(client, url, MAX_BYTES)
-        except httpx.HTTPError:
+            got = await _fetch(url, MAX_BYTES)
+        except (httpx.HTTPError, PublicURLRejected):
             continue
         if got and sniff_type(got[1]):
             return got[1]
     return None
 
 
-async def get_icon(domain: str, client: httpx.AsyncClient) -> tuple[bytes, str] | None:
+async def get_icon(domain: str) -> tuple[bytes, str] | None:
     domain = domain.lower().strip(".")
     if domain.startswith("www."):
         domain = domain[4:]
     if not valid_domain(domain):
         return None
-    ICON_DIR.mkdir(parents=True, exist_ok=True)
-    hit, miss = ICON_DIR / f"{domain}.bin", ICON_DIR / f"{domain}.none"
+    session = current_session()
+    folder = session.dir / "icons" if session else ICON_DIR
+    folder.mkdir(parents=True, exist_ok=True)
+    hit, miss = folder / f"{domain}.bin", folder / f"{domain}.none"
 
-    async with _locks.setdefault(domain, asyncio.Lock()):  # un seul téléchargement par domaine
-        if hit.exists():
+    async with _locks.setdefault(domain, asyncio.Lock()):
+        ttl = HISTORY_DAYS * 86400
+        if hit.exists() and time.time() - hit.stat().st_mtime < ttl:
             data = hit.read_bytes()
             return data, sniff_type(data) or "application/octet-stream"
-        if miss.exists() and time.time() - miss.stat().st_mtime < NEGATIVE_TTL:
+        if miss.exists() and time.time() - miss.stat().st_mtime < min(ttl, NEGATIVE_TTL):
             return None
-        data = await _download(domain, client)
+        data = await _download(domain)
         if data is None:
             miss.touch()
             return None

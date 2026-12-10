@@ -6,6 +6,7 @@ import pytest
 
 from app.core import store
 from app.core.inputs import parse_input
+from app.core.sessions import Session, set_current
 from app.modules import github_email, xposedornot
 
 
@@ -20,9 +21,10 @@ def _client(handler):
 
 def test_github_login_is_direct_with_strong_pivot():
     def handler(req):
-        assert req.url.params["q"] == "author-email:jd@example.com"
+        assert req.url.params["q"] == "author-email:jd@example.com is:public"
         return httpx.Response(200, json={"total_count": 3, "items": [
-            {"author": {"login": "jdoe"}, "commit": {"author": {"name": "John Doe"}}}]})
+            {"repository": {"private": False}, "author": {"login": "jdoe"},
+             "commit": {"author": {"name": "John Doe"}}}]})
 
     async def go():
         async with _client(handler) as c:
@@ -30,6 +32,38 @@ def test_github_login_is_direct_with_strong_pivot():
     r = asyncio.run(go())[0]
     assert r.exists is True and r.url == "https://github.com/jdoe" and r.data["username"] == "jdoe"
     assert r.pivots[0].value == "jdoe" and r.pivots[0].strong and r.pivots[0].domain == "github.com"
+
+
+def test_github_cache_is_private_to_the_session_and_token(tmp_path, monkeypatch):
+    monkeypatch.setattr("app.core.sessions.DATA_DIR", tmp_path)
+    first, other = Session("a" * 43), Session("b" * 43)
+    first.set_key("github", "test-A")
+    other.set_key("github", "test-B")
+    calls = []
+
+    def handler(req):
+        auth = req.headers.get("authorization", "anonymous")
+        calls.append(auth)
+        return httpx.Response(200, json={"total_count": 100, "items": [
+            {"repository": {"private": False}, "author": {"login": auth.split()[-1], "id": 321}},
+            {"repository": {"private": True}, "author": {"login": "private"}},
+            {"repository": {"private": False, "visibility": "internal"}, "author": {"login": "internal"}},
+            {"author": {"login": "unknown"}},
+        ]})
+
+    async def go():
+        async with _client(handler) as c:
+            for session, login in [(first, "test-A"), (first, "test-A"), (other, "test-B"),
+                                   (None, "anonymous")]:
+                set_current(session)
+                got = await github_email._search("jd@example.com", c)
+                assert got == {"total": 1, "logins": [login], "names": [], "ids": {login: 321}}
+            first.set_key("github", None)
+            set_current(first)
+            assert (await github_email._search("jd@example.com", c))["logins"] == ["anonymous"]
+
+    asyncio.run(go())
+    assert calls == ["Bearer test-A", "Bearer test-B", "anonymous", "anonymous"]
 
 
 def test_github_quota_is_reported_not_raised(monkeypatch):

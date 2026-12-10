@@ -141,14 +141,16 @@ def pivots(user: dict, source_prefix: str = "Keybase") -> list[Pivot]:
 
 def proof_results(user: dict, module_name: str = "keybase") -> list[Result]:
     """Un compte trouvé par preuve OK : le compte a été prouvé par la clé du compte Keybase."""
-    kb = (user.get("basics") or {}).get("username")
+    basics = user.get("basics") or {}
+    kb = basics.get("username") or basics.get("username_cased")
     out = []
     for p in account_proofs(user):
         t = (p.get("proof_type") or "").lower()
         out.append(Result(module=module_name, platform=PROOF_NAMES.get(t, t or "?"), exists=True,
                           url=p.get("service_url"), domain=proof_domain(p),
+                          evidence_url=p.get("proof_url") or p.get("human_url"),
                           data={"username": p["nametag"].lstrip("@"), "proof_url": p.get("proof_url") or p.get("human_url"),
-                                "source": f"preuve signée du compte Keybase {kb}", "keybase_proof": True}))
+                                "source": f"preuve signée du compte Keybase {kb}", "keybase_proof": True, "keybase_username": kb}))
     return out
 
 
@@ -157,6 +159,7 @@ def user_results(user: dict, module_name: str, extra_pivots: list[Pivot] | None 
     kb = (user.get("basics") or {}).get("username")
     main = Result(module=module_name, platform="Keybase", domain="keybase.io", exists=True,
                   url=f"https://keybase.io/{kb}", data=parse(user),
+                  evidence_url=str(httpx.URL(API, params={"usernames": kb, "fields": FIELDS})) if kb else None,
                   pivots=(extra_pivots or []) + pivots(user, source_prefix))
     return [main, *proof_results(user, module_name)]
 

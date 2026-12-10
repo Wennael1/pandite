@@ -2,14 +2,16 @@
 
 - Modules « bruyants » (qui envoient un email de réinitialisation / vérification à la cible) : jamais lancés
   (allow_loud=False ; user-scanner tient la liste).
-- Un « inscrit » de user-scanner reste à confirmer par une autre source (projet récent, faux positifs
-  corrigés au fil des versions) : confidence = « à confirmer ».
+- Un « inscrit » de user-scanner est un signal de disponibilité (availability = « taken »).
+  L'enquête exige une autre source pour le confirmer.
 - On utilise les briques internes de user-scanner (version figée dans requirements.txt) : sa fonction de
   scan complet est faite pour un terminal (barre de progression, impressions).
 """
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timezone
+from time import monotonic
 from urllib.parse import urlsplit
 
 import httpx
@@ -29,6 +31,7 @@ install_shared_ssl_context()  # chaque module user-scanner crée son client : sa
 
 from app.core.models import InputType, Query, Result  # noqa: E402
 from app.core.registry import module  # noqa: E402
+from app.core.request_limits import observed_urls  # noqa: E402
 from app.core.tasks import run_bounded  # noqa: E402
 
 CONFIG = ScanConfig(allow_loud=False)
@@ -59,30 +62,43 @@ def convert(r) -> Result | None:
         data["media"] = dict(r.media)
     if r.status is Status.TAKEN:
         data["confidence"] = "à confirmer"
-        return Result(**base, exists=True, data=data)
+        return Result(**base, exists=True, availability="taken", data=data)
     if r.status is Status.AVAILABLE:
-        return Result(**base, exists=False, data=data)
+        return Result(**base, exists=False, availability="available", data=data)
     reason = r.reason
     if isinstance(reason, BaseException):  # ex. ReadTimeout('') : le message seul serait vide
         reason = f"{type(reason).__name__}: {reason}".rstrip(": ")
-    return Result(**base, exists=None, data=data, error=str(reason or "").strip()[:200] or "erreur sans détail")
+    return Result(**base, exists=None, availability="unknown", data=data, error=str(reason or "").strip()[:200] or "erreur sans détail")
 
 
 @module(name="user_scanner", inputs={InputType.EMAIL}, timeout=DEADLINE + 10,
         description=f"Comptes créés avec l'email sur {len(MODULES)} sites (user-scanner, modules bruyants exclus)")
 async def run(query: Query, client: httpx.AsyncClient) -> list[Result]:
     sem = asyncio.Semaphore(CONCURRENCY)
+    async def one(cat, mod):
+        urls: list[str] = []
+        token = observed_urls.set(urls)
+        start = monotonic()
+        try:
+            raw = await _eo._async_worker(mod, query.value, sem, CONFIG, cat_override=cat)
+            if result := convert(raw):
+                result.evidence_url = urls[-1] if urls else None
+                result.collected_at = datetime.now(timezone.utc)
+                result.latency = monotonic() - start
+            return result
+        finally:
+            observed_urls.reset(token)
+
     outcomes = await run_bounded(
-        {i: _eo._async_worker(m, query.value, sem, CONFIG, cat_override=cat) for i, (cat, m) in enumerate(MODULES)},
-        DEADLINE)
+        {i: one(cat, m) for i, (cat, m) in enumerate(MODULES)}, DEADLINE)
     results = []
     for o in outcomes:
-        if o.value is not None:
-            if res := convert(o.value):
-                results.append(res)
+        if not o.timed_out and o.error is None:
+            if o.value is not None:
+                results.append(o.value)
             continue
         name = getattr(MODULES[o.key][1], "__name__", "?")
         # exception d'un sous-module : une carte « inconnu » avec sa cause, au lieu de disparaître
         error = "temps dépassé" if o.timed_out else f"{type(o.error).__name__}: {o.error}"[:200]
-        results.append(Result(module="user_scanner", platform=name, exists=None, error=error))
+        results.append(Result(module="user_scanner", platform=name, exists=None, availability="unknown", error=error))
     return results

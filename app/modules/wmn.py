@@ -13,19 +13,20 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import datetime, timezone
+from time import monotonic
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx
 
+from app.core.exclusions import WMN_EXCLUDED as EXCLUDED
 from app.core.icons import UA
 from app.core.models import InputType, Query, Result
 from app.core.registry import module
 from app.core.tasks import run_bounded
 
 DATA = Path(__file__).resolve().parent.parent / "resources" / "wmn-data.json"
-# hors périmètre : bases de fuites (HudsonRock = logs d'infostealers)
-EXCLUDED = {"HudsonRock"}
 SITES: list[dict] = [s for s in json.loads(DATA.read_text(encoding="utf-8"))["sites"]
                      if s.get("valid", True) and s["name"] not in EXCLUDED]
 
@@ -73,7 +74,7 @@ async def check(site: dict, username: str, client: httpx.AsyncClient, module_nam
         account = account.replace(ch, "")
     check_url = site["uri_check"].replace("{account}", account)
     profile_url = site.get("uri_pretty", site["uri_check"]).replace("{account}", account)
-    base = dict(module=module_name, platform=site["name"], url=profile_url, domain=_host(profile_url),
+    base = dict(module=module_name, platform=site["name"], url=profile_url, evidence_url=check_url, domain=_host(profile_url),
                 data={"category": site.get("cat")})
 
     headers = {"User-Agent": UA, "Accept-Language": "en-US,en;q=0.9", **site.get("headers", {})}
@@ -98,6 +99,8 @@ async def check(site: dict, username: str, client: httpx.AsyncClient, module_nam
     exists, confidence = evaluate(site, r.status_code, r.text)
     if confidence:
         base["data"]["confidence"] = confidence
+    if site["name"] in AVAILABILITY_SITES:
+        base["availability"] = "taken" if exists else "available" if exists is False else "unknown"
     if exists and site["name"] in AVAILABILITY_SITES:
         # le site dit seulement « pseudo déjà pris » : aucun profil vu, ne peut pas servir seul de preuve
         base["data"]["confidence"] = "pseudo pris (profil non vérifié)"
@@ -110,7 +113,11 @@ async def scan(sites: list[dict], query: Query, client: httpx.AsyncClient, modul
 
     async def one(site):
         async with sem:
-            return await check(site, query.value, client, module_name)
+            start = monotonic()
+            result = await check(site, query.value, client, module_name)
+            result.latency = monotonic() - start
+            result.collected_at = datetime.now(timezone.utc)
+            return result
 
     by_name = {s["name"]: s for s in sites}
     results = []

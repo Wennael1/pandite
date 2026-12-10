@@ -34,6 +34,10 @@ class ModuleSpec:
     timeout: float = 30.0
     enabled: bool = True
     description: str = ""
+    # Compte, contact ou clé du visiteur (« google », « wikimedia », ou un nom de sessions.KEYS).
+    # account_optional : le module marche sans, en moins bien (quota partagé…)
+    account: str = ""
+    account_optional: bool = False
 
 
 _REGISTRY: dict[str, ModuleSpec] = {}
@@ -45,11 +49,14 @@ def module(
     timeout: float = 30.0,
     enabled: bool = True,
     description: str = "",
+    account: str = "",
+    account_optional: bool = False,
 ) -> Callable[[ModuleFunc], ModuleFunc]:
     def deco(func: ModuleFunc) -> ModuleFunc:
         if name in _REGISTRY:
             raise ValueError(f"module déjà enregistré : {name}")
-        _REGISTRY[name] = ModuleSpec(name, frozenset(inputs), func, timeout, enabled, description)
+        _REGISTRY[name] = ModuleSpec(name, frozenset(inputs), func, timeout, enabled, description,
+                                     account, account_optional)
         return func
 
     return deco

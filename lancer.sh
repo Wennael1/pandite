@@ -26,6 +26,12 @@ if [ ! -x .venv/bin/python ]; then
   .venv/bin/python -m playwright install chromium || true
 fi
 
+# Les environnements déjà installés doivent aussi pouvoir migrer leurs sessions.
+if ! .venv/bin/python -c 'from cryptography.fernet import Fernet' >/dev/null 2>&1; then
+  echo "=== Mise à jour des dépendances ==="
+  .venv/bin/python -m pip install -r requirements.txt
+fi
+
 URL="http://127.0.0.1:$PORT"
 echo
 echo "=== PANDITE : $URL ==="
@@ -33,4 +39,4 @@ echo "Laissez ce terminal ouvert ; Ctrl+C pour arrêter."
 echo
 # ouvre le navigateur 3 s plus tard, le temps que le serveur démarre
 ( sleep 3; (xdg-open "$URL" || open "$URL") >/dev/null 2>&1 ) &
-exec .venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port "$PORT"
+exec .venv/bin/python -m app.server --host 127.0.0.1 --port "$PORT"

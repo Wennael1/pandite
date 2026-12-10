@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Rapport · PANDITE</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='14' cy='14' r='9' fill='none' stroke='%23e0890c' stroke-width='3'/%3E%3Cpath d='M21 21l7 7' stroke='%23e0890c' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/theme.css">
+  <link rel="stylesheet" href="/static/style.css?v=23">
+  <link rel="stylesheet" href="/static/ecrans.css?v=2">
+  <script src="/static/theme.js?v=2"></script>
+</head>
+<body class="with-shell">
+  <script src="/static/shell.js?v=2"></script>
+
+  <main id="contenu" tabindex="-1" class="screen report-screen">
+    <header class="screen-head">
+      <h1>Rapport</h1>
+      <p class="muted">Le dossier rassemble <b>tout ce que vous ajoutez depuis vos recherches</b> (bouton « + Rapport » des cartes),
+        toutes cibles confondues. Ordonnez les éléments, ajustez leur fiabilité et la preuve du lien, remplissez l'en-tête :
+        l'aperçu se met à jour en direct. Le PDF est fabriqué par ce serveur PANDITE.</p>
+    </header>
+
+    <div class="export-bar" role="toolbar" aria-label="Exports du rapport">
+      <button class="btn primary" id="report-pdf" type="button">PDF</button>
+      <button class="btn" id="report-md" type="button">Markdown</button>
+      <button class="btn" id="report-json" type="button" title="Dossier complet : lignes, niveaux, preuves, relectures, en-tête">JSON</button>
+      <button class="btn" id="report-json-redacted" type="button" title="Même dossier, données personnelles masquées">JSON expurgé</button>
+      <button class="btn" id="report-csv" type="button" title="Tableur : une ligne par élément du dossier, avec la relecture de l'analyste">CSV</button>
+      <button class="btn" id="report-obsidian" type="button" title="Coffre Obsidian : une note par compte et un index (ZIP)">Obsidian</button>
+      <button class="btn" id="report-bundle" type="button" title="ZIP : rapport PDF et Markdown, captures, journal d'audit, dossier, manifeste SHA-256 et vérificateur hors ligne">ZIP de remise</button>
+      <label class="check" title="S’applique à l’aperçu, au PDF, au Markdown, au CSV, à Obsidian et au ZIP"><input id="report-redacted" type="checkbox"> Version expurgée</label>
+      <label class="check"><input id="report-include-photo" type="checkbox"> Inclure l’avatar dans le PDF (contacte sa source)</label>
+    </div>
+    <p class="report-note muted" id="report-note" role="status" hidden></p>
+    <p class="error" id="error" role="alert" hidden></p>
+
+    <div class="report-layout">
+      <div class="report-editor">
+        <section class="panel screen-panel" aria-labelledby="dossier-title">
+          <div class="screen-toolbar">
+            <h2 id="dossier-title">Dossier d'enquête <span class="n" id="report-rows-count">0</span></h2>
+            <div class="report-head-actions">
+              <button class="btn small" id="report-pick-confirmed" type="button" hidden>Ajouter les confirmés et probables</button>
+              <button class="btn small" id="report-clear" type="button">Vider le dossier</button>
+            </div>
+          </div>
+          <p class="muted small-print" id="report-rows-help">Réordonnez avec les boutons ↑ ↓ (ou en glissant la poignée). L'ordre est celui du rapport.</p>
+          <ol id="report-rows" class="report-rows" aria-describedby="report-rows-help"></ol>
+          <p class="sr-only" id="report-live" aria-live="polite"></p>
+        </section>
+
+        <section class="panel screen-panel" aria-labelledby="head-title">
+          <h2 id="head-title">En-tête</h2>
+          <label class="report-full">Question de départ
+            <input id="rm-question" type="text" placeholder="Ce que l'enquête cherche à établir"></label>
+          <div class="report-meta">
+            <label>Cas / enquête <input id="rm-case" type="text" placeholder="Investigation — cible"></label>
+            <label>Commanditaire <input id="rm-client" type="text" placeholder="Cours, CTF, recherche sur soi"></label>
+            <label>Analyste <input id="rm-analyst" type="text" placeholder="Votre nom"></label>
+            <label>Classification <input id="rm-class" type="text" placeholder="Interne — TLP:AMBER"></label>
+          </div>
+        </section>
+
+        <section class="panel screen-panel" aria-labelledby="framing-title">
+          <h2 id="framing-title">Fiche de cadrage</h2>
+          <p class="muted">Reprise dans la section « Périmètre et méthode » du rapport. Gardée sur le serveur pour ce navigateur.</p>
+          <label class="report-full">Mandat
+            <input id="fr-mandate" type="text" maxlength="1000"></label>
+          <label class="report-full">Finalité
+            <input id="fr-objective" type="text" maxlength="1000" placeholder="Ce que l'enquête doit établir, et pourquoi"></label>
+          <label class="report-full">Périmètre
+            <input id="fr-scope" type="text" maxlength="1000"></label>
+          <div class="report-meta">
+            <label>Base légale
+              <input id="fr-legal" type="text" maxlength="300" list="fr-legal-list" placeholder="Consentement, recherche sur soi…"></label>
+            <label>Consentement
+              <input id="fr-consent" type="text" maxlength="500" placeholder="Qui, comment, quand"></label>
+            <label>Destinataire
+              <input id="fr-recipient" type="text" maxlength="300" placeholder="À qui le rapport est remis"></label>
+            <label>Date de fin
+              <input id="fr-end" type="date"></label>
+          </div>
+          <datalist id="fr-legal-list">
+            <option value="Recherche sur soi-même">
+            <option value="Consentement de la personne concernée">
+            <option value="Exercice CTF / TP (comptes fictifs)">
+            <option value="Mission autorisée (contrat écrit)">
+            <option value="Audit de son propre domaine">
+          </datalist>
+          <p class="error" id="framing-expired" hidden>La date de fin du dossier est dépassée : remettez le rapport puis effacez le dossier (« Nouvelle analyse » sur l'écran Enquête).</p>
+          <details>
+            <summary>Historique des versions</summary>
+            <div id="framing-versions"></div>
+          </details>
+          <details>
+            <summary>Journal des remises</summary>
+            <div id="report-deliveries"></div>
+          </details>
+        </section>
+
+        <section class="panel screen-panel" aria-labelledby="texts-title">
+          <h2 id="texts-title">Synthèse et analyse</h2>
+          <label class="report-full">Synthèse exécutive (5 à 10 lignes)
+            <textarea id="rm-summary" rows="4" placeholder="L'essentiel d'abord, avec le niveau de confiance (pré-rempli à partir du dossier)"></textarea></label>
+          <button class="btn small" id="summary-reset" type="button">Revenir au brouillon automatique</button>
+          <label class="report-full">Analyse (facultatif)
+            <textarea id="rm-analysis" rows="3" placeholder="Vos déductions, avec leur niveau de confiance et ce qui reste à confirmer"></textarea></label>
+          <label class="report-full">Recommandations
+            <textarea id="rm-reco" rows="3" placeholder="Une recommandation par ligne"></textarea></label>
+          <label class="report-full">Notes du dossier
+            <textarea id="rm-notes" rows="3" maxlength="20000" placeholder="Notes de travail sur l'ensemble du dossier (gardées sur le serveur, reprises dans le rapport)"></textarea></label>
+        </section>
+      </div>
+
+      <section class="panel report-preview" aria-labelledby="preview-title">
+        <div class="screen-toolbar">
+          <h2 id="preview-title">Aperçu</h2>
+          <span class="muted small-print" id="preview-state" aria-live="polite"></span>
+        </div>
+        <iframe id="report-frame" title="Aperçu du rapport" sandbox="allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer"></iframe>
+      </section>
+    </div>
+  </main>
+
+  <script src="/static/js/terms.js?v=2"></script>
+  <script src="/static/js/core.js?v=25"></script>
+  <script src="/static/js/search.js?v=27"></script>
+  <script src="/static/js/render.js?v=26"></script>
+  <script src="/static/js/graph.js?v=22"></script>
+  <script src="/static/js/redaction.js?v=1"></script>
+  <script src="/static/js/report.js?v=26"></script>
+  <script src="/static/js/evidence.js?v=3"></script>
+  <script src="/static/js/rapport.js?v=2"></script>
+  <script type="module" src="/static/auth.js"></script>
+</body>
+</html>

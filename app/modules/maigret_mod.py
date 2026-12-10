@@ -18,6 +18,7 @@ pour que la règle (b) d'investigation.py compare bien les mêmes pseudos.
 """
 from __future__ import annotations
 
+import ast
 import asyncio
 import logging
 import os
@@ -26,13 +27,19 @@ import sys
 import threading
 import warnings
 import time
+from contextvars import ContextVar
+from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
 import httpx
+from anyio import CancelScope
 
 from app.core import store
-from app.core.models import InputType, Query, Result
+from app.core.exclusions import MAIGRET_EXCLUDED as BLACKLIST
+from app.core.inputs import parse_input
+from app.core.models import InputType, Pivot, Query, Result
+from app.core.profile_text import extract_aka, extract_emails
 from app.core.registry import module
 
 # Sous Windows, l'import de maigret.checking remplace la politique asyncio globale par
@@ -42,6 +49,7 @@ with warnings.catch_warnings():  # get/set_event_loop_policy sont dépréciés e
     _policy = asyncio.get_event_loop_policy() if sys.platform == "win32" else None
     try:  # dépendance optionnelle : sans elle, le module répond par une erreur claire
         import maigret as _maigret_pkg
+        from maigret import checking as _checking
         from maigret.checking import maigret as _maigret_search
         from maigret.result import MaigretCheckStatus
         from maigret.sites import MaigretDatabase
@@ -51,14 +59,31 @@ with warnings.catch_warnings():  # get/set_event_loop_policy sont dépréciés e
         if _policy is not None:
             asyncio.set_event_loop_policy(_policy)
 
+
+# L'exécuteur Maigret détache les requêtes annulées par son propre délai.
+_checks: ContextVar[set[asyncio.Task] | None] = ContextVar("maigret_checks", default=None)
+if _maigret_pkg is not None:
+    _check_site = _checking.check_site_for_username
+
+    async def _tracked_check(*args, **kwargs):
+        tasks = _checks.get()
+        task = asyncio.current_task()
+        if tasks is not None:
+            tasks.add(task)
+        try:
+            return await _check_site(*args, **kwargs)
+        finally:
+            if tasks is not None:
+                tasks.discard(task)
+
+    _checking.check_site_for_username = _tracked_check
+
 MISSING = "maigret non installé : pip install maigret==0.6.6"
 TOP = 150
 SITE_TIMEOUT = 8  # par site (secondes)
 RETRIES = 1
 CONNECTIONS = 30
 CACHE_TTL = 6 * 3600
-# sites qui disent « présent » pour tout pseudo, ou dont la réponse ne montre pas un profil
-BLACKLIST = {"Fredmiranda", "Coderwall", "FilmWeb", "RubyGems"}
 # champs extraits par socid-extractor -> champ commun des cartes
 FIELD_MAP = {
     "fullname": ("fullname", "name", "nickname"),
@@ -126,10 +151,89 @@ def profile_data(ids: dict | None, links: list | None) -> dict[str, Any]:
             break
     if isinstance(ids.get("username"), str) and ids["username"].strip():
         data["site_username"] = ids["username"].strip()
+    for key in ("user_id", "twitter_id", "discord_id", "github_id"):
+        if type(ids.get(key)) in (str, int):
+            data[key] = str(ids[key])
     clean = [link for link in (links or []) if isinstance(link, str) and link.startswith(("http://", "https://"))]
     if clean:
         data["links"] = list(dict.fromkeys(clean))[:20]
     return data
+
+
+def _extracted_values(value) -> list:
+    """Les champs multiples de socid-extractor sont sérialisés en texte."""
+    if isinstance(value, str) and value.startswith(("[", "{")):
+        if len(value) > 4000:
+            return []
+        try:
+            value = ast.literal_eval(value)
+        except (ValueError, SyntaxError, RecursionError):
+            return []
+    if isinstance(value, dict):
+        return list(value.values())
+    if isinstance(value, list):
+        return value
+    return value.split(",") if isinstance(value, str) else []
+
+
+def profile_pivots(info: dict, data: dict, platform: str, domain: str | None) -> list[Pivot]:
+    ids = getattr(info["status"], "ids_data", None) or {}
+    source = f"Maigret : {platform}"
+    pivots: dict[tuple, Pivot] = {}
+
+    def add(kind, value, label, host=domain, profile_link=False):
+        if type(value) not in (str, int):
+            return
+        value = str(value).strip()
+        if kind != "id":
+            try:
+                value = parse_input(value, kind).value
+            except ValueError:
+                return
+        if value and len(value) <= 128:
+            key = (kind, value.casefold())
+            pivots.setdefault(key, Pivot(type=kind, value=value, source=f"{source} · {label}",
+                                         domain=host, strong=False, profile_link=profile_link))
+
+    social_links = [
+        link for link in _extracted_values(ids.get("social_links"))
+        if isinstance(link, str) and link.startswith(("https://", "http://"))
+    ]
+    for link in list(dict.fromkeys(data.get("links", []) + social_links))[:20]:
+        try:
+            parts = urlsplit(link)
+            host = (parts.hostname or "").removeprefix("www.")
+        except ValueError:
+            continue
+        if not host:
+            continue
+        db = database()
+        clean_parts = parts._replace(path=parts.path.rstrip("/"), query="", fragment="")
+        linked_ids = db.extract_ids_from_url(link)
+        if not linked_ids and clean_parts.geturl() != link:
+            linked_ids = db.extract_ids_from_url(clean_parts.geturl())
+        if not linked_ids and host == "x.com":
+            linked_ids = db.extract_ids_from_url(clean_parts._replace(netloc="twitter.com").geturl())
+        for value, kind in linked_ids.items():
+            add(InputType.USERNAME if kind == "username" else "id", value, f"compte lié ({kind})",
+                host, profile_link=kind == "username")
+    for value, kind in (info.get("ids_usernames") or {}).items():
+        add(InputType.USERNAME if kind == "username" else "id", value, kind)
+    for kind, value in ids.items():
+        if kind == "username" or kind.endswith(("_username", "_usernames")) or kind == "usernames":
+            for username in _extracted_values(value):
+                add(InputType.USERNAME, username, kind)
+        elif kind in {"email", "emails", "mail", "email_address"} or kind.endswith(("_email", "_emails")):
+            for email in _extracted_values(value):
+                add(InputType.EMAIL, email, kind)
+        elif kind.endswith(("_id", "_uid", "userid")) or kind in {"id", "uid", "orcid", "uidme_uguid"}:
+            add("id", value, kind)
+    bio = data.get("bio", "")
+    for value in extract_aka(bio):
+        add(InputType.USERNAME, value, "alias dans la bio")
+    for value in extract_emails(bio):
+        add(InputType.EMAIL, value, "email dans la bio")
+    return list(pivots.values())
 
 
 def to_results(raw: dict, username: str, module_name: str, total: int, elapsed: float,
@@ -138,6 +242,7 @@ def to_results(raw: dict, username: str, module_name: str, total: int, elapsed: 
     cards: list[Result] = []
     counts = {"available": 0, "unknown": 0, "rejected": 0}
     rejected: list[str] = []
+    collected_at = datetime.now(timezone.utc)
     for name, info in raw.items():
         check = info.get("status")
         status = getattr(check, "status", None)
@@ -153,8 +258,11 @@ def to_results(raw: dict, username: str, module_name: str, total: int, elapsed: 
             if tags:
                 data["tags"] = list(tags)[:6]
             data.update(profile_data(getattr(check, "ids_data", None), info.get("ids_links")))
+            domain = _host(url) or _host(getattr(site, "url_main", None))
             cards.append(Result(module=module_name, platform=name, exists=True, url=url,
-                                domain=_host(url) or _host(getattr(site, "url_main", None)), data=data))
+                                evidence_url=info.get("url_probe") or url, collected_at=collected_at,
+                                latency=getattr(check, "query_time", None),
+                                domain=domain, data=data, pivots=profile_pivots(info, data, name, domain)))
         elif status is MaigretCheckStatus.AVAILABLE:
             counts["available"] += 1
         else:  # UNKNOWN, ILLEGAL, ou absent du dictionnaire (non terminé)
@@ -166,7 +274,7 @@ def to_results(raw: dict, username: str, module_name: str, total: int, elapsed: 
     if timed_out:
         summary["partial"] = True
     cards.append(Result(module=module_name, platform=f"Maigret : {total} sites vérifiés", category="info",
-                        url="https://github.com/soxoj/maigret", exists=True, data=summary))
+                        url="https://github.com/soxoj/maigret", exists=True, collected_at=collected_at, data=summary))
     return cards
 
 
@@ -175,18 +283,27 @@ async def scan(query: Query, module_name: str, top: int | None, deadline: float,
     if _maigret_pkg is None:
         return [Result(module=module_name, platform="Maigret", exists=None, category="info", error=MISSING)]
     username = query.value
-    key = f"{top or 'all'}:{username.lower()}"
+    key = f"pivots:{top or 'all'}:{username.lower()}"
     try:
         cached = await store.cache_get(module_name, key)
     except Exception:  # cache indisponible : on interroge quand même
         cached = None
     if cached:
-        return [Result(**r) for r in cached]
+        results = [Result(**r) for r in cached if r["platform"] not in BLACKLIST]
+        removed = len(cached) - len(results)
+        if removed:
+            for result in results:
+                if result.category == "info" and "claimed" in result.data:
+                    result.data["claimed"] -= removed
+                    result.data["rejected"] += removed
+        return results
 
     sites = await asyncio.to_thread(select_sites, top)
     raw: dict = {}
     start = time.monotonic()
     timed_out = False
+    checks: set[asyncio.Task] = set()
+    token = _checks.set(checks)
     try:
         await asyncio.wait_for(
             _maigret_search(username, sites, log, timeout=SITE_TIMEOUT, retries=RETRIES,
@@ -199,10 +316,14 @@ async def scan(query: Query, module_name: str, top: int | None, deadline: float,
     except Exception as e:  # noqa: BLE001 - erreur interne de la bibliothèque
         return [Result(module=module_name, platform="Maigret", exists=None, category="info",
                        error=f"{type(e).__name__}: {e}"[:200])]
+    finally:
+        _checks.reset(token)
+        with CancelScope(shield=True):
+            await asyncio.gather(*checks, return_exceptions=True)
     results = to_results(raw, username, module_name, len(sites), time.monotonic() - start, timed_out)
     if not timed_out:
         try:
-            await store.cache_set(module_name, key, [r.model_dump() for r in results], CACHE_TTL)
+            await store.cache_set(module_name, key, [r.model_dump(mode="json") for r in results], CACHE_TTL)
         except Exception:
             pass
     return results

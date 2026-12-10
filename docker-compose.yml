@@ -4,16 +4,59 @@ services:
     build: .
     image: pandite:latest
     restart: unless-stopped
+    command: ["python", "-m", "app.server", "--host", "0.0.0.0", "--compose"]
     ports:
       # Réseau local uniquement : PANDITE_BIND = l'adresse LAN du serveur (ex. 192.168.1.20).
       # Par défaut 127.0.0.1 : accessible seulement depuis le serveur lui-même.
       # Ne mettez jamais 0.0.0.0 sur une machine exposée à Internet.
       - "${PANDITE_BIND:-127.0.0.1}:${PANDITE_PORT:-8765}:8765"
     environment:
+      PANDITE_BIND: ${PANDITE_BIND:-127.0.0.1}
       PANDITE_PASSWORD: ${PANDITE_PASSWORD:-}
+      PANDITE_ALLOW_NO_PASSWORD: ${PANDITE_ALLOW_NO_PASSWORD:-0}
+      PANDITE_COOKIE_SECURE: ${PANDITE_COOKIE_SECURE:-0}
+      PANDITE_TRUSTED_PROXY: ${PANDITE_TRUSTED_PROXY:-}
       PANDITE_HISTORY_DAYS: ${PANDITE_HISTORY_DAYS:-30}
+      PANDITE_SECRET_KEY: ${PANDITE_SECRET_KEY:-}
+      PANDITE_MASTODON_INSTANCES: ${PANDITE_MASTODON_INSTANCES:-mastodon.social,mstdn.social,fosstodon.org}
+      PANDITE_SEARXNG_URL: ${PANDITE_SEARXNG_URL:-}
+      PANDITE_CONTACT: ${PANDITE_CONTACT:-}
     volumes:
       - pandite-data:/data
+    networks: [backend]
+
+  caddy:
+    image: caddy:2-alpine
+    profiles: ["https"]
+    restart: unless-stopped
+    depends_on: [pandite]
+    ports:
+      - "${PANDITE_HTTPS_BIND:-127.0.0.1}:80:80"
+      - "${PANDITE_HTTPS_BIND:-127.0.0.1}:443:443"
+    environment:
+      PANDITE_HTTPS_HOST: ${PANDITE_HTTPS_HOST:-pandite.home.arpa}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    networks: [backend]
+
+  searxng:
+    image: searxng/searxng
+    profiles: [searxng]
+    restart: unless-stopped
+    environment:
+      SEARXNG_SECRET: ${SEARXNG_SECRET:-}
+      FORCE_OWNERSHIP: "false"
+      GRANIAN_HOST: 0.0.0.0
+    volumes:
+      - ./deploy/searxng/settings.yml:/etc/searxng/settings.yml:ro
+    networks: [backend]
+
+networks:
+  backend:
+    # Réseau privé Compose. Les moteurs publics restent joignables en sortie.
+    driver: bridge
 
 volumes:
   pandite-data:
+  caddy-data:

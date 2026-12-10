@@ -20,8 +20,9 @@ from urllib.parse import urljoin, urlsplit
 import httpx
 
 from app.core import store
-from app.core.icons import UA, _is_public_host
+from app.core.icons import UA
 from app.core.models import InputType, Query, Result
+from app.core.public_http import PublicURLRejected, public_stream
 from app.core.registry import module
 from app.modules.site_history import page_title
 
@@ -200,14 +201,11 @@ def looks_like_text(r: httpx.Response, body: bytes) -> bool:
     return "html" not in ctype and not body.lstrip()[:15].lower().startswith((b"<!doctype", b"<html"))
 
 
-async def fetch(client: httpx.AsyncClient, url: str, limit: int) -> tuple[list[str], httpx.Response, bytes] | None:
+async def fetch(url: str, limit: int) -> tuple[list[str], httpx.Response, bytes] | None:
     """GET (comme un navigateur) avec redirections vérifiées une à une. (chaîne d'URL, réponse, octets) ou None."""
     chain = [url]
     for _ in range(6):
-        parts = urlsplit(url)
-        if parts.scheme not in ("http", "https") or not parts.hostname or not await _is_public_host(parts.hostname):
-            return None
-        async with client.stream("GET", url, headers=BROWSER, follow_redirects=False, timeout=12) as r:
+        async with public_stream(url, headers=BROWSER, timeout=12) as r:
             if r.is_redirect and "location" in r.headers:
                 url = urljoin(url, r.headers["location"])
                 chain.append(url)
@@ -229,10 +227,10 @@ def decode(raw: bytes, r: httpx.Response) -> str:
         return raw.decode("utf-8", errors="replace")
 
 
-async def _text_file(client: httpx.AsyncClient, url: str, limit: int = MAX_TEXT) -> str | None:
+async def _text_file(url: str, limit: int = MAX_TEXT) -> str | None:
     try:
-        got = await fetch(client, url, limit)
-    except httpx.HTTPError:
+        got = await fetch(url, limit)
+    except (httpx.HTTPError, PublicURLRejected):
         return None
     if not got or got[1].status_code != 200 or not looks_like_text(got[1], got[2]):
         return None
@@ -270,12 +268,12 @@ def analyze_page(chain: list[str], r: httpx.Response, raw: bytes) -> dict:
     return data
 
 
-async def fingerprint(client: httpx.AsyncClient, domain: str) -> dict | None:
+async def fingerprint(domain: str) -> dict | None:
     got = None
     for scheme in ("https", "http"):
         try:
-            got = await fetch(client, f"{scheme}://{domain}/", MAX_PAGE)
-        except httpx.HTTPError:
+            got = await fetch(f"{scheme}://{domain}/", MAX_PAGE)
+        except (httpx.HTTPError, PublicURLRejected):
             got = None
         if got:
             break
@@ -285,20 +283,20 @@ async def fingerprint(client: httpx.AsyncClient, domain: str) -> dict | None:
     parts = urlsplit(data["url_finale"])
     origin = f"{parts.scheme}://{parts.netloc}"
 
-    robots = await _text_file(client, origin + "/robots.txt")
+    robots = await _text_file(origin + "/robots.txt")
     sitemaps: list[str] = []
     if robots is not None:
         rb = parse_robots(robots)
         sitemaps = rb.pop("sitemaps")
         data["robots_txt"] = rb
-    sec = await _text_file(client, origin + "/.well-known/security.txt")
+    sec = await _text_file(origin + "/.well-known/security.txt")
     if sec is None:
-        sec = await _text_file(client, origin + "/security.txt")
+        sec = await _text_file(origin + "/security.txt")
     parsed_sec = parse_security_txt(sec) if sec else {}
     if parsed_sec:
         data["security_txt"] = parsed_sec
     sm_url = sitemaps[0] if sitemaps else origin + "/sitemap.xml"
-    sm = await _text_file(client, sm_url, 1_000_000)
+    sm = await _text_file(sm_url, 1_000_000)
     if sm and "<loc>" in sm.lower():
         locs = LOC_RE.findall(sm)
         data["sitemap"] = {"url": sm_url, "entrees": len(locs), "exemples": locs[:10]}
@@ -309,15 +307,16 @@ async def fingerprint(client: httpx.AsyncClient, domain: str) -> dict | None:
     return data
 
 
-@module(name="web_fingerprint", inputs={InputType.DOMAIN}, timeout=45,
-        description="Empreinte du site : serveur, technologies, WAF/CDN, robots.txt, security.txt, sitemap")
+@module(name="web_fingerprint", inputs={InputType.DOMAIN}, timeout=45, enabled=False,
+        description="Empreinte web (contacte directement le site) : serveur, technologies, WAF/CDN, "
+                    "robots.txt, security.txt, sitemap")
 async def run(query: Query, client: httpx.AsyncClient) -> list[Result]:
     domain = query.value
     base = dict(module="web_fingerprint", platform=f"Site web {domain}", category="info", domain=domain,
                 url=f"https://{domain}/")
     data = await store.cache_get("web_fingerprint", domain)
     if data is None:
-        data = await fingerprint(client, domain)
+        data = await fingerprint(domain)
         if data is None:
             return [Result(**base, exists=None,
                            error="site injoignable (connexion refusée, timeout, ou hôte non public)")]

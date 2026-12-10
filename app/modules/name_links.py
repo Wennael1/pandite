@@ -13,6 +13,14 @@ from app.core.models import InputType, Query, Result
 from app.core.registry import module
 
 
+PROFILE_DORKS = (
+    ("Profils LinkedIn", "site:linkedin.com/in {phrase}"),
+    ("Facebook", "site:facebook.com {phrase}"),
+    ("Instagram", "site:instagram.com {phrase}"),
+    ("X / Twitter", "(site:x.com OR site:twitter.com) {phrase}"),
+)
+
+
 def links(full_name: str, keyword: str | None = None) -> list[tuple[str, str, str]]:
     """(catégorie, libellé, url). Le mot-clé (ville, année…) affine les moteurs et les dorks."""
     phrase = f'"{full_name}"' + (f" {keyword}" if keyword else "")
@@ -28,10 +36,7 @@ def links(full_name: str, keyword: str | None = None) -> list[tuple[str, str, st
         ("Moteurs", "DuckDuckGo", f"https://duckduckgo.com/?q={q}"),
         ("Moteurs", "Yandex", f"https://yandex.com/search/?text={q}"),
         ("Moteurs", "Google Images", f"https://www.google.com/search?tbm=isch&q={q}"),
-        ("Dorks", "Profils LinkedIn", google(f"site:linkedin.com/in {phrase}")),
-        ("Dorks", "Facebook", google(f"site:facebook.com {phrase}")),
-        ("Dorks", "Instagram", google(f"site:instagram.com {phrase}")),
-        ("Dorks", "X / Twitter", google(f"(site:x.com OR site:twitter.com) {phrase}")),
+        *(("Dorks", label, google(template.format(phrase=phrase))) for label, template in PROFILE_DORKS),
         ("Dorks", "Documents PDF / Word", google(f"{phrase} (filetype:pdf OR filetype:doc OR filetype:docx)")),
         ("Dorks", "CV", google(f"{phrase} (CV OR resume OR curriculum)")),
         ("Réseaux", "X : comptes", f"https://x.com/search?q={plain}&f=user"),
