@@ -1,3 +1,4 @@
-# Outils de développement (non requis pour faire tourner PANDITE)
 -r requirements.txt
-axe-playwright-python>=0.1.10
+pytest>=8
+pyflakes>=3  # vérification locale : python -m pyflakes app scripts tests
+axe-playwright-python>=0.1.10  # audit d'accessibilité : python -m scripts.audit_ui
