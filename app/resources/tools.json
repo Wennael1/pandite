@@ -62,9 +62,9 @@
         },
         {
           "name": "EmailRep",
-          "url": "https://emailrep.io/",
-          "use": "Consulter la réputation d’une adresse",
-          "access": "freemium"
+          "url": "https://docs.sublime.security/reference/emailrep-introduction",
+          "use": "Consulter l’API de réputation d’adresse",
+          "access": "clé"
         },
         {
           "name": "Inoitsu",
@@ -80,7 +80,7 @@
       "tools": [
         {
           "name": "IntelTechniques Telephone",
-          "url": "https://inteltechniques.com/tools/Telephone.html",
+          "url": "https://inteltechniques.com/tools/Telephone",
           "use": "Regrouper des recherches sur un numéro",
           "access": "gratuit"
         },
@@ -170,7 +170,7 @@
         },
         {
           "name": "Robtex",
-          "url": "https://www.robtex.com/",
+          "url": "https://robtex.com/",
           "use": "Consulter des données DNS et de routage",
           "access": "gratuit"
         },
@@ -278,7 +278,7 @@
         },
         {
           "name": "Bing Visual Search",
-          "url": "https://www.bing.com/visualsearch",
+          "url": "https://explore.microsoft.com/en-us/bing/visual-search/",
           "use": "Rechercher des correspondances visuelles",
           "access": "gratuit"
         },
@@ -366,7 +366,7 @@
         },
         {
           "name": "Followerwonk",
-          "url": "https://followerwonk.com/bio",
+          "url": "https://followerwonk.com/search-bio.html",
           "use": "Chercher des mots dans les biographies",
           "access": "freemium",
           "group": "X"
@@ -485,7 +485,7 @@
         },
         {
           "name": "DiscordHub",
-          "url": "https://discordhub.com/user/search",
+          "url": "https://discordhub.com/user/search/",
           "use": "Rechercher un utilisateur dans un annuaire",
           "access": "gratuit",
           "group": "Discord"
@@ -524,13 +524,6 @@
           "use": "Résoudre les identifiants d’un profil",
           "access": "gratuit",
           "group": "Steam"
-        },
-        {
-          "name": "search.noc.social",
-          "url": "https://search.noc.social/",
-          "use": "Chercher des contenus publics du réseau fédéré",
-          "access": "gratuit",
-          "group": "Mastodon"
         }
       ]
     },
@@ -744,7 +737,7 @@
         },
         {
           "name": "ShipAIS",
-          "url": "https://www.shipais.uk/",
+          "url": "https://shipais.uk/",
           "use": "Visualiser les positions AIS autour du Royaume-Uni",
           "access": "gratuit"
         },

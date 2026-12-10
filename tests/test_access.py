@@ -21,6 +21,8 @@ def isolated_access(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "ACCESS_PASSWORD", "")
     monkeypatch.setattr(config, "ALLOW_NO_PASSWORD", False)
     monkeypatch.setattr(access, "COMPOSE_LOOPBACK", False)
+    monkeypatch.setattr(config, "TRUSTED_PROXY", "")
+    monkeypatch.setattr(config, "COOKIE_SECURE", False)
 
 
 @pytest.fixture()
@@ -203,7 +205,7 @@ def test_allow_no_password_starts_external_and_can_enable(monkeypatch, caplog):
     monkeypatch.setattr(server.uvicorn, "run", lambda *args, **kwargs: calls.append((args, kwargs)))
     monkeypatch.setattr(sys, "argv", ["server", "--host", "0.0.0.0"])
     server.main()
-    assert calls == [(("app.main:app",), {"host": "0.0.0.0", "port": 8765})]
+    assert calls == [(("app.main:app",), {"host": "0.0.0.0", "port": 8765, "proxy_headers": False})]
     assert "sans mot de passe" in caplog.text
     with TestClient(app, base_url="http://192.0.2.5", client=("192.0.2.10", 50000)) as client:
         assert client.get("/api/terms").status_code == 200
@@ -246,4 +248,4 @@ def test_compose_allows_local_or_password(monkeypatch, bind, password):
     monkeypatch.setattr(config, "ACCESS_PASSWORD", password)
     monkeypatch.setenv("PANDITE_BIND", bind)
     server.main()
-    assert calls == [(("app.main:app",), {"host": "0.0.0.0", "port": 8765})]
+    assert calls == [(("app.main:app",), {"host": "0.0.0.0", "port": 8765, "proxy_headers": False})]

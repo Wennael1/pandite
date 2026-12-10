@@ -1,4 +1,5 @@
-"""scripts/check_tools.py : classement des liens sur réponses simulées (aucune requête réseau)."""
+"""Contrôle du catalogue hors ligne avec le transport HTTP simulé de httpx."""
+
 import asyncio
 import json
 
@@ -6,118 +7,77 @@ import httpx
 
 from scripts import check_tools as ct
 
-PARKED_PAGE = "<html><body><h1>example-outil.net</h1><p>This domain is for sale!</p></body></html>"
 
-
-def handler(request: httpx.Request) -> httpx.Response:
-    host, path = request.url.host, request.url.path
-    if host == "ok.example":
-        return httpx.Response(200, text="<html>" + "outil " * 20_000 + "for sale" + "</html>")
-    if host == "gone.example":
-        return httpx.Response(404, text="introuvable")
-    if host == "moved.example":
-        return httpx.Response(301, headers={"Location": "https://new.example/accueil"})
-    if host == "new.example":
-        return httpx.Response(200, text="<html>nouvelle adresse</html>")
-    if host == "parked.example":
-        return httpx.Response(200, text=PARKED_PAGE)
-    if host == "lander.example" and path == "/":
-        return httpx.Response(302, headers={"Location": "/lander"})
-    if host == "lander.example":
-        return httpx.Response(200, text="<html><script>window.location='/lander'</script></html>")
-    if host == "sold.example":
-        return httpx.Response(302, headers={"Location": "https://www.hugedomains.com/domain_profile.cfm?d=sold.example"})
-    if host == "www.hugedomains.com":
-        return httpx.Response(200, text="<html>" + "x" * 200_000 + "</html>")
-    if host == "bot.example":
-        return httpx.Response(403, text="Just a moment...")
-    if host == "slow.example":
-        raise httpx.ReadTimeout("trop long", request=request)
-    if host in ("nxdomain.example", "refused.example"):
-        raise httpx.ConnectError("échec", request=request)
-    return httpx.Response(500)
-
-
-async def fake_resolves(host):
-    return host != "nxdomain.example"
-
-
-def check(urls):
-    catalog = {"categories": [{"id": "test", "title": "Test", "tools": [
-        {"name": f"outil {i}", "url": url, "use": "essai", "access": "gratuit"} for i, url in enumerate(urls)]}]}
-
-    async def go():
-        async with httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=True) as client:
-            return await ct.check_catalog(catalog, client, timeout=1, resolves=fake_resolves)
-
-    return catalog, asyncio.run(go())
-
-
-def test_states():
-    urls = ["https://ok.example/", "https://gone.example/", "https://moved.example/", "https://parked.example/",
-            "https://lander.example/", "https://sold.example/", "https://bot.example/", "https://slow.example/",
-            "https://nxdomain.example/", "https://refused.example/", "https://broken.example/"]
-    _, results = check(urls)
-    state = {url: results[url]["state"] for url in urls}
-    assert state == {
-        "https://ok.example/": ct.OK,  # « for sale » sur une longue page : pas un parking
-        "https://gone.example/": ct.DEAD,
-        "https://moved.example/": ct.OK,
-        "https://parked.example/": ct.PARKED,
-        "https://lander.example/": ct.PARKED,
-        "https://sold.example/": ct.PARKED,
-        "https://bot.example/": ct.BLOCKED,
-        "https://slow.example/": ct.TIMEOUT,
-        "https://nxdomain.example/": ct.DEAD,
-        "https://refused.example/": ct.ERROR,
-        "https://broken.example/": ct.ERROR,
+def test_states_and_request_order():
+    destinations = {
+        "/moved": "https://new.example/accueil",
+        "/same": "https://www.catalog.example/ok",
+        "/sold": "https://www.hugedomains.com/listing",
     }
-    moved = results["https://moved.example/"]
-    assert moved["redirects"] == ["https://moved.example/"]
-    assert moved["final_url"] == "https://new.example/accueil"
-    assert moved["other_domain"] is True
-    assert "redirige vers hugedomains.com" in results["https://sold.example/"]["reasons"]
-    assert "domaine introuvable (nxdomain.example)" in results["https://nxdomain.example/"]["reasons"]
-    assert all(r["seconds"] >= 0 for r in results.values())
+    requests = []
+
+    def handler(request):
+        path = request.url.path
+        requests.append((request.method, path))
+        if request.method == "HEAD":
+            return httpx.Response(405)
+        if path in destinations:
+            return httpx.Response(301, headers={"Location": destinations[path]})
+        if path == "/timeout":
+            raise httpx.ReadTimeout("délai dépassé", request=request)
+        if path == "/gone":
+            return httpx.Response(404)
+        if path == "/broken":
+            return httpx.Response(503)
+        if path == "/parked":
+            return httpx.Response(200, html="<title>Domain&nbsp;for sale</title>")
+        return httpx.Response(200, html="<title>Catalogue</title><p>Domain for sale</p>")
+
+    async def check():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            return [await ct.check_url(client, f"https://catalog.example/{path}") for path in
+                    ("ok", "same", "moved", "gone", "broken", "timeout", "parked", "sold")]
+
+    results = asyncio.run(check())
+    assert [entry["state"] for entry in results] == [
+        ct.OK, ct.OK, ct.MOVED, ct.CLIENT_ERROR, ct.SERVER_ERROR, ct.UNREACHABLE, ct.PARKED, ct.PARKED,
+    ]
+    assert results[2]["final_url"] == "https://new.example/accueil"
+    assert results[3]["http_status"] == 404
+    assert results[-1]["reason"] == "redirige vers www.hugedomains.com"
+    assert ("GET", "/listing") not in requests
+    assert requests[:2] == [("HEAD", "/ok"), ("GET", "/ok")]
+    assert requests.count(("HEAD", "/ok")) == 1
 
 
-def test_report_and_apply():
-    catalog, results = check(["https://ok.example/", "https://gone.example/", "https://parked.example/",
-                              "https://bot.example/", "https://gone.example/"])
-    tools = catalog["categories"][0]["tools"]
-    tools[0].update(status=ct.DEAD, checked_at="2026-01-01")  # ancien marquage devenu faux
-    tools[3].update(status=ct.DEAD, checked_at="2026-01-01")  # anti-robot : marquage conservé
+def test_report_json_is_read_only_and_limits_concurrency(tmp_path, monkeypatch, capsys):
+    catalog = tmp_path / "tools.json"
+    tools = [{"name": f"Outil {i}", "url": f"https://catalog{i}.example/"} for i in range(12)]
+    original = json.dumps({"categories": [{"id": "test", "tools": [*tools, tools[0]]}]})
+    catalog.write_text(original, encoding="utf-8")
+    monkeypatch.setattr(ct, "TOOLS_FILE", catalog)
+    real_client = ct.httpx.AsyncClient
+    active = peak = 0
+    gets = []
 
-    report = ct.build_report(catalog, results, "2026-12-09T10:00:00+00:00")
-    assert report["total"] == 5
-    assert report["summary"] == {ct.OK: 1, ct.DEAD: 2, ct.PARKED: 1, ct.BLOCKED: 1}
-    assert report["results"][1]["name"] == "outil 1" and report["results"][1]["category"] == "test"
+    async def handler(request):
+        nonlocal active, peak
+        assert request.headers["User-Agent"] == ct.HEADERS["User-Agent"]
+        active += 1
+        peak = max(peak, active)
+        await asyncio.sleep(0)
+        active -= 1
+        if request.method == "GET":
+            gets.append(request.url)
+        return httpx.Response(200)
 
-    assert ct.apply_marks(catalog, results, "2026-12-09") == 3
-    assert "status" not in tools[0] and "checked_at" not in tools[0]
-    assert (tools[1]["status"], tools[1]["checked_at"]) == (ct.DEAD, "2026-12-09")
-    assert (tools[4]["status"], tools[4]["checked_at"]) == (ct.DEAD, "2026-12-09")
-    assert tools[2]["status"] == ct.PARKED
-    assert tools[3]["checked_at"] == "2026-01-01"
-    assert catalog["links_checked"] == "2026-12-09"
-
-
-def test_main_writes_report_without_touching_catalog(tmp_path, monkeypatch):
-    tools_file = tmp_path / "tools.json"
-    catalog = {"categories": [{"id": "test", "title": "Test", "tools": [
-        {"name": "mort", "url": "https://gone.example/", "use": "essai", "access": "gratuit"}]}]}
-    original = json.dumps(catalog, ensure_ascii=False, indent=2) + "\n"
-    tools_file.write_text(original, encoding="utf-8")
-    real_client = httpx.AsyncClient
     monkeypatch.setattr(ct.httpx, "AsyncClient",
                         lambda **kw: real_client(transport=httpx.MockTransport(handler), **kw))
-
-    report_file = tmp_path / "out" / "rapport.json"
-    ct.main(["--tools", str(tools_file), "--report", str(report_file)])
-    assert tools_file.read_text(encoding="utf-8") == original
-    report = json.loads(report_file.read_text(encoding="utf-8"))
-    assert report["summary"] == {ct.DEAD: 1} and report["checked_at"]
-
-    ct.main(["--tools", str(tools_file), "--report", str(report_file), "--apply"])
-    marked = json.loads(tools_file.read_text(encoding="utf-8"))["categories"][0]["tools"][0]
-    assert marked["status"] == ct.DEAD and marked["checked_at"]
+    ct.main(["--json"])
+    report = json.loads(capsys.readouterr().out)
+    assert report["summary"] == {ct.OK: 13}
+    assert report["results"][0]["category"] == "test"
+    assert peak == 8
+    assert len(gets) == 12
+    assert catalog.read_text(encoding="utf-8") == original
+    assert list(tmp_path.iterdir()) == [catalog]

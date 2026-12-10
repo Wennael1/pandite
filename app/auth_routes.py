@@ -5,7 +5,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from app.core import access, auth
+from app.core import access, auth, config
 
 router = APIRouter()
 STATIC = Path(__file__).parent / "static"
@@ -32,13 +32,18 @@ def _call(operation, *args, **kwargs):
         raise HTTPException(exc.status, str(exc), headers=headers) from exc
 
 
+def secure_cookie(request: Request) -> bool:
+    """Secure en HTTPS direct, via X-Forwarded-Proto d'un proxy déclaré, ou forcé par PANDITE_COOKIE_SECURE=1."""
+    return config.COOKIE_SECURE or request.url.scheme == "https"
+
+
 def _set_cookie(request: Request, response: Response, token: str, lifetime: int) -> None:
     response.set_cookie(auth.COOKIE, token, max_age=lifetime, httponly=True,
-                        secure=request.url.scheme == "https", samesite="strict")
+                        secure=secure_cookie(request), samesite="strict")
 
 
 def _clear_cookie(request: Request, response: Response) -> None:
-    response.delete_cookie(auth.COOKIE, httponly=True, secure=request.url.scheme == "https", samesite="strict")
+    response.delete_cookie(auth.COOKIE, httponly=True, secure=secure_cookie(request), samesite="strict")
 
 
 @router.get("/connexion", include_in_schema=False)

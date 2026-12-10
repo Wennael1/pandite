@@ -14,7 +14,7 @@ EXCLUDED = {
 }
 SOCIAL_GROUPS = {
     "X", "Facebook", "Instagram", "Reddit", "YouTube", "Telegram",
-    "Discord", "Twitch", "Steam", "Mastodon", "Multi",
+    "Discord", "Twitch", "Steam", "Multi",
 }
 
 
@@ -50,6 +50,6 @@ def test_tools_available_without_terms(monkeypatch):
             ), tool["url"]
             assert 0 < len(tool["use"].split()) <= 8
             assert tool["access"] in {"gratuit", "freemium", "compte", "clé"}
-            # marquage de scripts/check_tools.py --apply
+            # Compatibilité avec un marquage de catalogue existant.
             assert tool.get("status") in (None, "mort", "parqué")
             assert ("status" in tool) == ("checked_at" in tool)

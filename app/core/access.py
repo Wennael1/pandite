@@ -28,22 +28,27 @@ def listener_ip(host: str):
 
 
 def require_password(host: str, *, compose: bool = False) -> None:
-    local = host == "127.0.0.1" if compose else is_loopback(host)
+    local = (host == "127.0.0.1" if compose else is_loopback(host)) and not config.TRUSTED_PROXY
     if local or auth.initialize():
         return
+    where = f"derrière un reverse-proxy ({host})" if config.TRUSTED_PROXY else f"hors loopback ({host})"
     if config.ALLOW_NO_PASSWORD:
         logging.getLogger(__name__).warning(
-            "Pandite écoute hors loopback sans mot de passe (%s), via PANDITE_ALLOW_NO_PASSWORD=1.", host,
+            "Pandite écoute %s sans mot de passe, via PANDITE_ALLOW_NO_PASSWORD=1.", where,
         )
         return
-    raise RuntimeError(f"PANDITE_PASSWORD est obligatoire pour écouter hors loopback ({host}) "
+    raise RuntimeError(f"PANDITE_PASSWORD est obligatoire pour écouter {where} "
                        "tant qu'aucun mot de passe n'est enregistré.")
 
 
 def requires_setup(server: tuple[str, int] | None) -> bool:
     """Garde aussi les démarrages ASGI qui ne passent pas par les lanceurs."""
+    if config.ALLOW_NO_PASSWORD:
+        return False
+    if config.TRUSTED_PROXY:
+        return True
     return bool(server and listener_ip(server[0]) is not None and not is_loopback(server[0])
-                and not COMPOSE_LOOPBACK and not config.ALLOW_NO_PASSWORD)
+                and not COMPOSE_LOOPBACK)
 
 
 def check_uvicorn_cli() -> None:

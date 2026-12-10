@@ -1,0 +1,5 @@
+# Pour un certificat public, utilisez votre domaine et retirez « tls internal ».
+{$PANDITE_HTTPS_HOST:pandite.home.arpa} {
+	tls internal
+	reverse_proxy pandite:8765
+}

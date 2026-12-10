@@ -4,7 +4,7 @@ import os
 
 import uvicorn
 
-from app.core import access
+from app.core import access, config
 
 
 def main() -> None:
@@ -19,7 +19,10 @@ def main() -> None:
     except RuntimeError as exc:
         parser.exit(1, f"{exc}\n")
     access.COMPOSE_LOOPBACK = args.compose and host == "127.0.0.1"
-    uvicorn.run("app.main:app", host=args.host, port=args.port)
+    # X-Forwarded-For / -Proto lus seulement s'ils viennent d'un proxy déclaré (docs/HTTPS.md).
+    proxy = ({"forwarded_allow_ips": config.TRUSTED_PROXY} if config.TRUSTED_PROXY
+             else {"proxy_headers": False})
+    uvicorn.run("app.main:app", host=args.host, port=args.port, **proxy)
 
 
 if __name__ == "__main__":

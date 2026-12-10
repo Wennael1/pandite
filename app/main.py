@@ -20,6 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from app.auth_routes import router as auth_router
+from app.auth_routes import secure_cookie
 from app.dork_routes import router as dork_router
 from app.evidence_routes import router as evidence_router
 from app.persona_routes import router as persona_router
@@ -131,7 +132,8 @@ async def session_cookie(request: Request, call_next):
             set_current(request.state.session)
             response = await call_next(request)
             if is_new and not (request.method == "DELETE" and path == "/api/me"):
-                response.set_cookie(COOKIE, sid, max_age=365 * 86400, httponly=True, samesite="lax")
+                response.set_cookie(COOKIE, sid, max_age=365 * 86400, httponly=True, samesite="lax",
+                                    secure=secure_cookie(request))
         response.headers.setdefault("Cache-Control", "no-store")
     for name, value in SECURITY_HEADERS.items():
         response.headers.setdefault(name, value)
@@ -442,7 +444,7 @@ async def erase_me(request: Request):
     await store.session_delete(session.sid)
     session.erase()
     response = Response(status_code=204)
-    response.delete_cookie(COOKIE)
+    response.delete_cookie(COOKIE, httponly=True, samesite="lax", secure=secure_cookie(request))
     return response
 
 
