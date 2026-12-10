@@ -2,11 +2,13 @@
 
 Le serveur MCP `pandite` utilise le SDK Python officiel et communique avec Claude en stdio. Il transmet ses requêtes à une instance PANDITE déjà démarrée. Les recherches passent par l’API habituelle et alimentent son historique et son journal d’audit.
 
-**Usage légal** limité à soi-même, à une personne consentante ou à un CTF. **RGPD**. Les valeurs transmises par l’assistant et les résultats qu’il lit sont envoyés à son fournisseur, même lorsque PANDITE tourne en local. Vérifiez que vous êtes autorisé à les lui communiquer.
+**Usage légal** limité à soi-même, à une personne consentante ou à un CTF.
+
+**Données personnelles (RGPD).** Les valeurs transmises par l’assistant et les résultats qu’il lit sont envoyés à son fournisseur, même lorsque PANDITE tourne en local. Vérifiez que vous êtes autorisé à les lui communiquer.
 
 ## Installation et variables
 
-Depuis la racine du dépôt, installez les dépendances dans un environnement Python dédié, par exemple hors du dépôt. [Démarrage de PANDITE](../README.md#installation) · [SDK Python officiel](https://github.com/modelcontextprotocol/python-sdk/tree/v1.26.0).
+Placez-vous à la racine du dépôt PANDITE, puis créez un environnement Python dédié au serveur MCP (son dossier peut être n’importe où, ici `~/.venvs/pandite-mcp`) et installez-y les dépendances. [Démarrage de PANDITE](../README.md#installation) · [SDK Python officiel](https://github.com/modelcontextprotocol/python-sdk/tree/v1.26.0).
 
 ```sh
 python3 -m venv ~/.venvs/pandite-mcp
@@ -35,9 +37,22 @@ claude mcp add --scope local \
   --transport stdio pandite -- /chemin/vers/pandite-mcp/bin/python -m app.mcp_server
 ```
 
+## Codex
+
+Codex (connecté avec votre compte ChatGPT) accepte aussi les serveurs MCP en stdio. Même principe que pour Claude Code : chemin absolu de l’interpréteur, et `PYTHONPATH` vers le dépôt si vous lancez Codex depuis un autre dossier. Vérifiez ensuite avec `codex mcp list`.
+
+```sh
+codex mcp add pandite \
+  --env PYTHONPATH=/chemin/vers/pandite \
+  --env PANDITE_URL=http://127.0.0.1:8765 \
+  --env PANDITE_PASSWORD='<mot-de-passe>' \
+  --env PANDITE_MCP_ACCEPT_TERMS=1 \
+  -- /chemin/vers/pandite-mcp/bin/python -m app.mcp_server
+```
+
 ## Claude Desktop
 
-Dans les réglages développeur de Claude Desktop, ouvrez `claude_desktop_config.json` et ajoutez l’entrée suivante. Remplacez les chemins et retirez `PANDITE_PASSWORD` si l’instance est sans protection par mot de passe. `PYTHONPATH` permet à Claude Desktop de retrouver le dépôt depuis son propre répertoire de travail. Sous Windows, doublez les barres obliques inverses dans le JSON. Quittez complètement puis relancez Claude Desktop. [Documentation de configuration](https://py.sdk.modelcontextprotocol.io/get-started/real-host/).
+Dans Claude Desktop, menu Réglages > Développeur > Modifier la configuration : cela ouvre `claude_desktop_config.json` (sous macOS dans `~/Library/Application Support/Claude/`, sous Windows dans `%APPDATA%\Claude\`), et ajoutez l’entrée suivante. Remplacez les chemins et retirez `PANDITE_PASSWORD` si l’instance est sans protection par mot de passe. `PYTHONPATH` permet à Claude Desktop de retrouver le dépôt depuis son propre répertoire de travail. Sous Windows, doublez les barres obliques inverses dans le JSON. Quittez complètement puis relancez Claude Desktop. [Documentation de configuration](https://py.sdk.modelcontextprotocol.io/get-started/real-host/).
 
 ```json
 {
@@ -64,4 +79,4 @@ Dans les réglages développeur de Claude Desktop, ouvrez `claude_desktop_config
 - `list_history` liste jusqu’à 20 recherches de la session sur l’instance PANDITE.
 - `build_dorks` construit une requête sans l’exécuter. Le paramètre facultatif `modèle` est l’indice à partir de zéro des modèles du type choisi dans l’écran Dorks.
 
-Les réponses sont bornées à 12 000 octets de texte JSON. Dans les réponses contenant des listes, `tronqué` signale que des entrées ont été omises. Le dossier du rapport reste géré dans le navigateur.
+Les réponses sont bornées à 12 000 octets de texte JSON. Dans les réponses contenant des listes, `tronqué` signale que des entrées ont été omises. Le dossier du rapport (écran Rapport) n’est pas modifiable depuis MCP : il reste géré dans le navigateur.
