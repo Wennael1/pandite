@@ -27,7 +27,7 @@ function decodeExportUrl(text) {
   return text;
 }
 
-function redactExport(payload) {
+function redactExport(payload, { redactKeys = true } = {}) {
   const names = new Set([payload.meta?.analyst, payload.meta?.client].filter(Boolean));
   const phones = new Set();
   const images = new Set();
@@ -93,7 +93,7 @@ function redactExport(payload) {
       return Object.fromEntries(Object.entries(value).filter(([k]) => !imageField(k)).map(([k, v]) => {
         if (value.type === "image" && ["value", "raw"].includes(k)) return [k, "[Image masquée]"];
         if (value.type === "phone" && ["value", "raw"].includes(k) && v) return [k, maskPhone(v)];
-        return [redactText(k), redact(v, k)];
+        return [redactKeys ? redactText(k) : k, redact(v, k)];
       }));
     }
     if (value != null && EXPORT_PHONE_FIELD.test(key) && /\d/.test(value)) return maskPhone(value);

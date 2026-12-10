@@ -27,6 +27,7 @@ function defaultTab(c) {
 function render() {
   $("#r-tools").href = state.query?.type ? toolsHref(state.query.type, state.query.value) : "/outils";
   state.shown = dedupResults(state.results);
+  if (typeof renderInvestigationAI === "function") renderInvestigationAI();
   let reportUpdated = false;
   for (const r of state.shown) {
     const item = report.items.get(reportKey(r));

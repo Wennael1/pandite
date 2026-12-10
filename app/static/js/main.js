@@ -23,6 +23,47 @@ document.addEventListener("paste", (e) => {
   if (f) { e.preventDefault(); toImage(); pickImage(f); }
 });
 $("#q").addEventListener("input", refreshDetected);
+
+let aiInvestigationQuery = null;
+function renderInvestigationAI() {
+  $("#investigation-ai").hidden = !state.done || state.cancelled || state.interrupted || !state.shown.length;
+  if (state.query !== aiInvestigationQuery) {
+    $("#ai-investigation-result").hidden = true;
+    $("#ai-investigation-status").textContent = "";
+    aiInvestigationQuery = state.query;
+  }
+}
+
+$("#ai-investigate").addEventListener("click", async () => {
+  if (!state.done || $("#investigation-ai").hidden) return;
+  const query = state.query;
+  const priority = ["confirmed", "probable", "possible", "info", "rejected", "links", "notfound", "unknown", "action"];
+  const entries = state.shown.map((result) => {
+    const category = bucket(result);
+    return { result, level: STATUS_TEXT[category], rank: priority.indexOf(category), query };
+  }).sort((a, b) => a.rank - b.rank);
+  const status = $("#ai-investigation-status");
+  const proposal = await panditeAI.run($("#ai-investigate"), status, "enquete", entries);
+  if (!proposal || state.query !== query) return;
+  $("#ai-investigation-summary").textContent = proposal.synthese;
+  $("#ai-investigation-pivots").replaceChildren(...proposal.pivots.map((pivot) => {
+    const item = el("div", "pivot-chip guess");
+    const button = el("button", "btn small", `Préremplir · ${pivot.valeur}`);
+    button.type = "button";
+    button.addEventListener("click", () => {
+      $("#q").value = pivot.valeur;
+      selectType(pivot.type);
+    });
+    item.append(button, el("span", null, pivot.raison));
+    return item;
+  }));
+  const dorks = $("#ai-investigation-dorks");
+  dorks.querySelector("ul").replaceChildren(...proposal.dorks.map((dork) => el("li", null, dork)));
+  dorks.hidden = !proposal.dorks.length;
+  $("#ai-investigation-result").hidden = false;
+  status.textContent = "Suggestion générée par IA, à vérifier.";
+});
+
 const typeSelect = $("#input-type");
 const knownType = (type) => [...typeSelect.options].some((option) => option.value === type);
 const detected = $("#detected");

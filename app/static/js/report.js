@@ -167,7 +167,14 @@ function loadReportMeta() {
   const auto = draftSummary(reportEntries(), reportTargets());
   $("#rm-summary").value = meta.summary && meta.summary !== meta.summaryAuto ? meta.summary : auto;
   $("#rm-summary").dataset.auto = meta.summary && meta.summary !== meta.summaryAuto ? (meta.summaryAuto || "") : auto;
+  if (meta.summaryAi) $("#rm-summary").dataset.ai = "true";
+  if (meta.analysisAi) $("#rm-analysis").dataset.ai = "true";
+  markReportAI();
   fillFraming();
+}
+
+function markReportAI() {
+  $("#ai-report-origin").hidden = !["#rm-summary", "#rm-analysis"].some((id) => $(id).dataset.ai && $(id).value.trim());
 }
 // brouillon de synthèse recalculé quand le dossier change, sauf si l'analyste a réécrit la synthèse
 function refreshSummaryDraft() {
@@ -186,7 +193,9 @@ function reportModel({ persist = true, redacted = $("#report-redacted").checked 
   if (persist) {
     try {
       localStorage.setItem("pandite-report-meta",
-        JSON.stringify({ ...meta, summaryAuto: ($("#rm-summary").dataset?.auto || "").trim() }));
+        JSON.stringify({ ...meta, summaryAuto: ($("#rm-summary").dataset?.auto || "").trim(),
+          summaryAi: Boolean($("#rm-summary").dataset.ai && meta.summary),
+          analysisAi: Boolean($("#rm-analysis").dataset.ai && meta.analysis) }));
     } catch {}
   }
   meta.notes = $("#rm-notes").value.trim();

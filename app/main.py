@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 from starlette.datastructures import UploadFile
 from starlette.formparsers import FormParser, MultiPartException, MultiPartParser
 
+from app.ai_routes import router as ai_router
 from app.auth_routes import router as auth_router
 from app.auth_routes import secure_cookie
 from app.dork_routes import router as dork_router
@@ -170,6 +171,7 @@ def require_terms(request: Request) -> None:
 app.include_router(persona_router, dependencies=[Depends(require_terms)])
 app.include_router(dork_router, dependencies=[Depends(require_terms)])
 app.include_router(evidence_router, dependencies=[Depends(require_terms)])
+app.include_router(ai_router, dependencies=[Depends(require_terms)])
 
 
 def _prepare(req: SearchRequest):

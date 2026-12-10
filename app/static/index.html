@@ -10,7 +10,7 @@
   <link rel="preload" href="/static/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/static/fonts/JetBrainsMonoVariable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/static/theme.css">
-  <link rel="stylesheet" href="/static/style.css?v=23">
+  <link rel="stylesheet" href="/static/style.css?v=24">
   <link rel="stylesheet" href="/static/enquete.css?v=4">
   <script defer src="/static/theme.js?v=2"></script>
   <script defer src="/static/shell.js?v=2"></script>
@@ -18,12 +18,13 @@
   <script defer src="/static/image.js?v=22"></script>
   <script defer src="/static/js/core.js?v=25"></script>
   <script defer src="/static/js/search.js?v=27"></script>
-  <script defer src="/static/js/render.js?v=27"></script>
+  <script defer src="/static/js/render.js?v=28"></script>
   <script defer src="/static/js/graph.js?v=22"></script>
-  <script defer src="/static/js/redaction.js?v=1"></script>
-  <script defer src="/static/js/report.js?v=26"></script>
+  <script defer src="/static/js/redaction.js?v=2"></script>
+  <script defer src="/static/js/ai.js?v=1"></script>
+  <script defer src="/static/js/report.js?v=27"></script>
   <script defer src="/static/js/evidence.js?v=3"></script>
-  <script defer src="/static/js/main.js?v=26"></script>
+  <script defer src="/static/js/main.js?v=27"></script>
 </head>
 <body class="with-shell investigation" data-google="" data-terms-accepted="false">
   <main id="contenu" tabindex="-1">
@@ -153,6 +154,19 @@
           <p class="muted" id="no-pivots">Aucun pivot pour l’instant.</p>
           <div class="pivots" id="pivots" hidden></div>
           <div class="pivots" id="proposed-pivots" hidden></div>
+          <div class="ai-section" id="investigation-ai" hidden>
+            <button type="button" class="btn small" id="ai-investigate">Analyser avec l’IA</button>
+            <p id="ai-investigation-status" role="status"></p>
+            <div id="ai-investigation-result" hidden>
+              <h3>Suggestion générée par IA, à vérifier</h3>
+              <p class="ai-text" id="ai-investigation-summary"></p>
+              <div class="ai-pivots" id="ai-investigation-pivots"></div>
+              <div id="ai-investigation-dorks" hidden>
+                <h4>Dorks proposés</h4>
+                <ul class="ai-dorks"></ul>
+              </div>
+            </div>
+          </div>
         </section>
 
         <section class="panel graph-panel" id="graph-panel">

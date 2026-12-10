@@ -2,6 +2,7 @@
 
 Un cookie `pandite_sid` aléatoire désigne un dossier data/sessions/<sid>/ qui contient :
 - keys.json : clés d'API du visiteur ;
+- ai.json : configuration et clé de l'assistant IA, chiffrées ensemble ;
 - wikimedia_contact : contact Wikimedia du visiteur ;
 - google.json : compte Google connecté (email, nom) ;
 - terms.json : version et date d'acceptation des conditions d'utilisation ;
@@ -148,6 +149,19 @@ class Session:
             return _read_secret(self.dir / "wikimedia_contact").decode("utf-8")
         except FileNotFoundError:
             return None
+
+    def ai_configuration(self) -> dict | None:
+        try:
+            return json.loads(_read_secret(self.dir / "ai.json"))
+        except FileNotFoundError:
+            return None
+
+    def set_ai_configuration(self, value: dict | None) -> None:
+        path = self.dir / "ai.json"
+        if value is None:
+            path.unlink(missing_ok=True)
+        else:
+            _write_secret(path, json.dumps(value).encode("utf-8"))
 
     def set_wikimedia_contact(self, value: str | None) -> None:
         path = self.dir / "wikimedia_contact"

@@ -6,6 +6,7 @@
 - reviews : relecture de l'analyste par résultat (validé / faux positif, motif, note), clé stable du résultat ;
 - captures : preuves capturées à la demande (PNG + HTML, SHA-256, heure UTC), par session ;
 - dossier : notes du dossier et fiche de cadrage (objectif, base légale, consentement, destinataire, fin) ;
+- ai_audit : métadonnées des envois IA, par session, avec la durée de conservation de l'historique ;
 - history : requêtes passées (cible, type, durée, résumé), avec le journal d'audit de la collecte
   (audit.py) et un relevé minimal des observations (clé stable, existe, niveau, URL, empreinte des données)
   qui sert à comparer deux recherches ; chaque visiteur ne voit que les siennes (rattachées à sa session).
@@ -69,6 +70,9 @@ CREATE TABLE IF NOT EXISTS captures (
     id INTEGER PRIMARY KEY AUTOINCREMENT, sid TEXT NOT NULL, result_key TEXT NOT NULL DEFAULT '',
     meta_json TEXT NOT NULL, png BLOB NOT NULL, html BLOB NOT NULL, created REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS captures_sid ON captures (sid);
+CREATE TABLE IF NOT EXISTS ai_audit (
+    id INTEGER PRIMARY KEY, sid TEXT NOT NULL, created REAL NOT NULL, meta_json TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS ai_audit_sid ON ai_audit (sid, id);
 """
 
 
@@ -116,6 +120,7 @@ def purge(now: float | None = None) -> None:
     with _connect() as con:
         con.execute("DELETE FROM site_health_samples WHERE collected < ?", (now - SITE_HEALTH_DAYS * 86400,))
         con.execute("DELETE FROM history WHERE started_at < ?", (now - HISTORY_DAYS * 86400,))
+        con.execute("DELETE FROM ai_audit WHERE created < ?", (now - HISTORY_DAYS * 86400,))
         # La date de fin est incluse, jusqu'à la fin de la journée UTC.
         con.execute("DELETE FROM personas WHERE unixepoch(end_date) + 86400 < ?", (now - HISTORY_DAYS * 86400,))
         con.execute("DELETE FROM reviews WHERE updated_at < ?", (now - HISTORY_DAYS * 86400,))
@@ -298,6 +303,28 @@ def _history_delete(sid: str, id_: int) -> bool:
 async def history_delete(sid: str, id_: int) -> bool:
     """Supprime une recherche de CE visiteur (et son journal) ; False si elle n'est pas à lui."""
     return await _write(_history_delete, sid, id_)
+
+
+# --- journal des envois IA ---
+def _ai_audit_add(sid: str, entry: dict) -> None:
+    with _connect() as con:
+        con.execute("INSERT INTO ai_audit (sid, created, meta_json) VALUES (?, ?, ?)",
+                    (sid, time.time(), json.dumps(entry)))
+
+
+async def ai_audit_add(sid: str, entry: dict) -> None:
+    await _write(_ai_audit_add, sid, entry)
+
+
+def _ai_audit_list(sid: str) -> list[dict]:
+    with _connect() as con:
+        rows = con.execute("SELECT meta_json FROM ai_audit WHERE sid=? AND created>=? ORDER BY id DESC LIMIT 100",
+                           (sid, time.time() - HISTORY_DAYS * 86400)).fetchall()
+    return [json.loads(row[0]) for row in rows]
+
+
+async def ai_audit_list(sid: str) -> list[dict]:
+    return await run(_ai_audit_list, sid)
 
 
 # --- relecture et dossier (preuve) ---
@@ -521,6 +548,7 @@ async def persona_delete(sid: str, id_: int) -> bool:
 def _session_delete(sid: str) -> None:
     with _connect() as con:
         con.execute("DELETE FROM history WHERE sid=?", (sid,))
+        con.execute("DELETE FROM ai_audit WHERE sid=?", (sid,))
         con.execute("DELETE FROM personas WHERE sid=?", (sid,))
         con.execute("DELETE FROM cache WHERE sid=?", (sid,))
         con.execute("DELETE FROM reviews WHERE sid=?", (sid,))

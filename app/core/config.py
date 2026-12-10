@@ -28,7 +28,7 @@ if TRUSTED_PROXY:
 COOKIE_SECURE = os.environ.get("PANDITE_COOKIE_SECURE") == "1"
 
 # version des conditions d'utilisation : la changer redemande l'accord de chaque visiteur
-TERMS_VERSION = "2026-12-09"
+TERMS_VERSION = "2026-12-10"
 
 # GHunt tourne dans son propre environnement Python 3.12 (dépendances incompatibles avec le nôtre)
 _default_ghunt = ROOT / ".venv-ghunt" / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")

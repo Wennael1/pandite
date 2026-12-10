@@ -7,7 +7,7 @@
   <title>Mes comptes · PANDITE</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='14' cy='14' r='9' fill='none' stroke='%23e0890c' stroke-width='3'/%3E%3Cpath d='M21 21l7 7' stroke='%23e0890c' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/static/theme.css">
-  <link rel="stylesheet" href="/static/style.css?v=22">
+  <link rel="stylesheet" href="/static/style.css?v=24">
   <link rel="stylesheet" href="/static/comptes.css?v=10">
   <script src="/static/theme.js?v=2"></script>
 </head>
@@ -101,6 +101,49 @@
       <div id="key-list"></div>
     </section>
 
+    <section class="acc-card" id="assistant-ia">
+      <div class="acc-head"><h2>Assistant IA</h2></div>
+      <p class="warn">Les données que vous confirmez sont envoyées au fournisseur choisi. Préférez une clé d’API
+        payante dont les conditions excluent l’entraînement sur vos données, un fournisseur européen ou un modèle
+        local. Certaines offres gratuites peuvent réutiliser les données.</p>
+      <form class="security-form" id="ai-config" method="post">
+        <label>Fournisseur
+          <select class="field" id="ai-provider">
+            <option value="anthropic">Anthropic</option>
+            <option value="openai">OpenAI</option>
+            <option value="mistral">Mistral</option>
+            <option value="compatible">Compatible OpenAI</option>
+          </select>
+        </label>
+        <label id="ai-base-field" hidden>URL de base
+          <input class="field" id="ai-base" type="url" maxlength="500" placeholder="http://127.0.0.1:11434/v1"
+                 autocomplete="off" spellcheck="false" aria-describedby="ai-local-help">
+          <span class="muted" id="ai-local-help">HTTP(S) uniquement. Le serveur PANDITE peut joindre un service local
+            ou sur le LAN. Pour Ollama sur la même machine, utilisez http://127.0.0.1:11434/v1.</span>
+        </label>
+        <label>Modèle
+          <input class="field" id="ai-model" type="text" maxlength="150" autocomplete="off" spellcheck="false"
+                 placeholder="Saisissez le nom du modèle" required>
+        </label>
+        <label>Clé API
+          <input class="field" id="ai-key" type="password" maxlength="2000" autocomplete="new-password" spellcheck="false">
+        </label>
+        <div class="ai-pivots">
+          <button class="btn primary" type="submit" id="ai-save" disabled>Enregistrer</button>
+          <button class="btn" type="button" id="ai-delete" disabled>Supprimer</button>
+          <button class="btn" type="button" id="ai-test" disabled>Tester</button>
+        </div>
+      </form>
+      <p id="ai-account-status" role="status"></p>
+      <details id="ai-journal" class="ai-journal">
+        <summary>Journal des envois IA</summary>
+        <p class="muted">Les 100 derniers envois encore conservés. L’empreinte porte sur l’instruction système et le
+          message utilisateur, séparés par deux sauts de ligne.</p>
+        <p id="ai-journal-status" role="status"></p>
+        <ul id="ai-journal-entries"></ul>
+      </details>
+    </section>
+
     <section class="acc-card" id="securite">
       <div class="acc-head"><h2>Sécurité</h2></div>
       <p id="security-create" hidden><a href="/connexion">Créer un mot de passe et activer la protection</a></p>
@@ -154,6 +197,8 @@
   </template>
 
   <script src="/static/comptes.js?v=7"></script>
+  <script src="/static/js/terms.js?v=2"></script>
+  <script src="/static/js/ai.js?v=1"></script>
   <script type="module" src="/static/securite.js"></script>
   <script src="/static/legal.js?v=3"></script>
 </body>

@@ -22,6 +22,7 @@ function renderReportRows(focus = null) {
   for (const id of ["#report-md", "#report-pdf", "#report-bundle", "#report-json", "#report-json-redacted",
     "#report-csv", "#report-obsidian"]) $(id).disabled = !entries.length;
   $("#report-clear").disabled = !entries.length;
+  $("#ai-report").disabled = !entries.length;
   if (!entries.length) {
     const li = el("li", "report-empty");
     li.append(el("p", null, "Le dossier est vide."));
@@ -196,7 +197,14 @@ function persistSoon() {
   persistTimer = setTimeout(() => { persistTimer = null; reportModel({ persist: true }); }, 800);
 }
 for (const id of [...Object.values(REPORT_META_FIELDS), "#rm-summary", "#rm-notes", ...Object.values(FRAMING_FIELDS)]) {
-  $(id).addEventListener("input", () => { persistSoon(); schedulePreview(); });
+  $(id).addEventListener("input", (event) => {
+    if (event.target.dataset.ai && !event.target.value.trim()) {
+      delete event.target.dataset.ai;
+      markReportAI();
+    }
+    persistSoon();
+    schedulePreview();
+  });
 }
 $("#fr-end").addEventListener("change", showFramingExpiry);
 $("#report-redacted").addEventListener("change", schedulePreview);
@@ -210,6 +218,29 @@ window.addEventListener("pagehide", () => {
 $("#summary-reset").addEventListener("click", () => {
   $("#rm-summary").value = draftSummary(reportEntries(), reportTargets());
   $("#rm-summary").dataset.auto = $("#rm-summary").value;
+  delete $("#rm-summary").dataset.ai;
+  markReportAI();
+  persistSoon();
+  schedulePreview();
+});
+
+$("#ai-report").addEventListener("click", async () => {
+  const entries = reportEntries().map((entry) => ({
+    ...entry, level: entryLevel(entry), evidence: entryEvidence(entry),
+  }));
+  if (!entries.length) return;
+  const status = $("#ai-report-status");
+  const suggestion = await panditeAI.run($("#ai-report"), status, "rapport", entries, {
+    analyst: $("#rm-analyst").value.trim(), client: $("#rm-client").value.trim(),
+  });
+  if (!suggestion) return;
+  const summary = $("#rm-summary"), analysis = $("#rm-analysis");
+  if ((summary.value.trim() || analysis.value.trim()) &&
+      !confirm("Remplacer la synthèse et l’analyse actuelles par le brouillon généré par IA ?")) return;
+  summary.value = suggestion.synthese;
+  analysis.value = suggestion.analyse;
+  summary.dataset.ai = analysis.dataset.ai = "true";
+  markReportAI();
   persistSoon();
   schedulePreview();
 });

@@ -213,6 +213,16 @@ dialog p { line-height: 1.6; margin: 0 0 12px; }
 .dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 .dialog-head h2 { margin: 0; font-size: 18px; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+.ai-preview { max-height: 36vh; overflow: auto; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.ai-preview h3 { font-size: 13px; margin: 0 0 6px; }
+.ai-preview pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 0 14px; }
+.ai-preview pre:last-child { margin-bottom: 0; }
+.ai-section { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 12px; }
+.ai-pivots { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; }
+.ai-text, .ai-dorks { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ai-journal { overflow-wrap: anywhere; }
+.ai-journal li { margin-bottom: 8px; }
+[id^="ai-"][role="status"]:empty { margin: 0; }
 .report-note { margin: 16px 0 0; font-size: 13px; }
 .terms-check { display: flex; gap: 8px; align-items: flex-start; margin: 16px 0 0; font-size: 14px; cursor: pointer; }
 .terms-check input { margin-top: 4px; }
