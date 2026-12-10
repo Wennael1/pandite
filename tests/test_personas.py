@@ -40,6 +40,29 @@ def test_personas_terms_and_navigation(browsers):
         assert owner.request(method, f"/api/personas{path}", json=body).status_code == 403
 
 
+def test_persona_site_catalog_and_search_controls(browsers):
+    owner, _ = browsers
+    home = owner.get("/").text
+    search_bar = home.split('<div class="search-box">', 1)[1].split('<div class="search-opts">', 1)[0]
+    controls = ('id="input-type"', 'id="detected"', 'id="q"', 'id="mode"', 'id="go"')
+    positions = [search_bar.index(control) for control in controls]
+    assert positions == sorted(positions)
+    for value in ("email", "username", "phone", "domain", "ip", "name", "company", "image"):
+        assert f'<option value="{value}">' in search_bar
+    for value in ("simple", "advanced"):
+        assert f'type="radio" name="mode" value="{value}"' in search_bar
+
+    page = owner.get("/personas").text
+    assert 'id="persona-sites-template"' in page and "Créer les comptes du persona" in page
+    catalog = owner.get("/static/persona_sites.json").json()
+    assert [group["group"] for group in catalog] == [
+        "Messagerie", "Réseaux", "Messageries instantanées", "Autres utiles en OSINT",
+    ]
+    sites = [site for group in catalog for site in group["sites"]]
+    assert len({site["name"] for site in sites}) == len(sites) == 21
+    assert all(site["url"].startswith("https://") and site["requirements"] and site["opsec"] for site in sites)
+
+
 @pytest.mark.parametrize("country", sorted(persona_gen.COUNTRIES))
 def test_generated_identity_is_coherent(country):
     c = persona_gen.COUNTRIES[country]
@@ -95,12 +118,22 @@ def test_crud_multi_investigations_and_journal(browsers):
     yesterday = (datetime.now(timezone.utc).date() - timedelta(days=1)).isoformat()
     update = {**persona_body(), "profile": persona["profile"], "email_created": "persona@example.invalid",
               "investigations": ["ENQ-A", "ENQ-B"], "checklist": {"vm": True, "mailbox": True},
-              "accounts": [{"platform": "Exemple", "handle": "persona_ex", "created": "2026-01-02", "state": "actif"}],
+              "accounts": [
+                  {"platform": "Exemple", "handle": "persona_ex", "created": "2026-01-02", "state": "actif"},
+                  {"platform": "Exemple 2", "url": "https://example.invalid/inscription", "state": "à créer"},
+              ],
               "notes": "Notes fictives", "review_date": yesterday, "status": "en pause"}
     assert owner.put(url, json={**update, "checklist": {"inconnu": True}}).status_code == 422
+    invalid_account = {"platform": "Exemple", "url": "javascript:alert(1)"}
+    assert owner.put(url, json={**update, "accounts": [invalid_account]}).status_code == 422
     updated = owner.put(url, json=update).json()
     assert updated["investigations"] == ["ENQ-A", "ENQ-B"] and updated["review_due"] is True
     assert updated["accounts"][0]["state"] == "actif" and updated["checklist"] == {"vm": True, "mailbox": True}
+    assert updated["accounts"][0]["url"] == ""
+    assert owner.get(url).json()["accounts"][1] == {
+        "platform": "Exemple 2", "url": "https://example.invalid/inscription",
+        "state": "à créer", "handle": "", "created": None,
+    }
     assert updated["email_created"] == "persona@example.invalid" and updated["status"] == "en pause"
     assert owner.post(f"{url}/journal", json={"action": "Contrôle d’exposition : le pseudo"}).status_code == 201
     journal = owner.get(url).json()["journal"]

@@ -30,7 +30,12 @@ form.persona-grid { grid-template-columns: minmax(0, 1fr) auto; }
 .persona-block { margin-top: var(--space-5); }
 .persona-block > summary { cursor: pointer; font-weight: 600; }
 .persona-accounts { display: grid; gap: var(--space-2); margin-bottom: var(--space-2); }
-.persona-account { display: grid; grid-template-columns: 1fr 1fr 10rem 8rem auto; gap: var(--space-2); }
+.persona-account {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, 1.5fr) minmax(0, 9.5rem) minmax(0, 7rem) auto;
+  gap: var(--space-2);
+}
+.persona-account .field { min-width: 0; width: 100%; }
 .persona-wizard { display: grid; gap: var(--space-2); padding-left: var(--space-5); }
 .persona-wizard p { margin: 2px 0 0 1.6rem; font-size: 13px; }
 .persona-block progress { width: 100%; accent-color: var(--accent); }
@@ -41,7 +46,49 @@ form.persona-grid { grid-template-columns: minmax(0, 1fr) auto; }
 @media (max-width: 640px) {
   .persona-field, .persona-grid, .persona-grid .persona-field { grid-template-columns: minmax(0, 1fr); }
   .persona-field > span { padding-top: 0; }
-  .persona-account { grid-template-columns: 1fr 1fr; }
 }
 .persona-block textarea.field { width: 100%; resize: vertical; }
 .persona-field textarea.field { min-height: 4.6em; }
+
+.persona-sites > p { margin: 0 0 var(--space-2); }
+.persona-sites-status:empty { display: none; }
+.persona-sites-status { color: var(--accent); }
+.persona-site-groups { display: grid; gap: var(--space-2); }
+.persona-site-groups > details {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+}
+.persona-site-groups summary { cursor: pointer; font-weight: 600; }
+.persona-sites-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: var(--space-3);
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.persona-sites-list li {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  background: var(--surface-2);
+  border-radius: var(--radius-sm);
+}
+.persona-sites-list h4, .persona-sites-list p { margin: 0; }
+.persona-site-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  margin-top: auto;
+  padding-top: var(--space-1);
+}
+.persona-site-link { font-size: 13px; }
+
+@media (width <= 900px) {
+  .persona-account { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .persona-account input[type="url"] { grid-column: 1 / -1; }
+  .persona-account .btn { justify-self: start; }
+}

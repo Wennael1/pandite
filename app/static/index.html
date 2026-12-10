@@ -11,7 +11,7 @@
   <link rel="preload" href="/static/fonts/JetBrainsMonoVariable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/static/theme.css">
   <link rel="stylesheet" href="/static/style.css?v=23">
-  <link rel="stylesheet" href="/static/enquete.css?v=2">
+  <link rel="stylesheet" href="/static/enquete.css?v=3">
   <script defer src="/static/theme.js?v=2"></script>
   <script defer src="/static/shell.js?v=2"></script>
   <script defer src="/static/js/terms.js?v=2"></script>
@@ -23,7 +23,7 @@
   <script defer src="/static/js/redaction.js?v=1"></script>
   <script defer src="/static/js/report.js?v=25"></script>
   <script defer src="/static/js/evidence.js?v=2"></script>
-  <script defer src="/static/js/main.js?v=25"></script>
+  <script defer src="/static/js/main.js?v=26"></script>
 </head>
 <body class="with-shell investigation" data-google="" data-terms-accepted="false">
   <main id="contenu" tabindex="-1">
@@ -50,37 +50,41 @@
       <p class="hero-description">Recherchez des informations publiques à partir d’un identifiant, d’un domaine ou d’une image.</p>
       <form class="search" id="search-form" autocomplete="off">
         <div class="search-box">
+          <div class="search-type">
+            <span class="search-type-label" aria-hidden="true">
+              <span id="type-label">Auto</span><span class="type-chevron"></span>
+            </span>
+            <select id="input-type" aria-label="Type de cible" aria-describedby="detected">
+              <option value="">Automatique</option>
+              <option value="email">Email</option>
+              <option value="username">Pseudo</option>
+              <option value="phone">Téléphone</option>
+              <option value="domain">Domaine</option>
+              <option value="ip">IP</option>
+              <option value="name">Nom</option>
+              <option value="company">Entreprise / SIREN</option>
+              <option value="image">Image</option>
+            </select>
+            <output class="sr-only" id="detected" for="q input-type" aria-live="polite">—</output>
+          </div>
           <label class="sr-only" for="q">Cible de l’enquête</label>
           <input id="q" name="q" type="text" placeholder="Email, pseudo, téléphone, domaine, SIREN…" spellcheck="false">
           <input type="file" id="img-file" accept="image/*" hidden>
           <button class="btn attach" id="attach" type="button" hidden>Fichier</button>
+          <fieldset id="mode" class="search-mode" aria-describedby="mode-help">
+            <legend class="sr-only">Mode d’analyse</legend>
+            <label><input class="sr-only" type="radio" name="mode" value="simple" checked><span>Simple</span></label>
+            <label><input class="sr-only" type="radio" name="mode" value="advanced"><span>Avancé</span></label>
+            <span id="mode-help" class="mode-help" role="tooltip">Simple utilise les modules habituels. Avancé vérifie les pseudos sur davantage de plateformes et peut prendre plus de temps.</span>
+          </fieldset>
           <button class="btn primary go" id="go" type="submit">
             Analyser
             <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </button>
         </div>
         <div class="search-opts">
-          <label>Type
-            <select class="field" id="input-type">
-              <option value="">Automatique</option>
-              <option value="username">Pseudo</option>
-              <option value="name">Nom</option>
-              <option value="company">Entreprise / SIREN</option>
-              <option value="domain">Domaine</option>
-              <option value="ip">IP</option>
-              <option value="image">Image</option>
-              <option value="phone">Téléphone</option>
-              <option value="email">Email</option>
-            </select>
-          </label>
-          <span class="detected">Type détecté <output id="detected" for="q input-type" aria-live="polite">—</output></span>
-          <label id="mode-label">Mode
-            <select class="field" id="mode">
-              <option value="simple">Simple</option>
-              <option value="advanced">Avancé (pseudos)</option>
-            </select>
-          </label>
-          <label class="advanced"><input type="checkbox" id="web-fingerprint" autocomplete="off" disabled> Empreinte web (contacte directement le site)</label>
+          <label class="advanced" title="Contacte directement le site"><input type="checkbox" id="web-fingerprint" autocomplete="off" disabled aria-describedby="fingerprint-help"> Empreinte web</label>
+          <span id="fingerprint-help" class="sr-only">Contacte directement le site.</span>
         </div>
         <p class="error" id="error" role="alert" hidden></p>
       </form>

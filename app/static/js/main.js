@@ -23,31 +23,41 @@ document.addEventListener("paste", (e) => {
   if (f) { e.preventDefault(); toImage(); pickImage(f); }
 });
 $("#q").addEventListener("input", refreshDetected);
-function selectType(type) {
-  document.querySelectorAll(".type").forEach((x) => {
-    const on = x.dataset.type === type;
-    x.classList.toggle("active", on);
-    x.setAttribute("aria-checked", on ? "true" : "false");
-  });
+const typeSelect = $("#input-type");
+const knownType = (type) => [...typeSelect.options].some((option) => option.value === type);
+const detected = $("#detected");
+function updateTypeLabel() {
+  const hint = detected.textContent;
+  $("#type-label").textContent = typeSelect.value ? typeSelect.selectedOptions[0].textContent :
+    (Object.values(TYPE_LABEL).includes(hint) ? `Auto · ${hint}` : "Auto");
+}
+new MutationObserver(updateTypeLabel).observe(detected, { childList: true });
+
+function selectType(type, focusQuery = true) {
   state.forcedType = type;
-  if ($("#input-type").value !== type) $("#input-type").value = type;
+  typeSelect.value = type;
   const isImage = type === "image";
   $("#attach").hidden = !isImage;
-  document.querySelector("label.advanced").hidden = isImage;
-  $("#q").placeholder = isImage ? "Adresse d'une image (https://…), ou Fichier, glisser-déposer, Ctrl+V"
-    : type === "company" ? "SIREN (9 chiffres), SIRET (14) ou nom d'entreprise"
-    : "jane.doe@gmail.com, janedoe, +33 6 12 34 56 78, 8.8.8.8, Jane Doe, SIREN";
-  if (!isImage) state.imgFile = null;
+  $("#mode").hidden = isImage;
+  $(".search-opts").hidden = isImage;
+  $("#q").placeholder = isImage ? "Adresse d’une image (https://…)"
+    : type === "company" ? "SIREN, SIRET ou nom d’entreprise"
+    : "Email, pseudo, téléphone, domaine, SIREN…";
+  if (!isImage) {
+    state.imgFile = null;
+    $("#img-file").value = "";
+  }
   refreshDetected();
-  $("#q").focus();
+  updateTypeLabel();
+  if (focusQuery) $("#q").focus();
 }
-// sélecteur de type (liste déroulante) : même effet que les anciens boutons .type
-$("#input-type").addEventListener("change", (e) => selectType(e.target.value));
-const knownType = (t) => [...$("#input-type").options].some((o) => o.value === t);
-for (const b of document.querySelectorAll(".type")) {
-  b.setAttribute("role", "radio");
-  b.addEventListener("click", () => selectType(b.dataset.type));
-}
+typeSelect.addEventListener("change", () => selectType(typeSelect.value, false));
+$("#mode").addEventListener("keydown", (e) => {
+  if (e.key === "Escape") $("#mode").classList.add("tooltip-dismissed");
+});
+$("#mode").addEventListener("focusin", () => $("#mode").classList.remove("tooltip-dismissed"));
+$("#mode").addEventListener("pointerenter", () => $("#mode").classList.remove("tooltip-dismissed"));
+
 $("#tabs").addEventListener("click", (e) => {
   const b = e.target.closest(".tab");
   if (!b) return;
@@ -77,7 +87,7 @@ $("#rerun").addEventListener("click", () => search());
 // mode avancé : `wmn_all` (désactivé par défaut) remplace `wmn` ; null = modules actifs par défaut
 let allModules = [];
 function selectedModules() {
-  const advanced = $("#mode").value === "advanced";
+  const advanced = $("#mode input:checked").value === "advanced";
   const fingerprint = $("#web-fingerprint").checked;
   if ((!advanced && !fingerprint) || !allModules.length) return null;
   return allModules.filter((m) =>
@@ -86,25 +96,10 @@ function selectedModules() {
   ).map((m) => m.name);
 }
 
-// nombre de modules actifs par type, affiché dans les choix de type
-function showTypeCounts(mods) {
-  for (const b of document.querySelectorAll(".type[data-type]")) {
-    const type = b.dataset.type;
-    if (!type) continue; // « Auto »
-    const types = type === "domain" ? ["domain", "ip"] : [type];
-    const n = mods.filter((m) => m.enabled && m.inputs.some((i) => types.includes(i))).length;
-    let c = b.querySelector(".n");
-    if (!c) { c = el("span", "n"); b.append(c); }
-    c.textContent = n;
-    b.title = `${n} module${n > 1 ? "s" : ""} actif${n > 1 ? "s" : ""}`;
-  }
-}
-
 fetch("/api/modules").then((r) => r.json()).then((mods) => {
   allModules = mods;
   $("#web-fingerprint").disabled = !mods.some((m) => m.name === "web_fingerprint");
   updateModuleCount();
-  showTypeCounts(mods);
 }).catch(() => {});
 
 // thème clair / sombre : voir theme.js (commun à toutes les pages)
@@ -129,12 +124,13 @@ const params = new URLSearchParams(location.search);
 termsAccepted.then(async () => {
   await Promise.all([loadReviews(), loadDossier(), loadCaptures()]); // relectures, notes et captures (serveur)
   // Restaurer la dernière recherche après l'accord et le chargement des relectures.
-  loadHistory(!params.get("q"));
-  if (!state.activeId || params.get("q")) $("#q").focus();
-  if (params.get("q")) {
-    $("#q").value = params.get("q");
-    const t = params.get("type");
-    if (t && knownType(t)) selectType(t);
+  const q = params.get("q");
+  const type = params.get("type");
+  loadHistory(!q && !type);
+  if (type && knownType(type)) selectType(type, false);
+  if (!state.activeId || q) $("#q").focus();
+  if (q) {
+    $("#q").value = q;
     refreshDetected();
     $("#search-form").requestSubmit();
   }

@@ -150,6 +150,50 @@ const CHECKLIST = [
   ["exposure", "Contrôle d’exposition", "Lancez Pandite sur le pseudo et l’adresse du persona : rien ne doit mener à vous."],
 ];
 
+// ---------- catalogue des inscriptions manuelles ----------
+let siteGroups;
+async function drawSiteCatalog(box, addSite) {
+  const section = $("#persona-sites-template").content.firstElementChild.cloneNode(true);
+  const groups = $(".persona-site-groups", section);
+  const status = $(".persona-sites-status", section);
+  box.append(section);
+
+  try {
+    siteGroups ??= await fetch("/static/persona_sites.json?v=2").then((response) => {
+      if (!response.ok) throw new Error();
+      return response.json();
+    });
+  } catch {
+    status.textContent = "Le catalogue est indisponible. Rouvrez la fiche pour réessayer.";
+    return;
+  }
+
+  for (const { group, sites } of siteGroups) {
+    const category = el("details");
+    category.append(el("summary", null, group));
+    const list = el("ul", "persona-sites-list");
+    for (const site of sites) {
+      const row = el("li");
+      const link = el("a", "persona-site-link", site.linkLabel || "Ouvrir l’inscription");
+      link.href = site.url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.setAttribute("aria-label", `${link.textContent} pour ${site.name} (nouvel onglet)`);
+      const add = el("button", "btn small", "Ajouter au persona");
+      add.type = "button";
+      add.setAttribute("aria-label", `Ajouter au persona · ${site.name}`);
+      add.onclick = () => { status.textContent = addSite(site); };
+      const actions = el("div", "persona-site-actions");
+      actions.append(link, add);
+      row.append(el("h4", null, site.name), el("p", null, site.requirements),
+        el("p", "muted", site.opsec), actions);
+      list.append(row);
+    }
+    category.append(list);
+    groups.append(category);
+  }
+}
+
 // ---------- fiche détaillée ----------
 async function openDetail(id) {
   let p;
@@ -196,17 +240,20 @@ async function openDetail(id) {
       const row = el("div", "persona-account");
       const plat = fieldInput("", "text", a.platform); plat.placeholder = "Plateforme"; plat.setAttribute("aria-label", "Plateforme");
       const handle = fieldInput("", "text", a.handle); handle.placeholder = "Identifiant"; handle.setAttribute("aria-label", "Identifiant");
+      const url = fieldInput("", "text", a.url);
+      url.type = "url"; url.placeholder = "URL d’inscription"; url.setAttribute("aria-label", "URL d’inscription");
       const created = fieldInput("", "date", a.created || ""); created.setAttribute("aria-label", "Créé le");
       const state = el("select", "field"); state.setAttribute("aria-label", "État");
       for (const v of ["à créer", "actif", "suspendu", "banni", "supprimé"]) { const o = el("option", null, v); o.value = v; state.append(o); }
       state.value = a.state;
-      const del = el("button", "btn icon", "✕"); del.type = "button"; del.setAttribute("aria-label", "Retirer ce compte");
+      const del = el("button", "btn icon", "×"); del.type = "button"; del.setAttribute("aria-label", "Retirer ce compte");
       plat.oninput = () => { a.platform = plat.value; };
       handle.oninput = () => { a.handle = handle.value; };
+      url.oninput = () => { a.url = url.value.trim(); };
       created.oninput = () => { a.created = created.value || null; };
       state.onchange = () => { a.state = state.value; };
       del.onclick = () => { accounts.splice(i, 1); drawAccounts(); };
-      row.append(plat, handle, created, state, del);
+      row.append(plat, handle, url, created, state, del);
       table.append(row);
     });
   };
@@ -215,6 +262,13 @@ async function openDetail(id) {
   addAcc.onclick = () => { accounts.push({ platform: "", handle: "", created: null, state: "à créer" }); drawAccounts(); };
   accSec.append(table, addAcc);
   box.append(accSec);
+  drawSiteCatalog(box, ({ name, url }) => {
+    if (accounts.some((a) => a.platform === name && a.url === url)) return `${name} figure déjà dans les comptes.`;
+    if (accounts.length >= 60) return "La fiche contient déjà 60 comptes.";
+    accounts.push({ platform: name, url, handle: "", created: null, state: "à créer" });
+    drawAccounts();
+    return `${name} ajouté aux comptes à créer. Enregistrez la fiche pour conserver la ligne.`;
+  });
 
   // enquêtes (plusieurs)
   const invSec = el("section", "persona-block");

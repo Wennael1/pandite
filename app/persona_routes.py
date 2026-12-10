@@ -8,7 +8,7 @@ from datetime import date
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Path, Request, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl
 
 from app.core import persona_gen, store
 
@@ -50,6 +50,7 @@ class Profile(_Strict):
 class Account(_Strict):
     platform: Annotated[str, Field(min_length=1, max_length=80)]
     handle: Short = ""
+    url: HttpUrl | Literal[""] = ""
     created: date | None = None
     state: Literal["à créer", "actif", "suspendu", "banni", "supprimé"] = "à créer"
 

@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="/static/style.css?v=22">
   <link rel="stylesheet" href="/static/comptes.css?v=9">
   <link rel="stylesheet" href="/static/outils.css?v=2">
-  <link rel="stylesheet" href="/static/personas.css">
+  <link rel="stylesheet" href="/static/personas.css?v=2">
   <script src="/static/theme.js?v=2"></script>
 </head>
 <body class="with-shell">
@@ -57,9 +57,18 @@
     </section>
 
     <section id="persona-detail" class="acc-card" hidden aria-live="polite"></section>
+    <template id="persona-sites-template">
+      <section class="persona-block persona-sites" aria-label="Créer les comptes du persona">
+        <h3>Créer les comptes du persona</h3>
+        <p class="muted">Ouvrez le lien depuis le navigateur dédié pour vous inscrire à la main. « Ajouter au persona » prépare une ligne dans les comptes. Cliquez ensuite sur « Enregistrer » pour la conserver.</p>
+        <p class="muted">Les conditions d’âge et de vérification peuvent varier selon le pays.</p>
+        <p class="persona-sites-status" role="status"></p>
+        <div class="persona-site-groups"></div>
+      </section>
+    </template>
     <noscript><p>Activez JavaScript pour gérer les personas.</p></noscript>
   </main>
   <script type="module" src="/static/auth.js"></script>
-  <script type="module" src="/static/personas.js"></script>
+  <script type="module" src="/static/personas.js?v=3"></script>
 </body>
 </html>
