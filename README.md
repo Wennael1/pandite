@@ -1,196 +1,179 @@
-# PANDITE — outil OSINT en français (pseudo, email, téléphone, domaine, image)
+# PANDITE · Enquêtes en sources ouvertes
 
-**PANDITE is a self-hosted French OSINT tool: enter a username, email, phone number, name, domain, IP or image and it finds linked public accounts, checks them against each other and limits false positives.**
+![Accueil de PANDITE en thème sombre, avec détection automatique du type de recherche](docs/captures/accueil.png)
 
-PANDITE est un outil d'**OSINT** (renseignement en sources ouvertes) à héberger soi-même. On lui donne un **pseudo**, une **adresse email**, un **numéro de téléphone**, un **nom**, un **domaine**, une **adresse IP** ou une **image**. Il interroge des dizaines de sources publiques en parallèle, relance les pistes trouvées (pivots) et classe chaque compte en *confirmé*, *probable* ou *possible*, avec la raison.
+PANDITE est un outil d’OSINT en français à héberger soi-même. Il interroge des sources publiques, recoupe les comptes trouvés et aide à documenter une enquête. **Usage légal uniquement** sur soi-même, avec l’accord explicite de la personne concernée, sur une infrastructure autorisée ou dans le cadre d’un exercice fictif.
 
-Le nom vient des types d'entrée : **P**seudo, **A**uto (détection du type), **N**om, **D**omaine, **I**mage, **T**éléphone, **E**mail.
+## Rechercher
 
-> **Usage légal uniquement** : recherche sur soi-même, sur des personnes qui ont donné leur accord, CTF et TP d'OSINT. Voir [Cadre légal](#cadre-légal).
+Le mode **Auto** détecte le type d’entrée. Sélectionnez-le manuellement en cas d’ambiguïté. L’écran **Modules** indique les sources disponibles, celles activées par défaut et leurs éventuels prérequis.
 
-## Aperçu
+| Entrée | Sources et résultats |
+| --- | --- |
+| **Email** | Profils Gravatar, commits publics GitHub, clés PGP et indices de disponibilité de compte. XposedOrNot indique les noms des fuites connues. GHunt est facultatif. Exemple fictif : `camille@example.invalid`. |
+| **Pseudo** | Recherche de profils via WhatsMyName, Maigret et des sources dédiées, dont Bluesky, GitLab, Twitch et Mastodon. Le mode avancé vérifie davantage de sites. Exemple fictif : `camille_exemple`. |
+| **Téléphone** | Pays, type de ligne, opérateur connu et fuseaux via les métadonnées de numérotation. Données de blocs ARCEP pour certains numéros français et liens de recherche manuelle. |
+| **Domaine / IP** | DNS et reverse DNS, RDAP, certificats, sous-domaines, archives, DNS passif, ASN et géolocalisation approximative. Des index tiers fournissent des observations historiques. Exemple réservé à la documentation : `example.com` ou `192.0.2.42`. |
+| **Nom** | Prénom et nom, mot-clé facultatif. Liens de recherche et interrogation de sources publiques comme IdRef, HAL, ORCID, theses.fr ou Wikidata. Les homonymes demandent une vérification. |
+| **Entreprise / SIREN** | SIREN ou SIRET avec contrôle de la clé. Pour saisir un nom, forcez le type Entreprise. La résolution automatique demande un nom exact et unique. Registre français, LEI, marchés et annonces d’association via GLEIF, TED, BOAMP, DECP et JOAFE selon les résultats. Exemple de nom inventé : « Atelier Boréal Démo ». |
+| **Image** | Fichier, collage ou URL publique. Métadonnées EXIF, XMP et IPTC, lecture du manifeste C2PA, empreintes SHA-256 et dHash, coordonnées GPS et liens de recherche inversée. Selon les données disponibles, calcul local du soleil, météo historique et contexte Wikimedia sur demande. |
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/accueil-sombre.png">
-  <img src="docs/images/accueil-clair.png" alt="Page d'accueil de PANDITE : champ de recherche avec détection automatique du type d'entrée" width="800">
-</picture>
+### Fiabilité et pivots
 
-Résultats d'une recherche de pseudo (personne fictive, données inventées) : fiche, graphe des pivots, comptes classés par niveau de confiance.
+Les modules s’exécutent en parallèle. PANDITE peut relancer des pseudos ou des emails découverts et afficher l’origine de ces pivots dans le graphe. Les doublons d’un profil sont fusionnés dans l’interface. Deux modules qui lisent le même profil ou la même source primaire ne valent pas deux sources indépendantes.
 
-<img src="docs/images/resultats.png" alt="Résultats d'une recherche sur le pseudo fictif corvid42 : fiche, graphe des pivots et cartes des comptes" width="800">
+- **Confirmé**. Le compte est rattaché à la cible par une source directe ou un recoupement indépendant qui établit le lien.
+- **Probable**. Un indice appuie le lien, par exemple un compte déclaré sur Gravatar sans vérification, ou le même pseudo trouvé par des sources indépendantes sur une plateforme.
+- **Possible**. Une seule source de profil ou un rattachement faible donne une piste à vérifier.
 
-Le rapport d'investigation tiré du dossier, en aperçu avant téléchargement :
+La carte affiche le motif du classement. Un test de disponibilité, un nom de fuite ou un avatar identique constitue un indice à interpréter. Une absence observée et une source sans réponse ont des états distincts.
 
-<img src="docs/images/rapport.png" alt="Aperçu du rapport d'investigation : synthèse exécutive, périmètre et méthode, faits établis" width="800">
+## Preuves, historique et rapport
 
-<details>
-<summary>Autres écrans : accord sur les conditions, « Mes comptes »</summary>
+- **Historique**. Liste des recherches par navigateur, avec leur état et leur durée. Rouvrez les résultats conservés dans le même navigateur, relancez une recherche, supprimez-la ou comparez deux collectes. La comparaison distingue les changements observés des sources bloquées, en panne ou non relancées.
+- **Journal d’audit et relecture**. Le journal conserve les exécutions des modules, la durée, les erreurs, les requêtes observées et les reprises du cache. Sur une carte, utilisez **Relire** pour valider un résultat, l’écarter comme faux positif avec un motif ou consigner une note.
+- **Captures de preuve**. Depuis une carte, **Capturer** ouvre la page publique avec Playwright côté serveur. PANDITE enregistre le PNG et le HTML, avec horodatage UTC et empreintes SHA-256.
+- **Rapport**. Le bouton **+ Rapport** rassemble les éléments de plusieurs recherches dans un dossier. Ajustez l’ordre, la fiabilité et la preuve de chaque ligne, renseignez la fiche de cadrage et la synthèse, puis vérifiez l’aperçu.
+- **Exports**. JSON, CSV et coffre Obsidian pour les résultats. Le rapport ajoute PDF et Markdown, avec des options d’expurgation. Le **ZIP de remise** peut inclure le rapport, le dossier, les journaux liés et les captures choisies. Il contient un manifeste, des sommes SHA-256 et `verifier.py`. Après avoir extrait le vérificateur, exécutez `python verifier.py paquet.zip` pour contrôler l’intégrité du paquet hors ligne.
 
-<br>
+## Personas, outils et dorks
 
-<img src="docs/images/accord.png" alt="Fenêtre d'accord sur les conditions d'utilisation, affichée avant toute recherche" width="800">
+- **Personas**. Générez une identité fictive cohérente avec un pays, une langue et un fuseau, avec nom de famille inventé, parcours, centres d’intérêt, pseudos, suggestions d’adresse et mot de passe généré. La fiche conserve les comptes suivis, enquêtes, notes, date de revue et journal UTC. Le guide OPSEC, la liste de préparation et le contrôle d’exposition aident à suivre son usage. La section **Créer les comptes** propose des liens d’inscription manuelle et permet d’ajouter une ligne de suivi à la fiche.
+- **Règles des personas**. Réservez-les aux exercices et usages autorisés. Toute inscription reste manuelle. Sont interdits la création automatique ou en masse de comptes ou de boîtes mail, le contournement de CAPTCHA ou de SMS, les numéros jetables ou officiels, l’identité ou la photo d’une personne réelle, les visages générés par IA et l’aide à l’engagement actif, comme les messages et demandes d’ami.
+- **Boîte à outils**. Catalogue filtrable de liens externes par type d’entrée. Il exclut les bases de fuites, les courtiers en données, la reconnaissance faciale, les générateurs de fausses identités et les scanners actifs.
+- **Dorks**. Construisez des requêtes à partir de modèles et de filtres comme `site:`, `intitle:` ou `filetype:`, puis copiez-les ou ouvrez le moteur choisi. Une instance SearXNG configurée permet aussi de rechercher dans PANDITE et d’activer les dorks automatiques des modules de recherche compatibles.
 
-<img src="docs/images/comptes.png" alt="Page « Mes comptes » : connexion facultative d'un compte Google pour GHunt et d'un token GitHub, avec ce que chacun apporte" width="800">
+## Galerie
 
-</details>
+La recherche, l’historique et le rapport ci-dessous utilisent des données fictives. Les autres écrans sont affichés depuis une instance locale isolée.
 
-## Fonctionnalités
+| Enquête et suivi | Collecte et outils |
+| --- | --- |
+| ![Cartes de résultats avec un compte confirmé, un probable et un possible](docs/captures/resultats.png)<br>**Résultats** · Niveaux de confiance et sources. | ![Analyse d’un dessin synthétique et affichage des empreintes](docs/captures/image.png)<br>**Image** · Analyse d’un fichier de démonstration. |
+| ![Dossier à gauche et aperçu du rapport à droite](docs/captures/rapport.png)<br>**Rapport** · Dossier ordonné et aperçu avant export. | ![Formulaire Dorks renseigné avec un pseudo fictif et example.com](docs/captures/dorks.png)<br>**Dorks** · Constructeur et requête générée. |
+| ![Historique avec une ligne fictive et le panneau de comparaison](docs/captures/historique.png)<br>**Historique** · Réouverture et comparaison des recherches. | ![Catalogue des outils avec catégories et liste de liens](docs/captures/outils.png)<br>**Outils** · Catalogue de ressources par catégorie. |
+| ![Fiche d’un persona généré avec le catalogue Créer les comptes](docs/captures/personas.png)<br>**Personas** · Fiche fictive et inscriptions manuelles. | ![Modules classés par type d’entrée avec leurs prérequis](docs/captures/modules.png)<br>**Modules** · Sources, état et prérequis. |
+| ![Formulaire de connexion par mot de passe](docs/captures/connexion.png)<br>**Connexion** · Accès à une instance protégée. | ![Page Mes comptes avec les intégrations Google et Wikimedia](docs/captures/mes-comptes.png)<br>**Mes comptes** · Intégrations facultatives. |
+| ![Conditions d’utilisation et règles de traitement des données](docs/captures/mentions-legales.png)<br>**Conditions** · Usages et données personnelles. | ![Résultats affichés en thème clair](docs/captures/resultats-clair.png)<br>**Thème clair** · Résultats de la même enquête fictive. |
 
-- **Pseudo** : recherche sur des centaines de sites (WhatsMyName, Maigret, user-scanner), comptes archivés via la Wayback Machine, lecture des bios (« AKA », emails publiés), comparaison d'avatars.
-- **Email** : Gravatar, GitHub (commits), clés PGP, Keybase, présence dans des fuites connues (noms des fuites seulement, jamais de mot de passe), GHunt pour les comptes Google (optionnel).
-- **Téléphone** : validation, opérateur d'origine, attribution ARCEP, liens de recherche.
-- **Nom** : entreprises et mandats, liens de recherche ciblés.
-- **Domaine / IP** : DNS et MX, RDAP/WHOIS, certificats (crt.sh), sous-domaines et historique du site. La case « Empreinte web » contacte directement le site pour lire ses technologies et ses fichiers publics (`robots.txt`, `security.txt`, sitemap).
-- **Image (IMINT / GEOINT)** : métadonnées EXIF, position GPS → adresse, liens de cartes, recherche inversée (Google Lens, Yandex, Bing, TinEye). Rien n'est enregistré.
-- **Moins de faux positifs** : un compte n'est « confirmé » que s'il est relié par une preuve (même email, preuve signée, lien croisé…). Les règles sont décrites dans [`app/core/investigation.py`](app/core/investigation.py).
-- **Rapport d'investigation** : synthèse, périmètre et méthode, faits établis avec chronologie, hypothèses à confirmer, recommandations, journal des sources (date de consultation et lien vers les archives web). Aperçu dans le navigateur, téléchargement en PDF ou en Markdown.
-- **Interface web** en français : fiche de la personne, graphe des pivots, onglets par niveau de confiance, historique, export JSON.
-- **Modulaire** : un module = un fichier dans [`app/modules/`](app/modules/).
+| Accueil mobile | Résultats mobiles |
+| --- | --- |
+| <img src="docs/captures/accueil-mobile.png" alt="Accueil mobile avec le formulaire et le menu inférieur" width="260"> | <img src="docs/captures/resultats-mobile.png" alt="Synthèse mobile des résultats et du pivot relancé" width="260"> |
 
-## Démarrage rapide
+## Installation
 
-### Windows
+Installez Python 3.14 de préférence, puis ouvrez le dossier du dépôt.
 
-1. Installez [Python 3.14](https://www.python.org/downloads/) si ce n'est pas déjà fait.
-2. Double-cliquez sur **`lancer.bat`** à la racine du dossier.
-   - Au premier lancement, il installe tout ce qu'il faut (quelques minutes).
-   - Ensuite, il démarre l'outil et ouvre le navigateur sur <http://127.0.0.1:8765>.
-3. Laissez la fenêtre noire ouverte pendant l'utilisation. Fermez-la pour arrêter l'outil.
+- **Windows**. Double-cliquez sur [`lancer.bat`](lancer.bat). Au premier lancement, il crée l’environnement virtuel et installe les dépendances, puis ouvre PANDITE.
+- **Linux**. Lancez `./lancer.sh` depuis le dépôt. Le script prépare également l’environnement au premier démarrage.
+- Les deux lanceurs ouvrent `http://127.0.0.1:8765` par défaut. Gardez le terminal ouvert pendant l’utilisation.
 
-### Linux / macOS
-
-```sh
-./lancer.sh
-```
-
-Même fonctionnement : installation au premier lancement, puis ouverture du navigateur. Ctrl+C pour arrêter.
-
-L'outil n'écoute que sur votre machine (`127.0.0.1`) : il n'est pas accessible depuis le réseau.
-
-## Utilisation
-
-1. **Accepter les conditions** : à la première visite, une fenêtre rappelle les usages autorisés. Cochez la case puis « Accepter et continuer ». Rien ne fonctionne avant cette étape.
-2. **Lancer une recherche** : tapez un pseudo, un email, un numéro, un nom (« Jean Dupont »), un domaine ou une IP, puis **Rechercher**. Le type est détecté automatiquement ; les boutons au-dessus du champ (Pseudo, Nom, Email…) permettent de le forcer. Pour une image, glissez-la dans la page ou collez-la (Ctrl+V).
-3. **Lire les résultats** :
-   - **Confirmés** : comptes reliés à la cible par une preuve (même email, lien croisé, même avatar…). La raison est indiquée sur chaque carte.
-   - **Possibles** : un compte existe sous ce nom, mais rien ne prouve qu'il s'agit de la même personne.
-   - **Infos** : DNS, opérateur, fuites connues (noms seulement), etc. **Pistes** : liens de recherche à ouvrir vous-même.
-   - **Non trouvés** : sites qui n'ont pas le compte. Les sites qui n'ont pas répondu (blocage, délai) sont regroupés en bas de l'onglet **Tous**, sous « Sans réponse ».
-   - Le **graphe** montre comment la recherche est passée d'une piste à l'autre (pivots).
-4. **Aller plus loin** :
-   - **Mode avancé pour les pseudos** : environ 690 sites au lieu des principaux, plus lent.
-   - **Historique** : réaffiche une recherche précédente de l'analyse en cours. **Nouvelle analyse** repart d'une page blanche.
-   - Le bouton **JSON** télécharge les résultats bruts.
-5. **Faire un rapport** :
-   - Cochez les cartes à garder. Le dossier rassemble tout ce qui est coché, sur toutes vos recherches, et reste dans le navigateur d'une visite à l'autre.
-   - Le bouton **Rapport** de la barre du haut ouvre ce dossier à tout moment, sans relancer de recherche. Pour chaque ligne, vous fixez le niveau de confiance et la preuve du lien ; la synthèse et l'analyse sont pré-remplies et modifiables.
-   - **Aperçu** ouvre le rapport dans un onglet ; **Télécharger le PDF** le génère sur le serveur (Chromium, hors ligne) ; **Markdown** donne un fichier `.md` à retoucher.
-6. **Mes comptes** (en haut à droite) : facultatif, chaque connexion y est expliquée.
-   - **Google** (GHunt) : dit si un email cache un compte Google et lit son profil public (identifiant, nom, photo, avis Maps, agenda public). Utilisez un compte créé pour l'occasion : le jeton donne accès à presque tout le compte.
-   - **Token GitHub** : relève la limite de recherche d'un compte GitHub par email (10 recherches par minute pour tout le serveur sans token, 30 par minute pour vous avec).
-   - C'est aussi là que se trouve **Effacer toutes mes données**.
-
-## Installation manuelle
-
-Pour installer à la main. Prérequis : Python 3.14 (et Python 3.12 pour GHunt, facultatif).
-
-```powershell
-git clone <adresse-du-depot> pandite
-cd pandite
-py -V:3.14 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m playwright install chromium
-
-# Facultatif : GHunt (comptes Google), dans un environnement séparé
-py -V:3.12 -m venv .venv-ghunt
-.\.venv-ghunt\Scripts\python.exe -m pip install -r requirements-ghunt.txt
-```
-
-Sous Linux ou macOS, remplacez `.\.venv\Scripts\python.exe` par `.venv/bin/python`.
-
-## Lancement
-
-```powershell
-.\.venv\Scripts\python.exe -m app.server --host 127.0.0.1 --port 8765
-```
-
-Puis ouvrez <http://127.0.0.1:8765>. Arrêt : Ctrl+C dans le terminal.
-
-## Sur un serveur (Docker)
-
-Pour un serveur Debian ou toute machine avec Docker, accessible depuis votre réseau local :
+Pour démarrer manuellement sous Linux :
 
 ```sh
-cp .env.example .env    # puis éditez .env
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m playwright install chromium
+.venv/bin/python -m app.server --host 127.0.0.1 --port 8765
+```
+
+Chromium est utilisé notamment pour les captures de preuve, les rapports PDF et les avis Google Maps publics.
+
+### Docker Compose
+
+Depuis le dépôt, copiez [`.env.example`](.env.example) en `.env` et renseignez les réglages de l’instance avant de la démarrer.
+
+```sh
+cp .env.example .env
 docker compose up -d --build
 ```
 
-Dans `.env` :
+Compose publie le port 8765 sur la boucle locale par défaut. Pour un accès LAN, définissez `PANDITE_BIND` sur l’IP LAN du serveur et configurez le mot de passe. Les données persistent dans le volume `pandite-data`. L’image inclut Chromium et un environnement Python 3.12 séparé pour GHunt. Le guide HTTPS décrit le profil Caddy facultatif et la configuration avec un proxy existant. [Guide HTTPS](docs/HTTPS.md)
 
-- `PANDITE_BIND` : l'adresse **LAN** du serveur (ex. `192.168.1.20`) pour ouvrir l'outil aux appareils du réseau local. Par défaut `127.0.0.1` (le serveur seulement). N'utilisez pas `0.0.0.0` sur une machine exposée à Internet.
-- `PANDITE_PASSWORD` fournit le mot de passe initial de la page `/connexion`. Pandite l'enregistre avec scrypt dans SQLite si aucun mot de passe n'existe. Vous pouvez aussi le créer sur `/connexion` après un démarrage sur `127.0.0.1`, puis changer le mot de passe ou la protection dans **Mes comptes → Sécurité**. Les sessions durent 12 heures, ou 30 jours avec « Rester connecté 30 jours ». Utilisez HTTPS pour chiffrer le mot de passe et le cookie sur le réseau.
-- `PANDITE_ALLOW_NO_PASSWORD=1` autorise le démarrage hors loopback sans mot de passe enregistré et affiche un avertissement dans les logs. Réservez ce réglage au cas où seul votre PC atteint le port. La protection reste désactivée jusqu'à la création d'un mot de passe dans **Mes comptes → Sécurité**. Par défaut, le démarrage hors loopback exige un mot de passe initial ou déjà enregistré.
-- `PANDITE_HISTORY_DAYS` : durée maximale de conservation de l'historique et des caches par session (30 jours par défaut).
-- `PANDITE_SECRET_KEY` : clé Fernet facultative. Au premier lancement, PANDITE génère par défaut `secret.key` dans le répertoire de données (`data/` en local, `/data` dans Docker), avec les droits `0600` sous Unix. Conservez cette clé avec les données pour retrouver les clés API et les sessions Google après restauration.
+## Configuration
 
-L'image contient Chromium (avis Google Maps, rapports PDF) et GHunt dans son propre Python 3.12. Les données (historique, sessions, cache) sont dans le volume Docker `pandite-data`.
-Pour un lancement manuel depuis un environnement Python existant, installez les dépendances à jour avec `python -m pip install -r requirements.txt` avant la première migration.
+Compose lit `.env`. Pour un lancement manuel, définissez les variables dans l’environnement du processus.
 
-### SearXNG et onglet Dorks
+| Variable | Rôle |
+| --- | --- |
+| `PANDITE_PASSWORD` | Mot de passe initial, importé seulement si aucun mot de passe n’est enregistré. Le serveur stocke un hachage scrypt. Sur la boucle locale, la page **Connexion** permet aussi de créer le premier mot de passe. |
+| `PANDITE_ALLOW_NO_PASSWORD` | `1` autorise explicitement le démarrage sans mot de passe hors boucle locale ou derrière un proxy. À réserver au cas où seul votre poste peut atteindre le port. |
+| `PANDITE_BIND`, `PANDITE_PORT` | Adresse et port publiés par Compose (défauts `127.0.0.1` et `8765`). `lancer.sh` lit aussi `PANDITE_PORT`. En lancement manuel, utilisez `--host` et `--port`. |
+| `PANDITE_HISTORY_DAYS` | Durée de conservation côté serveur, 30 jours par défaut pour l’historique. Elle borne aussi la durée du cache. |
+| `PANDITE_COOKIE_SECURE` | `1` ajoute l’attribut `Secure` aux cookies. La terminaison TLS se configure séparément. |
+| `PANDITE_TRUSTED_PROXY` | Adresse IP ou CIDR du proxy autorisé à transmettre l’IP du visiteur et le schéma HTTPS. |
+| `PANDITE_SECRET_KEY` | Clé Fernet facultative. Sans valeur, PANDITE génère `secret.key` dans le répertoire de données. |
+| `PANDITE_DATA_DIR`, `PANDITE_DB` | Répertoire de données (`data/` en local, `/data` dans l’image) et chemin SQLite facultatif (`pandite.db` dans ce répertoire par défaut). |
+| `PANDITE_CONTACT` | Contact de secours de l’opérateur pour Wikidata, Wikipédia et Wikimedia Commons. Le contact saisi dans **Mes comptes** est prioritaire. |
+| `PANDITE_MASTODON_INSTANCES` | Jusqu’à cinq domaines d’instances Mastodon, séparés par des virgules. |
+| `PANDITE_SEARXNG_URL`, `SEARXNG_SECRET` | URL de base de SearXNG et secret du service Compose facultatif. Pour le profil fourni, renseignez `http://searxng:8080` et le secret dans `.env`, puis utilisez `docker compose --profile searxng up -d`. |
+| `PANDITE_GHUNT_PYTHON` | Chemin de l’interpréteur Python dédié à GHunt. En local, le chemin par défaut pointe vers `.venv-ghunt`. |
 
-Pour activer la recherche SearXNG, ajoutez ces réglages à votre `.env` :
+### Mes comptes
 
-```dotenv
-PANDITE_SEARXNG_URL=http://searxng:8080
-SEARXNG_SECRET=<clé générée avec openssl rand -hex 32>
-```
+- **Google (GHunt)**. Connectez uniquement un compte à vous. L’interface décrit le parcours GHunt Companion dans Firefox. Le jeton donne un accès étendu au compte. Préférez un compte dédié. En local, GHunt demande un environnement Python 3.12 distinct, avec [`requirements-ghunt.txt`](requirements-ghunt.txt).
+- **GitHub**. Le jeton facultatif relève le quota de la recherche dans les commits publics.
+- **Wikimedia**. Renseignez un contact pour les modules Wikimedia si l’instance ne fournit pas de contact de secours.
+- **Sécurité**. Gérez le mot de passe de l’instance. Les clés et identifiants de services sont rattachés à la session du navigateur et les secrets sont chiffrés sur le serveur.
+
+## Cadre légal et RGPD
+
+- Le serveur exige l’acceptation des conditions d’utilisation avant une recherche ou une analyse d’image. Cet accord avec l’outil s’ajoute à l’autorisation requise pour la recherche. Respectez le périmètre convenu et les conditions des sources.
+- PANDITE ne lance aucun scan actif de ports, de répertoires ou de vulnérabilités. Il consulte des sources publiques et des index existants. L’empreinte web, désactivée par défaut, lit directement des pages publiques du domaine lorsqu’elle est sélectionnée.
+- Aucune base de données de fuites ni aucun mot de passe divulgué. XposedOrNot signale seulement les noms des fuites connues associées à une adresse.
+- L’historique est purgé après la durée configurée et les caches expirés sont supprimés. Les images analysées sont traitées en mémoire. Le bouton **Effacer toutes mes données** supprime les données de la session sur l’instance et le dossier conservé dans ce navigateur. Les exports déjà téléchargés restent à gérer séparément.
+- Les conditions intégrées à l’instance sont disponibles sur `/mentions-legales`. Les demandes d’accès, d’opposition ou d’effacement s’adressent à l’hébergeur de l’instance.
+
+## Développement
+
+Avec un environnement virtuel et les dépendances de [`requirements-dev.txt`](requirements-dev.txt), les tests hors ligne se lancent depuis la racine. Sous Windows, utilisez `.\.venv\Scripts\python.exe` à la place de `.venv/bin/python`.
 
 ```sh
-docker compose --profile searxng up -d --build
+.venv/bin/python -m pytest -q
+.venv/bin/python -m scripts.captures_readme
 ```
 
-Le service SearXNG communique avec PANDITE sur le réseau privé de Compose, sans port publié. Il accède aux moteurs publics en sortie, qui reçoivent les requêtes. Le réglage versionné dans `deploy/searxng/settings.yml` active la réponse JSON.
+Le script de captures démarre un serveur local sur le port 3109, utilise un répertoire temporaire, intercepte la recherche et arrête le serveur en fin de parcours. Il requiert Chromium pour Playwright. Les captures sont enregistrées dans `docs/captures/`.
 
-L’onglet **Dorks** propose des modèles de présence publique et des liens vers les moteurs externes, ouverts par le navigateur. Après acceptation des conditions, le bouton **Rechercher avec SearXNG local** lance une seule requête via PANDITE. Le parcours de recherche automatique en lance au plus trois par cible. Seules les mentions de la cible dans un titre ou un extrait sont retenues, avec le niveau « possible ».
+| Commande | Usage |
+| --- | --- |
+| `.venv/bin/python -m scripts.audit_ui --url http://127.0.0.1:8765` | Audit d’accessibilité axe-core sur un serveur local de développement sans authentification. Ajoutez `--mobile` pour le format 390 × 844. |
+| `.venv/bin/python -m scripts.check_tools` | Vérifie les liens du catalogue en réseau. `--json` produit un rapport structuré. |
+| `.venv/bin/python -m scripts.bench --url http://127.0.0.1:8765 camille_exemple` | Sur un serveur de développement sans authentification, mesure la durée, les niveaux et les erreurs. Le banc interroge des sources réelles. Indiquez explicitement une cible d’exercice autorisée. |
 
-Avec `PANDITE_SEARXNG_URL` vide, le module affiche « non configuré » et l’onglet permet toujours de construire, copier et ouvrir les requêtes dans les moteurs externes.
+### Architecture
 
-## Tests
+FastAPI sert l’API et l’interface HTML, CSS et JavaScript. Le moteur diffuse les résultats en NDJSON, avec une limite de temps par module. SQLite conserve l’historique, les journaux et les caches. Le [registre](app/core/registry.py) découvre automatiquement les fichiers Python de [`app/modules/`](app/modules/).
 
-```powershell
-.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
-.\.venv\Scripts\python.exe -m pytest -q          # hors ligne
-.\.venv\Scripts\python.exe -m pytest -q -m live  # contre les vrais sites
+Pour ajouter un module, créez un fichier dans ce dossier. Le décorateur déclare les entrées, le délai et, si nécessaire, un compte ou une clé via `account=`.
+
+```python
+import httpx
+
+from app.core.models import InputType, Query, Result
+from app.core.registry import module
+
+
+@module(name="exemple", inputs={InputType.DOMAIN}, timeout=5, enabled=False)
+async def run(query: Query, client: httpx.AsyncClient) -> list[Result]:
+    return [
+        Result(
+            module="exemple",
+            platform="Démonstration",
+            exists=True,
+            category="info",
+            data={"domaine_saisi": query.value},
+        )
+    ]
 ```
 
-## Cadre légal
+## Limites connues
 
-PANDITE ne lit que des informations **publiques**. Il ne contient aucune base de mots de passe, n'envoie rien à la personne recherchée (pas de réinitialisation de mot de passe ni de code de vérification) et ne contourne aucune connexion.
-
-PANDITE utilise des sources publiques (DNS, RDAP, certificats, Shodan InternetDB, archives web). Le périmètre exclut les scans de ports, de répertoires et de vulnérabilités. L'empreinte web est désactivée par défaut. Une fois cochée, elle contacte directement le site et lit sa page d'accueil ainsi que ses fichiers publics standard.
-
-Rechercher une personne reste encadré par la loi (en France : RGPD, loi Informatique et Libertés, articles 226-18, 223-1-1, 226-4-1 et 323-1 du Code pénal…). Vous êtes responsable de l'usage que vous en faites : soi-même, personnes consentantes, CTF, exercices pédagogiques.
-
-Ce que l'application met en place :
-
-- **Accord obligatoire** avant toute recherche, analyse d'image, récupération d'icône ou connexion à Google. Le serveur vérifie l'accord et le redemande quand les conditions changent (`TERMS_VERSION` dans [`app/core/config.py`](app/core/config.py)).
-- **Page [/mentions-legales](app/static/mentions-legales.html)** : usages autorisés et interdits, textes applicables, données gardées.
-- **Conservation limitée**. L'historique et les caches par session expirent au plus tard après 30 jours (`PANDITE_HISTORY_DAYS`). La purge tourne au démarrage puis toutes les heures.
-- **Droit à l'effacement**. Le bouton « Effacer toutes mes données » supprime l'historique, les caches de la session (y compris les adresses issues de l'analyse d'image), les clés, la session Google, l'accord et le dossier conservé dans le navigateur.
-
-## Contribuer
-
-Les signalements de bugs et suggestions (issues) sont bienvenus. Pour une pull request, sachez que le code reste sous la licence ci-dessous. Pour ajouter une source, créez un fichier dans `app/modules/` et respectez les règles de confirmation de `app/core/investigation.py`. Testez sur des comptes fictifs ou publics de démonstration, jamais sur de vraies personnes sans leur accord.
+- Les quotas, blocages anti-robots, erreurs réseau et changements d’API réduisent la couverture. Les pseudos réutilisés et les homonymes peuvent produire des faux positifs.
+- Le numéro et l’IP donnent des informations de numérotation ou de réseau. La géolocalisation d’IP reste approximative et les observations des index peuvent être anciennes.
+- Les réseaux sociaux peuvent retirer les métadonnées d’image. PANDITE lit les manifestes C2PA sans les vérifier. Les marqueurs d’IA, indices de retouche et similarités visuelles demandent un examen humain.
+- Les résultats rouverts viennent du navigateur qui a effectué la recherche. La surveillance planifiée est hors périmètre.
 
 ## Licence
 
-PANDITE est sous licence [PolyForm Strict 1.0.0](LICENSE.md). Le code est public, mais ce n'est **pas** une licence open source :
-
-- **Autorisé** : utiliser l'outil gratuitement pour un usage **non commercial** (usage personnel, étude, recherche, enseignement, associations, établissements publics).
-- **Interdit sans accord écrit de l'auteur** : tout usage commercial, la modification du code, la redistribution (copie, publication d'une version dérivée, revente, hébergement comme service).
-
-Pour toute autre utilisation, contactez l'auteur. Les données tierces embarquées gardent leur propre licence : voir [`app/resources/README.md`](app/resources/README.md) (WhatsMyName, CC BY-SA 4.0).
-
-## Mots-clés
-
-OSINT, outil OSINT français, recherche par pseudo, recherche par email, recherche par numéro de téléphone, username search, email lookup, phone lookup, reverse image search, EXIF, GEOINT, IMINT, WHOIS, RDAP, sous-domaines, CTF, cybersécurité, FastAPI, Python.
+Le code est publié sous licence [PolyForm Strict 1.0.0](LICENSE.md), qui autorise les usages non commerciaux selon ses conditions. Les ressources tierces conservent leurs licences respectives. [Ressources embarquées](app/resources/README.md)
