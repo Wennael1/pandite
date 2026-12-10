@@ -49,6 +49,8 @@ async def _search(email: str, client: httpx.AsyncClient) -> dict | None:
         "total": len(items),
         "logins": sorted({(i.get("author") or {}).get("login") for i in items} - {None}),
         "names": sorted({((i.get("commit") or {}).get("author") or {}).get("name") for i in items} - {None, ""}),
+        "ids": {author["login"]: author["id"] for i in items if (author := i.get("author"))
+                and author.get("login") and type(author.get("id")) is int},
     }
     await store.cache_set("github_email", key, out, CACHE_TTL)
     return out
@@ -65,7 +67,8 @@ async def run(query: Query, client: httpx.AsyncClient) -> list[Result]:
                        error="limite GitHub atteinte (10 recherches/min sans token) : ajoutez un token dans « Mes comptes »")]
     if found["logins"]:
         return [Result(**base, exists=True, url=f"https://github.com/{login}",
-                       data={"username": login, "commits_with_this_email": found["total"],
+                       data={"username": login, "github_id": found.get("ids", {}).get(login),
+                             "commits_with_this_email": found["total"],
                              "commit_author_names": found["names"]},
                        pivots=[Pivot(type=InputType.USERNAME, value=login, source="GitHub : auteur des commits de cet email",
                                      domain="github.com")])

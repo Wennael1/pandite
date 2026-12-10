@@ -63,6 +63,23 @@ def test_dossier_roundtrip_expiry_and_reset(client):
     assert client.get("/api/dossier").json()["notes"] == "" and client.get("/api/reviews").json() == {}
 
 
+def test_framing_keeps_legacy_and_later_versions(client):
+    sid = client.cookies.get("pandite_sid")
+    with store._connect() as con:
+        con.execute("INSERT INTO dossier VALUES (?, ?, ?)", (sid, '{"framing":{"objective":"Finalité fictive"}}', 1730000000))
+    legacy = client.get("/api/dossier").json()["framing_versions"]
+    assert legacy == [{"at": "2024-10-27T03:33:20Z", "framing": {"objective": "Finalité fictive"}}]
+
+    new = {"mandate": "Mission fictive", "scope": "Deux profils fictifs", "recipient": "Service fictif",
+           "end_date": "2028-04-30"}
+    saved = client.put("/api/dossier", json={"framing": new}).json()["framing_versions"]
+    assert len(saved) == 2 and saved[0] == legacy[0]
+    assert saved[1]["framing"] == {**legacy[0]["framing"], **new}
+    assert saved[1]["at"].endswith("Z") and saved[1]["at"] > saved[0]["at"]
+    client.put("/api/dossier", json={"notes": "Note fictive"})
+    assert client.put("/api/dossier", json={"framing": new}).json()["framing_versions"] == saved
+
+
 def test_reviews_are_per_visitor_and_erased(client):
     client.put("/api/reviews", json={"key": KEY, "verdict": "validated", "reason": "même avatar"})
     client.put("/api/dossier", json={"notes": "n"})

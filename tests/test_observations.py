@@ -70,6 +70,44 @@ def test_compare_separates_every_case():
     assert out["unchanged"] == 1
 
 
+def test_stable_ids_distinguish_rename_reassignment_and_outage():
+    def profile(host, user, platform, module, **ids):
+        return acc(domain=host, url=f"https://{host}/{user}", platform=platform, module=module, data={"username": user, **ids})
+
+    before = observe([
+        profile("bsky.app", "ancien_fictif", "Bluesky", "bluesky", did="did:plc:fiction1"),
+        profile("github.com", "alias_fictif", "GitHub", "wmn"),
+        profile("github.com", "alias_fictif", "GitHub", "maigret", github_id=987),
+        profile("gitlab.com", "indisponible_fictif", "GitLab", "gitlab", user_id=13),
+        profile("twitch.tv", "quota_fictif", "Twitch", "twitch_ivr", twitch_id="999"),
+        profile("mastodon.exemple.invalid", "alias_fictif", "Mastodon A", "mastodon", user_id=42),
+    ])
+    after = observe([
+        profile("bsky.app", "nouveau_fictif", "Bluesky", "bluesky", did="did:plc:fiction1"),
+        profile("github.com", "alias_fictif", "GitHub", "github_email", github_id=654),
+        acc(platform="GitLab", url="https://gitlab.com/indisponible_fictif", module="gitlab", exists=None,
+            status_detail="blocked"),
+        acc(platform="twitch_ivr", category="info", url=None, module="twitch_ivr", exists=None, status_detail="quota"),
+        profile("autre.exemple.invalid", "nouveau_fictif", "Mastodon B", "mastodon", user_id=42),
+    ])
+    out = compare(before, after)
+    assert [(o["platform"], o["changes"][0]["before"], o["changes"][0]["after"]) for o in out["renamed"]] == [
+        ("Bluesky", "ancien_fictif", "nouveau_fictif")]
+    assert [(o["platform"], o["stable_id"]) for o in out["reassigned"]] == [("GitHub", "654")]
+    assert [(o["platform"], o["cause"]) for o in out["unreachable"]] == [("GitLab", "blocked"), ("Twitch", "quota")]
+    assert [o["platform"] for o in out["appeared"]] == ["Mastodon B"]
+    assert [o["platform"] for o in out["not_rerun"]] == ["Mastodon A"]
+    assert out["disappeared"] == out["changed"] == []
+
+
+def test_legacy_or_conflicting_id_does_not_infer_reassignment():
+    older = acc(data={"user_id": 12})
+    conflicting = observe([older, acc(module="fake", data={"user_id": 13})])
+    new = observe([acc(data={"user_id": 14})])
+    assert compare(conflicting, new)["reassigned"] == []
+    assert compare(observe([acc()]), new)["reassigned"] == []
+
+
 def test_compare_route_orders_searches_and_stays_per_visitor(tmp_path, monkeypatch):
     import asyncio
     import time

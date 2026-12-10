@@ -66,8 +66,12 @@
         <section class="panel screen-panel" aria-labelledby="framing-title">
           <h2 id="framing-title">Fiche de cadrage</h2>
           <p class="muted">Reprise dans la section « Périmètre et méthode » du rapport. Gardée sur le serveur pour ce navigateur.</p>
-          <label class="report-full">Objectif
+          <label class="report-full">Mandat
+            <input id="fr-mandate" type="text" maxlength="1000"></label>
+          <label class="report-full">Finalité
             <input id="fr-objective" type="text" maxlength="1000" placeholder="Ce que l'enquête doit établir, et pourquoi"></label>
+          <label class="report-full">Périmètre
+            <input id="fr-scope" type="text" maxlength="1000"></label>
           <div class="report-meta">
             <label>Base légale
               <input id="fr-legal" type="text" maxlength="300" list="fr-legal-list" placeholder="Consentement, recherche sur soi…"></label>
@@ -86,6 +90,14 @@
             <option value="Audit de son propre domaine">
           </datalist>
           <p class="error" id="framing-expired" hidden>La date de fin du dossier est dépassée : remettez le rapport puis effacez le dossier (« Nouvelle analyse » sur l'écran Enquête).</p>
+          <details>
+            <summary>Historique des versions</summary>
+            <div id="framing-versions"></div>
+          </details>
+          <details>
+            <summary>Journal des remises</summary>
+            <div id="report-deliveries"></div>
+          </details>
         </section>
 
         <section class="panel screen-panel" aria-labelledby="texts-title">
@@ -113,14 +125,14 @@
   </main>
 
   <script src="/static/js/terms.js?v=2"></script>
-  <script src="/static/js/core.js?v=24"></script>
-  <script src="/static/js/search.js?v=26"></script>
-  <script src="/static/js/render.js?v=25"></script>
+  <script src="/static/js/core.js?v=25"></script>
+  <script src="/static/js/search.js?v=27"></script>
+  <script src="/static/js/render.js?v=26"></script>
   <script src="/static/js/graph.js?v=22"></script>
   <script src="/static/js/redaction.js?v=1"></script>
-  <script src="/static/js/report.js?v=25"></script>
-  <script src="/static/js/evidence.js?v=2"></script>
-  <script src="/static/js/rapport.js?v=1"></script>
+  <script src="/static/js/report.js?v=26"></script>
+  <script src="/static/js/evidence.js?v=3"></script>
+  <script src="/static/js/rapport.js?v=2"></script>
   <script type="module" src="/static/auth.js"></script>
 </body>
 </html>

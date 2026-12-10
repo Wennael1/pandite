@@ -13,11 +13,13 @@ from typing import Annotated
 
 import httpx
 from anyio import CancelScope
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi import Path as PathParam, Query as QueryParam
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from starlette.datastructures import UploadFile
+from starlette.formparsers import FormParser, MultiPartException, MultiPartParser
 
 from app.auth_routes import router as auth_router
 from app.auth_routes import secure_cookie
@@ -47,6 +49,7 @@ access.check_uvicorn_cli()
 def purge_expired() -> None:
     store.purge()
     purge_icons()
+    imint.image_history.purge()
 
 
 async def periodic_purge(stop: asyncio.Event) -> None:
@@ -146,6 +149,7 @@ class SearchRequest(BaseModel):
     type: InputType | None = None  # None = détection automatique
     modules: list[str] | None = None  # None = tous les modules actifs
     hypothesis: bool = False  # lancement manuel d’un pivot proposé
+    ancestor_keys: list[Annotated[str, Field(min_length=1, max_length=500)]] = Field(default_factory=list, max_length=100)
 
 
 class SearchResponse(BaseModel):
@@ -298,8 +302,10 @@ async def search(req: SearchRequest, request: Request):
     started, t0 = time.time(), time.monotonic()
     proposed = []
     journal: list[dict] = []
+    unshown: list[Result] = []
     audit.search_log.set(journal)
-    events = investigate(query, specs, app.state.client, only, hypothesis=req.hypothesis, record_health=True)
+    events = investigate(query, specs, app.state.client, only, hypothesis=req.hypothesis,
+                         ancestor_keys=req.ancestor_keys, record_health=True, unshown_observations=unshown)
     async with aclosing(events):
         async for ev in events:
             if ev.kind == "module":
@@ -313,7 +319,7 @@ async def search(req: SearchRequest, request: Request):
                 modules += ev.payload["modules"]
     elapsed = round(time.monotonic() - t0, 2)
     history_id = await store.history_add(session.sid, query.value, query.type.value, started, elapsed, summary,
-                                         journal, observe(results))
+                                         journal, observe(results + unshown))
     return SearchResponse(query=query, modules=modules, results=results, proposed_pivots=proposed,
                           history_id=history_id)
 
@@ -344,11 +350,12 @@ async def search_stream(req: SearchRequest, request: Request):
         journal: list[dict] = []
         audit.search_log.set(journal)  # chaque exécution de module y ajoute son entrée (runner.py)
         collected: list[Result] = []
+        unshown: list[Result] = []
         finished = False
         try:
             yield json.dumps({"type": "start", "query": query.model_dump(mode="json"),
                               "modules": [s.name for s in specs]}) + "\n"
-            async with aclosing(_stream_events(query, specs, only, req.hypothesis, loop, t0, summary, collected)) as lines:
+            async with aclosing(_stream_events(req, query, specs, only, loop, t0, summary, collected, unshown)) as lines:
                 async for line in lines:
                     yield line
             finished = True
@@ -357,19 +364,20 @@ async def search_stream(req: SearchRequest, request: Request):
                 # Recherche annulée (navigateur fermé, bouton Annuler) : rangée quand même, marquée « annulée ».
                 with CancelScope(shield=True):
                     await store.history_add(session.sid, query.value, query.type.value, started,
-                                            round(loop.time() - t0, 2), summary, journal, observe(collected),
+                                            round(loop.time() - t0, 2), summary, journal, observe(collected + unshown),
                                             cancelled=True)
         elapsed = round(loop.time() - t0, 2)
         history_id = await store.history_add(session.sid, query.value, query.type.value, started, elapsed, summary,
-                                             journal, observe(collected))
+                                             journal, observe(collected + unshown))
         yield json.dumps({"type": "done", "elapsed": elapsed, "history_id": history_id}) + "\n"
 
     return SearchStream(gen(), media_type="application/x-ndjson")
 
 
-async def _stream_events(query, specs, only, hypothesis, loop, t0, summary, collected):
+async def _stream_events(req, query, specs, only, loop, t0, summary, collected, unshown):
     """Lignes NDJSON `module`, `pivots` et `confirm` d'une enquête (voir search_stream)."""
-    events = investigate(query, specs, app.state.client, only, hypothesis=hypothesis, record_health=True)
+    events = investigate(query, specs, app.state.client, only, hypothesis=req.hypothesis,
+                         ancestor_keys=req.ancestor_keys, record_health=True, unshown_observations=unshown)
     async with aclosing(events):
         async for ev in events:
             if ev.kind == "confirm":
@@ -452,6 +460,7 @@ async def erase_me(request: Request):
     session: Session = request.state.session
     await store.session_delete(session.sid)
     session.erase()
+    imint.image_history.erase(session.sid)
     response = Response(status_code=204)
     response.delete_cookie(COOKIE, httponly=True, samesite="lax", secure=secure_cookie(request))
     return response
@@ -550,18 +559,46 @@ async def image_page():
 
 
 @app.post("/api/image")
-async def image_analysis(request: Request, file: UploadFile | None = File(None), url: str | None = Form(None)):
+async def image_analysis(request: Request):
     require_terms(request)
+    sid = request.state.session.sid
     try:
-        if file is not None and file.filename:
-            data = await file.read(imint.MAX_BYTES + 1)
-            return await imint.analyze(data, app.state.client)
-        if url and url.startswith(("http://", "https://")):
+        form = await image_form(request)
+        try:
+            file, url = form.get("file"), form.get("url")
+            data = await file.read(imint.MAX_BYTES + 1) if isinstance(file, UploadFile) and file.filename else None
+        finally:
+            await form.close()
+        if data is not None:
+            return await imint.analyze(data, app.state.client, sid=sid)
+        if isinstance(url, str) and url.startswith(("http://", "https://")):
             data = await imint.fetch_image(url)
-            return await imint.analyze(data, app.state.client, source_url=url)
+            return await imint.analyze(data, app.state.client, source_url=url, sid=sid)
+    except MultiPartException as e:
+        raise HTTPException(status_code=422, detail=e.message)
     except (ValueError, httpx.HTTPError) as e:
         raise HTTPException(status_code=422, detail=str(e))
     raise HTTPException(status_code=422, detail="envoyez une image ou l'adresse (http…) d'une image")
+
+
+class ImageMultipartParser(MultiPartParser):
+    # Le flux borné ci-dessous reste sous le seuil de bascule sur disque.
+    spool_max_size = imint.MAX_BYTES + 65536
+    max_file_size = spool_max_size  # Nom utilisé par les versions précédentes de Starlette.
+
+
+async def image_form(request: Request):
+    async def limited_stream():
+        length = 0
+        async for chunk in request.stream():
+            length += len(chunk)
+            if length > ImageMultipartParser.spool_max_size:
+                raise MultiPartException("image trop lourde (15 Mo max)")
+            yield chunk
+
+    if request.headers.get("content-type", "").startswith("multipart/form-data"):
+        return await ImageMultipartParser(request.headers, limited_stream(), max_files=1, max_fields=2).parse()
+    return await FormParser(request.headers, limited_stream()).parse()
 
 
 class ImagePlace(BaseModel):

@@ -30,8 +30,10 @@ function render() {
   let reportUpdated = false;
   for (const r of state.shown) {
     const item = report.items.get(reportKey(r));
-    if (item && (item.result.confirmation !== r.confirmation || item.result.module !== r.module
-                 || item.result.evidence_url !== r.evidence_url || item.result.collected_at !== r.collected_at)) {
+    if (item && item.history_id === state.historyId &&
+        (item.result.confirmation !== r.confirmation || item.result.module !== r.module
+         || item.result.evidence_url !== r.evidence_url || item.result.collected_at !== r.collected_at
+         || (item.result.ancestor_keys || []).join("\n") !== (r.ancestor_keys || []).join("\n"))) {
       item.result = r;
       reportUpdated = true;
     }
@@ -110,12 +112,13 @@ function renderPivots() {
   const box = $("#pivots");
   box.hidden = !state.pivots.length;
   if (!state.pivots.length) return;
-  box.replaceChildren(el("span", "pivots-title", "Pseudos relancés :"), ...state.pivots.map((p) => {
+  box.replaceChildren(el("span", "pivots-title", "Pivots relancés"), ...state.pivots.map((p) => {
     const chip = el("span", `pivot-chip${p.strong ? "" : " guess"}${p.status === "error" ? " failed" : ""}`);
     chip.append(el("b", null, p.value));
     const n = p.counts ? ` · ${p.counts.found} trouvé${p.counts.found > 1 ? "s" : ""} / ${p.counts.total}`
       : state.done ? "" : " · en cours";
     chip.append(el("span", null, ` ${p.strong ? "" : "(supposition) "}${p.source}${n}`));
+    if (fromRejected(p)) chip.append(el("span", "badge warn", REJECTED_ORIGIN));
     if (p.status === "error") chip.title = p.error || "erreur";
     return chip;
   }));
@@ -127,6 +130,7 @@ function renderProposedPivots() {
   box.replaceChildren(el("span", "pivots-title", "Pivots proposés"), ...state.proposedPivots.map((p) => {
     const chip = el("span", "pivot-chip guess");
     chip.append(el("b", null, p.value), el("span", null, p.source));
+    if (fromRejected(p)) chip.append(el("span", "badge warn", REJECTED_ORIGIN));
     if (p.type === "id") return chip;
     const btn = el("button", "btn small", "Lancer");
     btn.type = "button";
@@ -376,7 +380,8 @@ function cardId(r) { return r.data?._id ? `card-${r.data._id}` : `card-${r.modul
 const cardCache = new Map();
 function cardSignature(r) {
   return [bucket(r), r.platform, r.module, r.url, r.confirmation, r.confirmation_reason, r.via, r.error, r.availability, r.evidence_url, r.collected_at, r.created_at,
-    r.data?._sources?.join(", "), Object.keys(r.data || {}).length, JSON.stringify(reviewOf(r)), capturesOf(r).length].join("");
+    r.data?._sources?.join(", "), Object.keys(r.data || {}).length, JSON.stringify(reviewOf(r)), fromRejected(r),
+    capturesOf(r).length].join("");
 }
 
 function buildCard(r) {
@@ -388,7 +393,7 @@ function buildCard(r) {
   node.querySelector(".platform").textContent = r.platform;
   node.querySelector(".module").textContent = r.module;
   const sources = r.data?._sources || [];
-  if (sources.length > 1) node.querySelector(".sources").textContent = `Sources concordantes · ${sources.join(", ")}`;
+  if (sources.length > 1) node.querySelector(".sources").textContent = `Modules · ${sources.join(", ")}`;
   const status = node.querySelector(".status");
   status.textContent = STATUS_TEXT[b];
   status.classList.add(STATUS_CLASS[b]);
@@ -415,7 +420,9 @@ function buildCard(r) {
   renderData(node.querySelector(".data"), r.data);
   node.querySelector(".err").textContent = r.error || "";
   node.querySelector(".login-btn").hidden = b !== "action";
-  node.querySelector(".via").textContent = r.via ? `via ${r.via}` : "";
+  const via = node.querySelector(".via");
+  via.textContent = r.via ? `via ${r.via}` : "";
+  if (fromRejected(r)) via.prepend(el("span", "badge warn", REJECTED_ORIGIN), " ");
   const cf = node.querySelector(".confirm");
   cf.textContent = [availabilityLabel(r), r.confirmation_reason].filter(Boolean).join(" · ");
   cf.classList.toggle("ok", isConfirmed(r) === 1);

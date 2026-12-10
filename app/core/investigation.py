@@ -18,7 +18,7 @@ from collections.abc import Sequence, Set
 from contextlib import aclosing
 from dataclasses import dataclass, field
 from typing import AsyncIterator
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 import httpx
 
@@ -27,6 +27,7 @@ from app.core.avatars import AvatarHash, avatar_url, fingerprint_urls
 from app.core.domains import registrable_domain
 from app.core.inputs import parse_input
 from app.core.models import InputType, Pivot, Query, Result
+from app.core.observations import observation_key
 from app.core.registry import ModuleSpec, modules_for
 from app.core.runner import iter_modules
 from app.core.status import INFO_MODULES, LINK_MODULES, annotate
@@ -36,7 +37,7 @@ MAX_PIVOTS = 4
 MAX_HOPS = 2  # relances de relances : 2 sauts au plus
 MAX_PIVOTS_LATER_HOPS = 3
 # le service répond directement pour l'email cherché : pas besoin d'une 2e source
-DIRECT_MODULES = {"ghunt", "lastpass", "github_email", "pgp_keys"}
+DIRECT_MODULES = {"ghunt", "github_email", "pgp_keys"}
 # sources qui testent l'email lui-même (et non un pseudo)
 EMAIL_LINKED = {"user_scanner", "ghunt", "lastpass", "gravatar", "github_email", "xposedornot", "pgp_keys"}
 # modules d'infrastructure ou d'information : pas des comptes, pas de confirmation
@@ -180,7 +181,31 @@ def _keybase_profile_attached(r: Result) -> bool:
 
 
 def _availability_only(r: Result) -> bool:
-    return base_module(r) == "user_scanner" or r.availability is not None or bool(r.data.get("_availability_only"))
+    return base_module(r) in {"user_scanner", "lastpass"} or r.availability is not None or bool(r.data.get("_availability_only"))
+
+
+def _primary_sources(r: Result) -> set[tuple[str, str]]:
+    sources = set()
+    for kind, url in (("profile", r.url), ("endpoint", r.evidence_url)):
+        if not url:
+            continue
+        try:
+            parsed = urlsplit(url)
+            host = (parsed.hostname or "").rstrip(".").removeprefix("www.")
+            if not host:
+                continue
+            host = DOMAIN_ALIASES.get(host, host)
+            path = unquote(parsed.path).rstrip("/")
+            # Les sondes API et les pages du service publient le même profil.
+            if kind == "endpoint":
+                sources.add(("endpoint", host))
+            if kind == "profile":
+                if host in {"gitlab.com", "codeberg.org", "github.com"}:
+                    path = path.lower()
+                sources.add(("profile", host + path))
+        except ValueError:
+            continue
+    return sources
 
 
 def email_gravatar_hashes(query: Query) -> frozenset[str]:
@@ -198,6 +223,7 @@ def confirm(results: list[Result], avatar_hashes: dict[str, AvatarHash] | None =
     email_hashes : empreintes Gravatar de l'email cherché ; un compte dont l'URL Gravatar
     (data.gravatar_hash, ex. Docker Hub) porte la même empreinte a été créé avec cet email."""
     accounts = [r for r in results if is_account(r)]
+    primary = {id(r): _primary_sources(r) for r in accounts}
     out: dict[str, dict] = {}
 
     def set_(r: Result, level: str, reason: str) -> None:
@@ -211,7 +237,7 @@ def confirm(results: list[Result], avatar_hashes: dict[str, AvatarHash] | None =
             set_(r, CONFIRMED, "l'avatar Gravatar du compte est calculé à partir de l'email cherché")
         elif origin == "pivot" and not r.data.get("_pivot_strong"):
             set_(r, POSSIBLE, "pseudo proposé : rattachement à vérifier")
-        elif mod == "user_scanner":
+        elif mod in {"user_scanner", "lastpass"}:
             continue  # même en relance, le test de disponibilité doit être recoupé
         elif r.data.get("keybase_proof"):
             kb = str(r.data.get("keybase_username") or "").lower()
@@ -238,7 +264,8 @@ def confirm(results: list[Result], avatar_hashes: dict[str, AvatarHash] | None =
         if not dom:
             set_(r, POSSIBLE, "plateforme inconnue")
             continue
-        others = [o for o in accounts if o is not r and base_module(o) != mod and result_domain(o) == dom]
+        others = [o for o in accounts if o is not r and base_module(o) != mod and result_domain(o) == dom
+                  and not primary[id(r)].intersection(primary[id(o)])]
         if user:
             # (e) même plateforme ET même pseudo qu'un compte confirmé
             same_anchor = [o for o in anchors if result_domain(o) == dom and _username(o) == user]
@@ -285,13 +312,15 @@ def confirm(results: list[Result], avatar_hashes: dict[str, AvatarHash] | None =
 
 async def investigate(query: Query, specs: list[ModuleSpec], client: httpx.AsyncClient,
                       only: set[str] | None = None, *, hypothesis: bool = False,
-                      record_health: bool = False) -> AsyncIterator[Event]:
+                      ancestor_keys: Sequence[str] = (), record_health: bool = False,
+                      unshown_observations: list[Result] | None = None) -> AsyncIterator[Event]:
     ids = itertools.count(1)
     run_id = uuid4().hex
     everything: list[Result] = []
 
     email_hashes = email_gravatar_hashes(query)
-    initial_pivot = (Pivot(type=query.type, value=query.value, source="pivot proposé", strong=False)
+    initial_pivot = (Pivot(type=query.type, value=query.value, source="pivot proposé", strong=False,
+                           ancestor_keys=list(ancestor_keys))
                      if hypothesis else None)
 
     def tag(results: list[Result], pivot: Pivot | None) -> list[Result]:
@@ -302,6 +331,7 @@ async def investigate(query: Query, specs: list[ModuleSpec], client: httpx.Async
             r.data["_id"] = f"{run_id}-{next(ids)}"
             if pivot:
                 r.via = f"{'email' if pivot.type is InputType.EMAIL else 'pseudo'} {pivot.value} ({pivot.source})"
+                r.ancestor_keys = pivot.ancestor_keys
                 if pivot.type is InputType.USERNAME and base_module(r) != "keybase":
                     r.data.setdefault("username", pivot.value)
                 r.data.update(_origin="pivot", _pivot_strong=pivot.strong, _pivot_domain=pivot.domain,
@@ -316,6 +346,10 @@ async def investigate(query: Query, specs: list[ModuleSpec], client: httpx.Async
                 r.pivots = [p.model_copy(update={"strong": False}) for p in r.pivots]
             elif base_module(r) == "pgp_keys" and result_domain(r) == "keybase.io" and not _keybase_profile_attached(r):
                 r.pivots = [p.model_copy(update={"strong": False}) for p in r.pivots]
+            key = r.data.setdefault("_key", observation_key(r))
+            if r.pivots:
+                ancestors = list(dict.fromkeys([*r.ancestor_keys, key]))
+                r.pivots = [p.model_copy(update={"ancestor_keys": ancestors}) for p in r.pivots]
         everything.extend(results)
         return results
 
@@ -397,8 +431,11 @@ async def investigate(query: Query, specs: list[ModuleSpec], client: httpx.Async
                     counts["total"] += 1
                     counts["found" if r.exists else "notfound" if r.exists is False else "unknown"] += 1
                 # relances : seuls les comptes trouvés sont montrés (le reste est résumé par les compteurs)
+                tagged = tag(results, p)
+                if unshown_observations is not None:
+                    unshown_observations.extend(r for r in tagged if not r.exists)
                 yield Event("module", {"module": f"{spec.name} · {p.value}", "elapsed": elapsed,
-                                       "results": [r for r in tag([r for r in results if r.exists], p)
+                                       "results": [r for r in tagged if r.exists
                                                    if not r.data.get("breach_only")]})
         finally:
             await cancel_and_wait(done_all, *([getter] if getter is not None else []))

@@ -26,7 +26,7 @@ def test_profile():
 
     result = lookup("panditezzq", handler)
     assert result.exists is True and result.url == "https://codeberg.org/Panditezzq"
-    assert result.data == {"username": "Panditezzq", "full_name": "Compte fictif",
+    assert result.data == {"username": "Panditezzq", "user_id": 7, "full_name": "Compte fictif",
                            "created": "2020-01-02T03:04:05+01:00", "bio": "Profil fictif"}
 
 

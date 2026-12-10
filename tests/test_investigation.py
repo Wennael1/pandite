@@ -85,6 +85,26 @@ def test_same_username_two_modules_is_probable_not_confirmed():
     assert c["a"] == "probable" and c["b"] == "probable" and c["c"] == "possible"
 
 
+def test_shared_profile_or_api_host_is_one_source():
+    wmn = R("wmn", "GitLab", domain="gitlab.com", username="alias_fictif", _id="wmn")
+    dedicated = R("gitlab", "GitLab", domain="gitlab.com", username="alias_fictif", _id="gitlab")
+    wmn.url = "http://www.gitlab.com/Alias_Fictif/?ref=test#bio"
+    dedicated.url = "https://gitlab.com/alias_fictif"
+    assert set(lv([wmn, dedicated]).values()) == {"possible"}
+    dedicated.url = "https://gitlab.com/users/alias_fictif"
+    wmn.evidence_url = "https://gitlab.com/api/v4/users?username=alias_fictif"
+    dedicated.evidence_url = "https://gitlab.com/api/v4/users/1234"
+    assert set(lv([wmn, dedicated]).values()) == {"possible"}
+    dedicated.evidence_url = "https://registre-fictif.test/api/users/1234"
+    assert set(lv([wmn, dedicated]).values()) == {"probable"}
+
+
+def test_lastpass_alone_stays_possible():
+    lastpass = R("lastpass", "LastPass", domain="lastpass.com", origin="email", _id="lp")
+    lastpass.availability = "taken"
+    assert lv([lastpass]) == {"lp": "possible"}
+
+
 def test_availability_check_is_never_sole_support():
     c = lv([R("wmn", "X", domain="x.com", username="beau", origin="username", _availability_only=True, _id="a"),
             R("maigret", "X", domain="x.com", username="beau", origin="username", _availability_only=True, _id="b")])
@@ -133,6 +153,32 @@ def test_investigate_relaunches_pivots():
     assert relaunched and relaunched[0].via.startswith("pseudo pseudo1")
     # pivot fort sans plateforme d'origine, seul soutien = une source sans pseudo : (d) -> possible
     assert relaunched[0].confirmation == "possible"
+
+
+def test_pivot_ancestry_follows_two_hops_and_manual_relanches(monkeypatch):
+    async def lookup(q, client):
+        labels = {"origine_fictive": (InputType.USERNAME, "alias_fictif"),
+                  "alias_fictif": (InputType.EMAIL, "alias@exemple.invalid")}
+        pivots = [Pivot(type=labels[q.value][0], value=labels[q.value][1], source="profil fictif")] if q.value in labels else []
+        return [Result(module="fictif", platform="Exemple", domain="exemple.invalid", exists=True,
+                       data={"username": q.value}, pivots=pivots)]
+
+    spec = ModuleSpec("fictif", frozenset({InputType.USERNAME, InputType.EMAIL}), lookup)
+    monkeypatch.setattr(inv, "modules_for", lambda *_: [spec])
+
+    async def run(value, **kwargs):
+        return [event async for event in inv.investigate(parse_input(value), [spec], None, **kwargs)]
+
+    events = asyncio.run(run("origine_fictive"))
+    root, child, grandchild = [r for e in events if e.kind == "module" for r in e.payload["results"]]
+    root_key, child_key = root.data["_key"], child.data["_key"]
+    assert child.ancestor_keys == [root_key]
+    assert grandchild.ancestor_keys == [root_key, child_key]
+    pivots = events[-1].payload["pivots"]
+    assert [p["ancestor_keys"] for p in pivots] == [[root_key], [root_key, child_key]]
+    manual = asyncio.run(run("alias_fictif", hypothesis=True, ancestor_keys=[root_key]))
+    assert manual[0].payload["results"][0].ancestor_keys == [root_key]
+    assert manual[-1].payload["proposed_pivots"][0]["ancestor_keys"] == [root_key, child_key]
 
 
 def test_gravatar_only_relaunches_verified_accounts():

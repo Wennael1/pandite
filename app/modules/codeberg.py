@@ -38,7 +38,7 @@ async def run(query: Query, client: httpx.AsyncClient) -> list[Result]:
             return [Result(**base, exists=False)]
         login = profile.get("login")
         if response.status_code == 200 and isinstance(login, str) and login.lower() == username.lower():
-            data = {"username": login, "full_name": profile.get("full_name"), "created": profile.get("created"),
+            data = {"username": login, "user_id": profile.get("id"), "full_name": profile.get("full_name"), "created": profile.get("created"),
                     "location": profile.get("location"), "website": profile.get("website"),
                     "bio": profile.get("description"), "pronouns": profile.get("pronouns"),
                     "avatar": profile.get("avatar_url"), "followers": profile.get("followers_count")}

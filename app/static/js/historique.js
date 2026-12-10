@@ -148,8 +148,9 @@ async function deleteSearch(h, snap, tr) {
 
 // ---------- comparaison de deux recherches (historique du serveur) ----------
 const COMPARE_GROUPS = [
+  ["renamed", "Renommages (même identifiant stable)"], ["reassigned", "Réattributions (même pseudo, identifiant différent)"],
   ["appeared", "Apparus"], ["disappeared", "Disparus (absence constatée)"], ["changed", "Changés"],
-  ["unreachable", "Sans réponse cette fois (rien n'est conclu)"], ["not_rerun", "Non relancés"],
+  ["unreachable", "Pannes ou accès bloqués (rien n’est conclu)"], ["not_rerun", "Non relancés"],
 ];
 function fillCompare() {
   const rows = history_.rows;

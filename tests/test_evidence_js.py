@@ -13,7 +13,7 @@ const vm = require("node:vm");
 const fs = require("node:fs");
 const calls = [];
 const fields = new Map();
-const field = (key) => fields.get(key) || fields.set(key, { value: "", checked: false, hidden: true, textContent: "",
+const field = (key) => fields.get(key) || fields.set(key, { value: "", checked: false, hidden: true, textContent: "", replaceChildren() {},
   focus() {}, showModal() { this.open = true; }, close() { this.open = false; } }).get(key);
 let radios = [];
 let responses = {};
@@ -28,7 +28,8 @@ const context = vm.createContext({
   document: {
     querySelector: (key) => key.startsWith('input[name="review-verdict"]') ? radios.find((x) => x.checked) : field(key),
     querySelectorAll: (key) => key.startsWith('input[name="review-verdict"]') ? radios : [],
-    createElement: (tag) => ({ tag, click() { calls.push({ download: this.download }); }, append() {}, classList: { add() {}, toggle() {} } }),
+    createElement: (tag) => ({ tag, children: [], click() { calls.push({ download: this.download }); },
+      append(...nodes) { this.children.push(...nodes); }, classList: { add() {}, toggle() {} } }),
   },
 });
 for (const file of ["core", "search", "render", "redaction", "report", "evidence"]) {
@@ -125,6 +126,7 @@ field("#fr-consent").value = "Personne concernée = analyste";
 field("#fr-end").value = "";
 responses["PUT /api/dossier"] = { status: 200, body: { ok: true } };
 const changed = run("readFraming")();
+await run("dossierWrite");
 run("showFramingExpiry")();
 console.log(JSON.stringify({ filled, unchanged, before, put: calls[calls.length - 1], changed,
   expired: !field("#framing-expired").hidden, rows: run("framingRows")(changed) }));
@@ -133,7 +135,7 @@ console.log(JSON.stringify({ filled, unchanged, before, put: calls[calls.length 
     assert out["before"] == 0  # rien n'a changé : pas d'écriture
     assert out["put"]["method"] == "PUT" and out["put"]["body"]["framing"]["end_date"] is None
     assert out["changed"]["consent"] == "Personne concernée = analyste" and out["expired"] is False
-    assert [r[0] for r in out["rows"]] == ["Objectif", "Base légale", "Consentement", "Destinataire"]
+    assert [r[0] for r in out["rows"]] == ["Finalité", "Base légale", "Consentement", "Destinataire"]
 
 
 JOURNAL = """{ id: 7, query: "fictif_42", type: "username", started_at: 1767225600, duration: 2.5, journal: [

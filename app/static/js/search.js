@@ -48,6 +48,7 @@ async function search(ev, pivot = null) {
     query: null, modules: [], results: [], pivots: [], proposedPivots: [], incomplete: [], done: false,
     cancelled: false, interrupted: false, elapsedFinal: null, historyId: null,
     hypothesis: !!pivot || (state.hypothesis && state.query?.value === q),
+    ancestorKeys: pivot?.ancestor_keys || (state.query?.value === q ? state.ancestorKeys : []) || [],
     tabChosen: false, abort, shown: [], t0: performance.now(),
   });
   updateReportBtn(); // le dossier d'enquête est conservé entre les recherches
@@ -61,7 +62,7 @@ async function search(ev, pivot = null) {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ query: q, type: pivot?.type || state.forcedType || null,
-        modules: selectedModules(), hypothesis: !!state.hypothesis }),
+        modules: selectedModules(), hypothesis: !!state.hypothesis, ancestor_keys: state.ancestorKeys }),
       signal: abort.signal,
     });
   } catch (e) {
@@ -148,6 +149,7 @@ function searchId() {
 function snapshot() {
   return {
     id: searchId(), value: state.query.value, type: state.query.type, hypothesis: state.hypothesis,
+    ancestorKeys: state.ancestorKeys,
     at: new Date().toISOString(), counts: counts(), cancelled: state.cancelled, interrupted: state.interrupted,
     elapsed: state.elapsedFinal != null ? state.elapsedFinal : (performance.now() - state.t0) / 1000,
     query: state.query, results: state.results, modules: state.modules, historyId: state.historyId,
@@ -223,6 +225,7 @@ function restoreSnapshot(snap) {
     query: snap.query, results: snap.results || [], modules: snap.modules || [],
     pivots: snap.pivots || [], proposedPivots: snap.proposedPivots || [], incomplete: snap.incomplete || [], shown: [],
     done: true, hypothesis: !!snap.hypothesis, cancelled: !!snap.cancelled, interrupted: !!snap.interrupted, tabChosen: false, abort: null,
+    ancestorKeys: snap.ancestorKeys || [],
     text: "", elapsedFinal: snap.elapsed, activeId: snap.id, historyId: snap.historyId || null,
   });
   $("#q").value = snap.query?.value || "";

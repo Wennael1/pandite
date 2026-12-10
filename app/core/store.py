@@ -330,20 +330,49 @@ async def review_set(sid: str, key: str, verdict: str | None, reason: str = "", 
 def _dossier_get(sid: str) -> dict:
     with _connect() as con:
         row = con.execute("SELECT data_json, updated_at FROM dossier WHERE sid=?", (sid,)).fetchone()
-    return {**json.loads(row[0]), "updated_at": row[1]} if row else {}
+    return _dossier_data(row)
+
+
+def _framing_version(framing: dict, timestamp: float) -> dict:
+    return {"at": datetime.fromtimestamp(timestamp, timezone.utc).isoformat().replace("+00:00", "Z"),
+            "framing": framing}
+
+
+def _dossier_data(row) -> dict:
+    if not row:
+        return {}
+    data = json.loads(row[0])
+    # Le dernier enregistrement du dossier est le seul horodatage disponible pour l'ancienne fiche.
+    if "framing_versions" not in data and any(data.get("framing", {}).values()):
+        data["framing_versions"] = [_framing_version(data["framing"], row[1])]
+    return {**data, "updated_at": row[1]}
 
 
 async def dossier_get(sid: str) -> dict:
     return await run(_dossier_get, sid)
 
 
-def _dossier_save(sid: str, data: dict) -> None:
+def _dossier_save(sid: str, changes: dict, delivery: dict | None = None) -> dict:
     with _connect() as con:
-        con.execute("INSERT OR REPLACE INTO dossier VALUES (?, ?, ?)", (sid, json.dumps(data), time.time()))
+        con.execute("BEGIN IMMEDIATE")
+        previous = _dossier_data(con.execute("SELECT data_json, updated_at FROM dossier WHERE sid=?", (sid,)).fetchone())
+        now = time.time()
+        previous.pop("updated_at", None)
+        data = {**previous, **changes}
+        if "framing" in changes:
+            old = previous.get("framing", {})
+            framing = {**old, **changes["framing"]}
+            data["framing"] = framing
+            if {k: v for k, v in old.items() if v} != {k: v for k, v in framing.items() if v}:
+                data["framing_versions"] = [*previous.get("framing_versions", []), _framing_version(framing, now)]
+        if delivery is not None:
+            data["deliveries"] = [*previous.get("deliveries", []), delivery][-50:]
+        con.execute("INSERT OR REPLACE INTO dossier VALUES (?, ?, ?)", (sid, json.dumps(data), now))
+    return data
 
 
-async def dossier_save(sid: str, data: dict) -> None:
-    await _write(_dossier_save, sid, data)
+async def dossier_save(sid: str, data: dict, *, delivery: dict | None = None) -> dict:
+    return await _write(_dossier_save, sid, data, delivery)
 
 
 def _dossier_delete(sid: str) -> None:

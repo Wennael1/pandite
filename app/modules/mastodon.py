@@ -95,7 +95,7 @@ async def inspect_instance(client: httpx.AsyncClient, host: str, username: str) 
         return result
 
     fields = profile.get("fields")
-    data = {"created": profile.get("created_at"), "full_name": profile.get("display_name"),
+    data = {"user_id": profile.get("id"), "created": profile.get("created_at"), "full_name": profile.get("display_name"),
             "avatar": profile.get("avatar_static"), "verified_links": verified_links(fields) if isinstance(fields, list) else []}
     # l'API arrondit created_at au jour ; l'ID (snowflake) donne l'heure exacte de création
     exact = mastodon_created_at(profile.get("id"))

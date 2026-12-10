@@ -47,7 +47,7 @@ async def run(query: Query, client: httpx.AsyncClient) -> list[Result]:
 
     login = user["username"]
     email = user.get("public_email") if isinstance(user.get("public_email"), str) else ""
-    data = {"username": login, "full_name": user.get("name") or None, "state": user.get("state"),
+    data = {"username": login, "user_id": user.get("id"), "full_name": user.get("name") or None, "state": user.get("state"),
             "avatar": user.get("avatar_url") or None, "public_email": email or None,
             "gravatar_hash": gravatar_hash(user.get("avatar_url"))}
     pivots = ([Pivot(type=InputType.EMAIL, value=email.lower(), source=f"GitLab : email public de {login}")]

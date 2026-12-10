@@ -45,7 +45,7 @@ def test_github_cache_is_private_to_the_session_and_token(tmp_path, monkeypatch)
         auth = req.headers.get("authorization", "anonymous")
         calls.append(auth)
         return httpx.Response(200, json={"total_count": 100, "items": [
-            {"repository": {"private": False}, "author": {"login": auth.split()[-1]}},
+            {"repository": {"private": False}, "author": {"login": auth.split()[-1], "id": 321}},
             {"repository": {"private": True}, "author": {"login": "private"}},
             {"repository": {"private": False, "visibility": "internal"}, "author": {"login": "internal"}},
             {"author": {"login": "unknown"}},
@@ -57,7 +57,7 @@ def test_github_cache_is_private_to_the_session_and_token(tmp_path, monkeypatch)
                                    (None, "anonymous")]:
                 set_current(session)
                 got = await github_email._search("jd@example.com", c)
-                assert got == {"total": 1, "logins": [login], "names": []}
+                assert got == {"total": 1, "logins": [login], "names": [], "ids": {login: 321}}
             first.set_key("github", None)
             set_current(first)
             assert (await github_email._search("jd@example.com", c))["logins"] == ["anonymous"]

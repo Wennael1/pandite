@@ -53,6 +53,7 @@ class Pivot(BaseModel):
     strong: bool = True  # False = simple supposition (ex. début de l'adresse email)
     domain: str | None = None  # plateforme où cet identifiant est déjà connu (sert de preuve pour confirmer)
     profile_link: bool = False  # lien explicite dont la force dépend de la confirmation du profil source
+    ancestor_keys: list[str] = Field(default_factory=list)
 
 
 class Result(BaseModel):
@@ -72,6 +73,7 @@ class Result(BaseModel):
     error: str | None = None
     pivots: list[Pivot] = Field(default_factory=list)  # identifiants à relancer
     via: str | None = None  # résultat obtenu par relance : « pseudo beaulebens (Gravatar : compte X lié) »
+    ancestor_keys: list[str] = Field(default_factory=list)  # clés des résultats à l'origine de la relance
     confirmation: str | None = None  # niveau : « confirmé » / « probable » / « possible » (voir investigation.py)
     confirmation_reason: str | None = None  # pourquoi ce niveau (affiché à l'utilisateur)
     # cause d'un inconnu : timeout | blocked | network | action_required | quota | error (app/core/status.py)

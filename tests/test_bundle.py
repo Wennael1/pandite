@@ -161,6 +161,8 @@ def test_bundle_route_full_and_redacted(client, monkeypatch):
         assert z.read("rapport.pdf") == b"%PDF-fictif"
     assert "captures/capture-01.png" in names and dossier["reviews"]["k"]["reason"] == "même avatar"
     assert dossier["notes"] == "note fictive" and journal["journal"][0]["module"] == "wmn"
+    assert dossier["framing_versions"] == client.get("/api/dossier").json()["framing_versions"]
+    assert dossier["framing_versions"][0]["framing"]["recipient"] == "Moi"
     assert journal["started_at"].endswith("Z")
 
     # la remise est tracée, et un PUT du dossier ne l'efface pas
@@ -179,6 +181,25 @@ def test_bundle_route_full_and_redacted(client, monkeypatch):
     assert "journal/recherche-01.json" in names and 'filename="osint-expurge-' in r.headers["content-disposition"]
     assert verify_zip(r.content)[0] == []
     assert len(client.get("/api/dossier").json()["deliveries"]) == 2
+
+
+def test_delivery_journal_flags_previously_delivered_descendants(client, monkeypatch):
+    monkeypatch.setattr(report_pdf, "available", lambda: False)
+    source = "account|origine.invalid|fictif"
+    descendant = "account|secondaire.invalid|alias_fictif"
+    body = {"report_html": "<p>Exemple fictif</p>", "report_md": "Exemple fictif"}
+    direct = client.post("/api/bundle", json={**body, "items": [{"key": source}]})
+    pivoted = client.post("/api/bundle", json={**body, "redacted": True,
+                                              "items": [{"key": descendant, "ancestor_keys": [source]}]})
+    unrelated = client.post("/api/bundle", json=body)
+    assert all(r.status_code == 200 for r in (direct, pivoted, unrelated))
+    assert client.put("/api/reviews", json={"key": source, "verdict": "false_positive",
+                                           "reason": "Homonyme fictif"}).status_code == 200
+    journal = client.get("/api/dossier").json()["deliveries"]
+    assert [d["items_to_review"] for d in journal] == [[source], [descendant], []]
+    with zipfile.ZipFile(io.BytesIO(pivoted.content)) as z:
+        assert all(source.encode() not in z.read(name) for name in z.namelist())
+    assert verify_zip(pivoted.content)[0] == []
 
 
 def test_bundle_route_refuses_foreign_pieces_and_falls_back_to_html(client, monkeypatch):

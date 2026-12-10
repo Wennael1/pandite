@@ -191,7 +191,7 @@ function reportModel({ persist = true, redacted = $("#report-redacted").checked 
   }
   meta.notes = $("#rm-notes").value.trim();
   meta.framing = readFraming(persist);
-  if (persist && meta.notes !== dossier.notes) { dossier.notes = meta.notes; saveDossier(); }
+  if (persist && meta.notes !== dossier.notes) { dossier.notes = meta.notes; saveDossier({ notes: meta.notes }); }
   const rows = reportEntries().map((it) => ({
     result: it.result,
     query: it.query,
@@ -199,6 +199,7 @@ function reportModel({ persist = true, redacted = $("#report-redacted").checked 
     level: entryLevel(it),
     evidence: entryEvidence(it),
     review: reviewOf(it.result),
+    rejected_origin: fromRejected(it.result),
     history_id: it.history_id || null,
     captures: capturesOf(it.result).map(({ id, url, final_url, status, captured_at, png_sha256, html_sha256 }) =>
       ({ id, url, final_url, status, captured_at, png_sha256, html_sha256 })),
@@ -410,7 +411,8 @@ function reportContent({ meta, rows, journals }, { icons = new Map(), photo = nu
       analysis.push({ ul: [...hubs].map(([via, xs]) => {
         const v = parseVia(via);
         return [{ t: v.value, mono: true }, ` (${v.kind}${v.source ? `, découvert par ${v.source}` : ""}) → `,
-          ...xs.flatMap((x, i) => [i ? ", " : "", x.result.platform, " ", { ref: x.sid }])];
+          ...xs.flatMap((x, i) => [i ? ", " : "", x.result.platform, " ", { ref: x.sid }]),
+          xs.some((x) => x.rejected_origin) ? ` · ${REJECTED_ORIGIN}` : ""];
       }) });
     }
   }
@@ -437,6 +439,9 @@ function reportContent({ meta, rows, journals }, { icons = new Map(), photo = nu
 
   // annexes
   const annexes = [
+    ...(items.some((x) => x.rejected_origin) ? [{ title: "Éléments à revoir", blocks: [{ ul:
+      items.filter((x) => x.rejected_origin).map((x) => [ref(x), " ", x.result.platform, ` · ${REJECTED_ORIGIN}`]),
+    }] }] : []),
     { title: "Journal des sources", blocks: [{ table: {
       head: ["Réf.", "Élément", "URL probante", "Module", "Collecte (UTC)", "Archives"],
       rows: items.map((x) => {

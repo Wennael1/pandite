@@ -347,6 +347,7 @@ window.imint = (() => {
     $("#img-result").hidden = false;
     $("#img-tools").href = `/outils#${new URLSearchParams({ type: "image", q: url || "" })}`;
     const prev = $("#img-preview");
+    if (prev.src.startsWith("blob:")) URL.revokeObjectURL(prev.src);
     const preview = url ? d.preview : file && URL.createObjectURL(file);
     if (preview) prev.src = preview;
     else prev.removeAttribute("src");
@@ -354,6 +355,12 @@ window.imint = (() => {
     const dl = $("#img-facts");
     dl.replaceChildren();
     fact(dl, "Format", `${d.format || "?"} · ${d.width}×${d.height} · ${Math.round(d.bytes / 1024)} Ko`);
+    if (d.similarity) {
+      fact(dl, "Image analysée dans la session", `n° ${d.similarity.number}`);
+      for (const match of d.similarity.related) {
+        fact(dl, "Indice de similarité", `Recadrage ou annotation possible entre cette image et l’image n° ${match.image} · score de concordance ${match.score}/100`);
+      }
+    }
     for (const [k, v] of Object.entries(d.exif || {})) fact(dl, LABELS[k] || k, v);
     if (d.gps) {
       fact(dl, "GPS", `${d.gps.lat}, ${d.gps.lon}${d.gps.altitude_m != null ? ` · ${d.gps.altitude_m} m` : ""}`);

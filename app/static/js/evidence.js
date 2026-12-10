@@ -98,44 +98,85 @@ async function captureResult(r, btn) {
 
 // ---------- dossier : notes (et fiche de cadrage) ----------
 const dossier = { notes: "", framing: {}, expired: false };
+let dossierWrite = Promise.resolve(true);
 async function loadDossier() {
   try {
     const r = await fetch("/api/dossier");
-    if (r.ok) Object.assign(dossier, await r.json());
+    if (r.ok) {
+      Object.assign(dossier, await r.json());
+      renderDossierHistory();
+    }
   } catch {}
 }
-async function saveDossier() {
-  const body = { notes: dossier.notes, framing: dossier.framing };
+function saveDossier(changes) {
+  dossierWrite = dossierWrite.then(() => writeDossier(changes));
+  return dossierWrite;
+}
+async function writeDossier(changes) {
   try {
     const r = await fetch("/api/dossier", {
-      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(changes), keepalive: true,
     });
     if (!r.ok) {
       const d = await r.json().catch(() => ({}));
       throw new Error(d.detail?.[0]?.msg || `erreur ${r.status}`);
     }
+    dossier.framing_versions = (await r.json()).framing_versions;
+    renderDossierHistory();
     return true;
   } catch (e) {
     const note = $("#report-note");
-    note.textContent = `Dossier non enregistré sur le serveur : ${e.message}`;
-    note.hidden = false;
+    if (note) {
+      note.textContent = `Dossier non enregistré sur le serveur : ${e.message}`;
+      note.hidden = false;
+    }
     return false;
   }
 }
 // « Nouvelle analyse » : notes, cadrage et relectures du dossier sont effacés sur le serveur
 async function resetDossier() {
+  await dossierWrite;
   reviews.clear();
   captures.clear();
-  Object.assign(dossier, { notes: "", framing: {}, expired: false });
+  Object.assign(dossier, { notes: "", framing: {}, expired: false, framing_versions: [], deliveries: [] });
   try { await fetch("/api/dossier", { method: "DELETE" }); } catch {}
 }
 
 // ---------- fiche de cadrage (écran Rapport) ----------
-const FRAMING_FIELDS = { objective: "#fr-objective", legal_basis: "#fr-legal", consent: "#fr-consent",
+const FRAMING_FIELDS = { mandate: "#fr-mandate", objective: "#fr-objective", scope: "#fr-scope",
+  legal_basis: "#fr-legal", consent: "#fr-consent",
   recipient: "#fr-recipient", end_date: "#fr-end" };
 function fillFraming() {
   for (const [k, id] of Object.entries(FRAMING_FIELDS)) $(id).value = dossier.framing?.[k] || "";
   showFramingExpiry();
+  renderDossierHistory();
+}
+function renderDossierHistory() {
+  const versions = $("#framing-versions"), deliveries = $("#report-deliveries");
+  if (!versions || !deliveries) return;
+  const list = el("ol");
+  for (const version of [...(dossier.framing_versions || [])].reverse()) {
+    const row = el("li");
+    const details = el("details");
+    const fields = el("dl");
+    for (const [label, value] of framingRows(version.framing)) {
+      fields.append(el("dt", null, label), el("dd", null, value));
+    }
+    details.append(el("summary", null, fmtUtc(version.at)), fields.children.length ? fields : el("p", null, "Fiche vide"));
+    row.append(details);
+    list.append(row);
+  }
+  versions.replaceChildren(list.children.length ? list : el("p", "muted", "Aucune version enregistrée."));
+  const journal = el("ul");
+  for (const delivery of [...(dossier.deliveries || [])].reverse()) {
+    const row = el("li", null, [fmtUtc(delivery.at), delivery.recipient, delivery.redacted ? "Expurgée" : "Complète",
+      `SHA-256 ${delivery.sha256}`].filter(Boolean).join(" · "));
+    if (delivery.items_to_review?.length) {
+      row.append(" ", el("span", "badge warn", "À revoir"), el("p", null, delivery.items_to_review.join(", ")));
+    }
+    journal.append(row);
+  }
+  deliveries.replaceChildren(journal.children.length ? journal : el("p", "muted", "Aucune remise enregistrée."));
 }
 function showFramingExpiry() {
   const end = $("#fr-end").value;
@@ -149,11 +190,12 @@ function readFraming(persist = true) {
   const norm = (f) => JSON.stringify(Object.keys(FRAMING_FIELDS).map((k) => f?.[k] || null));
   if (persist && norm(framing) !== norm(dossier.framing)) {
     dossier.framing = framing;
-    saveDossier();
+    saveDossier({ framing });
   }
   return framing;
 }
-const LEGAL_LABELS = [["objective", "Objectif"], ["legal_basis", "Base légale"], ["consent", "Consentement"],
+const LEGAL_LABELS = [["mandate", "Mandat"], ["objective", "Finalité"], ["scope", "Périmètre"],
+  ["legal_basis", "Base légale"], ["consent", "Consentement"],
   ["recipient", "Destinataire"], ["end_date", "Fin de conservation du dossier"]];
 // lignes « Périmètre et méthode » tirées de la fiche de cadrage
 function framingRows(framing) {
@@ -234,19 +276,25 @@ async function downloadBundle() {
   const label = btn.textContent;
   btn.disabled = true; btn.textContent = "Préparation du paquet…"; note.hidden = true;
   try {
+    if (!await dossierWrite) throw new Error("La dernière modification du dossier n’a pas été enregistrée.");
+    await loadDossier();
     const html = await buildReport(model, { forPdf: true }); // joint aussi les journaux d'audit
     const body = {
       report_html: html, report_md: reportMarkdown(reportContent(model)),
       title: model.meta.case || "Rapport OSINT", classification: model.meta.class || "", redacted,
       history_ids: [...new Set(model.rows.map((x) => x.history_id).filter(Boolean))],
+      items: reportEntries().map(({ result }) => ({ key: resultKey(result), ancestor_keys: result.ancestor_keys || [] }))
+        .filter((item) => item.key),
       // version expurgée : aucune capture (une image ne se masque pas), journaux et dossier masqués ici
       capture_ids: redacted ? [] : [...new Set(model.rows.flatMap((x) => (x.captures || []).map((c) => c.id)))],
     };
     if (redacted) {
       body.journals = model.journals || [];
       const masked = redactExport({ targets: reportTargets(), framing: dossier.framing || {}, notes: dossier.notes || "",
+        framing_versions: dossier.framing_versions || [],
         reviews: reviewsFor(reportEntries().map((e) => e.result)) });
-      body.dossier = { framing: masked.framing, notes: masked.notes, reviews: masked.reviews };
+      body.dossier = { framing: masked.framing, framing_versions: masked.framing_versions,
+        notes: masked.notes, reviews: masked.reviews };
     }
     const r = await fetch("/api/bundle", {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
@@ -258,6 +306,7 @@ async function downloadBundle() {
     const fingerprint = r.headers.get("X-Bundle-SHA256") || "";
     const name = /filename="([^"]+)"/.exec(r.headers.get("Content-Disposition") || "")?.[1] || "remise.zip";
     saveBlob(await r.blob(), name);
+    await loadDossier();
     note.textContent = `Paquet téléchargé. Empreinte à transmettre par un autre canal que le paquet : ${fingerprint}. `
       + "Le destinataire la vérifie avec « python verifier.py " + name + " » (fichier inclus).";
   } catch (e) {

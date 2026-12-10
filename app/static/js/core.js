@@ -64,6 +64,8 @@ const reviews = new Map();
 const resultKey = (r) => r.data?._key || null;
 const reviewOf = (r) => (resultKey(r) && reviews.get(resultKey(r))) || null;
 const isRejected = (r) => reviewOf(r)?.verdict === "false_positive";
+const fromRejected = (item) => (item.ancestor_keys || []).some((key) => reviews.get(key)?.verdict === "false_positive");
+const REJECTED_ORIGIN = "Issu d’un résultat rejeté";
 async function loadReviews() {
   try {
     const r = await fetch("/api/reviews");
@@ -166,6 +168,7 @@ function mergeAccounts(rs, dom) {
     && sourceName(r) !== "user_scanner").map(sourceName))];
   return {
     ...rep,
+    ancestor_keys: [...new Set(rs.filter((r) => r.exists === rep.exists).flatMap((r) => r.ancestor_keys || []))],
     platform: PLATFORM_NAME[dom] || rep.platform,
     module: modules.join(", "),
     data: { ...data, _id: rep.data?._id, _key: rep.data?._key, _group: rs[0].data?._id, _sources: agreements, _merged: rs.length },

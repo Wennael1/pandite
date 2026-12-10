@@ -112,6 +112,7 @@ function reportRowNode(it, index, total) {
   const rv = reviewOf(r);
   if (rv?.verdict) ctrls.append(el("span", `badge ${rv.verdict === "validated" ? "ok" : "warn"}`,
     rv.verdict === "validated" ? "Validé" : "Faux positif"));
+  if (fromRejected(r)) ctrls.append(el("span", "badge warn", `À revoir · ${REJECTED_ORIGIN}`));
   li.append(head, ctrls);
 
   // glisser-déposer (bonus : les boutons ↑ ↓ font la même chose au clavier)

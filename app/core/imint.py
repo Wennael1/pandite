@@ -11,6 +11,7 @@ Une image republiée par un réseau social a presque toujours perdu son EXIF : c
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import io
@@ -23,6 +24,7 @@ from PIL import ExifTags, Image, ImageOps
 
 from app.core import imint_forensics, imint_meta, imint_sun, store
 from app.core.http import PANDITE_UA
+from app.core.imint_similarity import image_history
 from app.core.public_http import public_stream
 
 MAX_BYTES = 15 * 1024 * 1024
@@ -32,6 +34,7 @@ COMPONENTS = [
     ("image_exif", "Métadonnées EXIF : appareil, objectif, date de prise de vue, logiciel, auteur, n° de série"),
     ("image_geoloc", "Position GPS de la photo -> adresse (OpenStreetMap / Nominatim) et liens de cartes, Street View, Esri Wayback"),
     ("image_hash", "Empreintes SHA-256 et dHash (comparaison avec d'autres images ou avatars)"),
+    ("image_similarity", "Indices de recadrage ou d'annotation par comparaison locale des blocs en session"),
     ("image_reverse", "Recherche d'image inversée : Google Lens, Yandex, Bing, TinEye"),
     ("image_sun", "Position du soleil (azimut, élévation, ombres) au lieu et à l'heure de la photo : calcul local"),
     ("image_weather", "Météo historique (Open-Meteo) au lieu et à l'heure de la photo : sur demande, coordonnées seules"),
@@ -231,7 +234,7 @@ def _jsonable(v, depth: int = 0):
     return str(v)
 
 
-async def analyze(data: bytes, client: httpx.AsyncClient, source_url: str | None = None) -> dict:
+async def analyze(data: bytes, client: httpx.AsyncClient, source_url: str | None = None, *, sid: str | None = None) -> dict:
     if len(data) > MAX_BYTES:
         raise ValueError("image trop lourde (15 Mo max)")
     try:
@@ -266,6 +269,8 @@ async def analyze(data: bytes, client: httpx.AsyncClient, source_url: str | None
             out["sun"] = sun_at(gps["lat"], gps["lon"], when)
         except ValueError:
             pass
+    if sid:
+        out["similarity"] = await asyncio.to_thread(image_history.analyze, sid, img, out["sha256"])
     if source_url:
         out["reverse_search"] = reverse_search_links(source_url)
         # L'aperçu utilise les octets déjà validés et téléchargés par le serveur.

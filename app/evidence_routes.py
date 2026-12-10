@@ -79,7 +79,9 @@ async def review_put(body: Review, request: Request):
 # ---------- dossier : notes et fiche de cadrage ----------
 
 class Framing(BaseModel):
+    mandate: str = Field("", max_length=1000)
     objective: str = Field("", max_length=1000)  # ce que l'enquête cherche à établir
+    scope: str = Field("", max_length=1000)
     legal_basis: str = Field("", max_length=300)  # ex. consentement, intérêt légitime, exercice CTF
     consent: str = Field("", max_length=500)  # comment et quand l'accord a été donné
     recipient: str = Field("", max_length=300)  # à qui le rapport est remis
@@ -93,19 +95,21 @@ class Dossier(BaseModel):
 
 @router.get("/dossier")
 async def dossier(request: Request):
-    data = await store.dossier_get(request.state.session.sid)
+    sid = request.state.session.sid
+    data = await store.dossier_get(sid)
     out = Dossier.model_validate({k: v for k, v in data.items() if k in ("notes", "framing")}).model_dump(mode="json")
     out["expired"] = bool(out["framing"]["end_date"]) and out["framing"]["end_date"] < date.today().isoformat()
-    out["deliveries"] = data.get("deliveries", [])
+    out["framing_versions"] = data.get("framing_versions", [])
+    rejections = rejected_keys(await store.reviews_list(sid))
+    out["deliveries"] = [delivery_summary(d, rejections) for d in data.get("deliveries", [])]
     return out
 
 
 @router.put("/dossier")
 async def dossier_put(body: Dossier, request: Request):
     sid = request.state.session.sid
-    previous = await store.dossier_get(sid)  # la trace des remises n'est pas modifiable par le visiteur
-    await store.dossier_save(sid, {**body.model_dump(mode="json"), "deliveries": previous.get("deliveries", [])})
-    return {"ok": True}
+    saved = await store.dossier_save(sid, body.model_dump(mode="json", exclude_unset=True))
+    return {"ok": True, "framing_versions": saved.get("framing_versions", [])}
 
 
 @router.delete("/dossier")
@@ -201,6 +205,28 @@ async def capture_remove(capture_id: HistoryId, request: Request):
 
 # ---------- paquet de remise (ZIP vérifiable hors ligne) ----------
 
+ResultKey = Annotated[str, Field(min_length=1, max_length=500)]
+
+
+class DeliveredItem(BaseModel):
+    key: ResultKey
+    ancestor_keys: list[ResultKey] = Field(default_factory=list, max_length=100)
+
+
+def rejected_keys(reviews: dict) -> set[str]:
+    return {key for key, review in reviews.items() if review.get("verdict") == "false_positive"}
+
+
+def items_to_review(items: list[dict], rejected: set[str]) -> list[str]:
+    return sorted({item["key"] for item in items
+                   if item["key"] in rejected or rejected.intersection(item.get("ancestor_keys", []))})
+
+
+def delivery_summary(delivery: dict, rejected: set[str]) -> dict:
+    return {**{k: v for k, v in delivery.items() if k != "items"},
+            "items_to_review": items_to_review(delivery.get("items", []), rejected)}
+
+
 class BundleRequest(BaseModel):
     report_html: str = Field(max_length=report_pdf.MAX_HTML)  # rapport fabriqué par l'interface
     report_md: str = Field(max_length=4_000_000)
@@ -209,6 +235,7 @@ class BundleRequest(BaseModel):
     redacted: bool = False
     history_ids: list[Annotated[int, Field(ge=1, le=2**63 - 1)]] = Field(default_factory=list, max_length=200)
     capture_ids: list[Annotated[int, Field(ge=1, le=2**63 - 1)]] = Field(default_factory=list, max_length=50)
+    items: list[DeliveredItem] = Field(default_factory=list, max_length=2000)
     # version expurgée seulement : journaux et dossier déjà masqués par l'interface
     journals: list[dict] = Field(default_factory=list, max_length=200)
     dossier: dict = Field(default_factory=dict)
@@ -238,6 +265,8 @@ async def make_bundle(body: BundleRequest, request: Request):
     sid = request.state.session.sid
     b = bundle.Bundle()
     generated_at = bundle.utc_now()
+    dossier = await store.dossier_get(sid)
+    items = [item.model_dump() for item in body.items]
     try:
         await _report_files(b, body)
         if body.redacted:  # partage : rien qui ne soit passé par l'expurgation de l'interface, aucune capture
@@ -257,21 +286,22 @@ async def make_bundle(body: BundleRequest, request: Request):
                 if png is None or html is None:
                     raise HTTPException(404, f"Capture {cid} introuvable.")
                 b.add_capture(png[0], png[1], html[1])
-            dossier = await store.dossier_get(sid)
+                items.append({"key": png[0]["result_key"]})
+            reviews = await store.reviews_list(sid)
+            rejected = rejected_keys(reviews)
             b.add("dossier.json", bundle._json({
-                "framing": dossier.get("framing", {}), "notes": dossier.get("notes", ""),
-                "reviews": await store.reviews_list(sid), "previous_deliveries": dossier.get("deliveries", [])}),
+                "framing": dossier.get("framing", {}), "framing_versions": dossier.get("framing_versions", []),
+                "notes": dossier.get("notes", ""), "reviews": reviews, "items_to_review": items_to_review(items, rejected),
+                "previous_deliveries": [delivery_summary(d, rejected) for d in dossier.get("deliveries", [])]}),
                 "dossier")
         data, fingerprint = b.build(generated_at=generated_at, redacted=body.redacted,
                                     tool_version=await asyncio.to_thread(bundle.tool_version))
     except ValueError as e:
         raise HTTPException(413, str(e))
     # traçabilité des remises : quand, quelle empreinte, quelle version (gardé avec le dossier)
-    dossier = await store.dossier_get(sid)
-    dossier.pop("updated_at", None)
     delivery = {"at": generated_at, "sha256": fingerprint, "redacted": body.redacted, "files": len(b.files) + 1,
-                "recipient": (dossier.get("framing") or {}).get("recipient", "")}
-    await store.dossier_save(sid, {**dossier, "deliveries": [*dossier.get("deliveries", []), delivery][-50:]})
+                "recipient": (dossier.get("framing") or {}).get("recipient", ""), "items": items}
+    await store.dossier_save(sid, {}, delivery=delivery)
     headers = {**attachment("expurge" if body.redacted else "remise", "zip"), "X-Bundle-SHA256": fingerprint,
                "Access-Control-Expose-Headers": "X-Bundle-SHA256"}
     return Response(data, media_type="application/zip", headers=headers)
