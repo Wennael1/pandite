@@ -27,6 +27,9 @@ function showError(message) {
 function setTemplates() {
   const options = templates[fields.type.value].map((label, index) => new Option(label, index));
   fields.template.replaceChildren(new Option("Requête libre", ""), ...options);
+  const isPhone = fields.type.value === "phone";
+  fields.target.inputMode = isPhone ? "tel" : "text";
+  fields.exact.closest("label").hidden = isPhone;
 }
 
 async function setup() {

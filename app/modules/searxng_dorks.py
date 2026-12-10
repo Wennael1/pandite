@@ -7,11 +7,13 @@ import unicodedata
 from html import unescape
 
 import httpx
+import phonenumbers
 
 from app.core.models import InputType, Query, Result
 from app.core.registry import module
 from app.modules.domain_dorks import DOMAIN_DORKS
 from app.modules.name_links import PROFILE_DORKS
+from app.modules.phone_links import variants as phone_variants
 
 MODULE = "searxng_dorks"
 MAX_REQUESTS = 3
@@ -19,10 +21,20 @@ MAX_RESULTS = 15
 NOT_CONFIGURED = "Non configuré : renseignez PANDITE_SEARXNG_URL pour activer SearXNG."
 EXACT = ("Mentions de la cible", "{phrase}")
 GITHUB = ("Profils GitHub", "site:github.com {phrase}")
+SOCIAL_SITES = " OR ".join(template.removesuffix(" {phrase}").strip("()")
+                           for _, template in PROFILE_DORKS)
 TEMPLATES = {
     InputType.USERNAME: (EXACT, GITHUB, *PROFILE_DORKS),
     InputType.NAME: (EXACT, *PROFILE_DORKS, GITHUB),
     InputType.EMAIL: (EXACT, GITHUB, *PROFILE_DORKS),
+    InputType.PHONE: (
+        ("Mention exacte (toutes les écritures)", "{phrase}"),
+        ("Annuaires et pages pro",
+         "(site:pagesjaunes.fr OR site:118712.fr OR site:annuaire-entreprises.data.gouv.fr "
+         "OR site:societe.com) {phrase}"),
+        ("Petites annonces", "site:leboncoin.fr {phrase}"),
+        ("Réseaux sociaux", f"({SOCIAL_SITES}) {{phrase}}"),
+    ),
     InputType.DOMAIN: tuple((label, template) for _, label, template in DOMAIN_DORKS),
 }
 
@@ -62,8 +74,34 @@ def public_site(domain: str) -> str:
 def expression(query: Query, template: str, exact: bool = True) -> str:
     value = public_term(query.value)
     domain = public_site(value) if query.type is InputType.DOMAIN else ""
-    phrase = f'"{value}"' if exact else value
+    if query.type is InputType.PHONE:
+        number = phonenumbers.parse(value)
+        international = phonenumbers.format_number(number, phonenumbers.PhoneNumberFormat.INTERNATIONAL)
+        variants = dict.fromkeys([*phone_variants(number), "00" + international[1:]])
+        phrase = "(" + " OR ".join(f'"{variant}"' for variant in variants) + ")"
+    else:
+        phrase = f'"{value}"' if exact else value
     return template.format(phrase=phrase, domain=domain)
+
+
+def _target_matcher(query: Query):
+    if query.type is not InputType.PHONE:
+        target = re.compile(rf"(?<!\w){re.escape(normalize(query.value))}(?!\w)")
+        return lambda text: bool(target.search(normalize(text)))
+
+    number = phonenumbers.parse(query.value)
+    region = phonenumbers.region_code_for_number(number)
+    # La région de la cible permet le format local. FR permet aussi le préfixe 00.
+    regions = dict.fromkeys((region, "FR"))
+
+    def matches(text: str) -> bool:
+        return any(
+            phonenumbers.format_number(match.number, phonenumbers.PhoneNumberFormat.E164) == query.value
+            for country in regions
+            for match in phonenumbers.PhoneNumberMatcher(text, country)
+        )
+
+    return matches
 
 
 def _status(message: str, *, status: str | None = None) -> Result:
@@ -96,7 +134,7 @@ async def search(client: httpx.AsyncClient, query: Query, expressions: list[str]
     if url is None or url.query or url.fragment:
         return [_status("PANDITE_SEARXNG_URL invalide. Indiquez l’URL de base HTTP(S) de SearXNG.")]
 
-    target = re.compile(rf"(?<!\w){re.escape(normalize(query.value))}(?!\w)")
+    matches_target = _target_matcher(query)
     results: dict[str, Result] = {}
     last_error = None
     answered = False
@@ -124,7 +162,7 @@ async def search(client: httpx.AsyncClient, query: Query, expressions: list[str]
             if not isinstance(row, dict):
                 continue
             title, snippet = _plain_text(row.get("title")), _plain_text(row.get("content"))
-            if not (target.search(normalize(title)) or target.search(normalize(snippet))):
+            if not (matches_target(title) or matches_target(snippet)):
                 continue
             link = _http_url(row.get("url"))
             if link is None:
@@ -151,7 +189,8 @@ async def run(query: Query, client: httpx.AsyncClient) -> list[Result]:
     if not configured_url():
         return [_status(NOT_CONFIGURED, status="not_configured")]
     try:
-        expressions = [expression(query, template) for _, template in TEMPLATES[query.type][:MAX_REQUESTS]]
+        limit = 1 if query.type is InputType.PHONE else MAX_REQUESTS
+        expressions = [expression(query, template) for _, template in TEMPLATES[query.type][:limit]]
     except ValueError as exc:
         return [_status(str(exc))]
     return await search(client, query, expressions)

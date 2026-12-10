@@ -9,7 +9,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from app.core.inputs import DOMAIN_RE, parse_input
+from app.core.inputs import DOMAIN_RE, PHONE_CHARS_RE, parse_input
 from app.core.models import InputType, Query
 from app.modules import searxng_dorks as dorks
 
@@ -24,7 +24,7 @@ SENSITIVE_PATH = re.compile(
 
 
 class DorkRequest(BaseModel):
-    type: Literal[InputType.USERNAME, InputType.NAME, InputType.EMAIL, InputType.DOMAIN]
+    type: Literal[InputType.USERNAME, InputType.NAME, InputType.EMAIL, InputType.PHONE, InputType.DOMAIN]
     target: str = Field(max_length=320)
     template: int | None = Field(default=None, ge=0)
     exact: bool = True
@@ -49,7 +49,7 @@ async def catalog():
 
 def _build(form: DorkRequest, query: Query) -> str:
     if query.type not in dorks.TEMPLATES:
-        raise ValueError("Choisissez un pseudo, un nom, un email ou un domaine.")
+        raise ValueError("Choisissez un pseudo, un nom, un email, un téléphone ou un domaine.")
     if query.keyword:
         raise ValueError("Saisissez le nom seul. Affinez la recherche avec les opérateurs.")
     template = "{phrase}"
@@ -92,6 +92,8 @@ def _build(form: DorkRequest, query: Query) -> str:
 @router.post("")
 async def build_or_search(form: DorkRequest, request: Request):
     try:
+        if form.type is InputType.PHONE and not PHONE_CHARS_RE.fullmatch(form.target.strip()):
+            raise ValueError("Saisissez uniquement un numéro de téléphone.")
         query = parse_input(form.target, form.type)
         expression = _build(form, query)
     except ValueError as exc:

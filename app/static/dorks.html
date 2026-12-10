@@ -25,14 +25,18 @@
         <fieldset class="dork-fields">
           <legend>Constructeur</legend>
           <div class="dork-grid">
-            <label>Type de cible
-              <select class="field" name="type">
-                <option value="username">Pseudo</option>
-                <option value="name">Nom</option>
-                <option value="email">Email</option>
-                <option value="domain">Domaine</option>
-              </select>
-            </label>
+            <div>
+              <label>Type de cible
+                <select class="field" name="type" aria-describedby="dork-type-help">
+                  <option value="username">Pseudo</option>
+                  <option value="name">Nom</option>
+                  <option value="email">Email</option>
+                  <option value="phone">Téléphone</option>
+                  <option value="domain">Domaine</option>
+                </select>
+              </label>
+              <small class="muted" id="dork-type-help">Le type de cible sert à valider la valeur saisie et à proposer les modèles adaptés.</small>
+            </div>
             <label>Cible
               <input class="field" name="target" maxlength="320" required>
             </label>
@@ -88,6 +92,6 @@
   </main>
 
   <script type="module" src="/static/auth.js"></script>
-  <script type="module" src="/static/dorks.js"></script>
+  <script type="module" src="/static/dorks.js?v=2"></script>
 </body>
 </html>
