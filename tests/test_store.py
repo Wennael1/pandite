@@ -41,6 +41,20 @@ def test_db_survives_restart_and_history_is_per_visitor(db):
     assert [h["query"] for h in mine] == ["a@b.c"] and mine[0]["summary"] == {"confirmé": 1}
 
 
+def test_history_filters_excluded_observations_on_read(db):
+    observations = [
+        {"module": "wmn_all", "platform": "HudsonRock"},
+        {"module": "wmn_all · autre_pseudo", "platform": "StackOverflow"},
+        {"module": "maigret, wmn", "platform": "RubyGems"},
+        {"module": "autre_source", "platform": "StackOverflow"},
+        {"module": "wmn", "platform": "Exemple"},
+    ]
+    row_id = asyncio.run(store.history_add("sidA", "pseudo_fictif", "username", time.time(),
+                                          0.1, {}, observations=observations))
+    history = asyncio.run(store.history_get("sidA", row_id))
+    assert history["observations"] == observations[-2:]
+
+
 def test_legacy_shared_cache_is_discarded_on_migration(tmp_path, monkeypatch):
     path = tmp_path / "legacy.db"
     monkeypatch.setattr(store, "DB_PATH", path)

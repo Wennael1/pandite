@@ -4,6 +4,7 @@
 
 let markTermsAccepted;
 const termsAccepted = new Promise((resolve) => { markTermsAccepted = resolve; });
+let excludedSites = new Map();
 
 const TERMS_HTML = `
   <div class="dialog-head"><h2 id="terms-title" tabindex="-1" autofocus>Conditions d’utilisation</h2></div>
@@ -62,10 +63,13 @@ function showTerms() {
 
 // état de l'accord et durée de conservation de l'historique (GET /api/terms)
 const termsInfo = fetch("/api/terms").then((r) => r.json()).catch(() => ({}));
-termsInfo.then((t) => {
+termsInfo.then(async (t) => {
+  excludedSites = new Map(Object.entries(t.excluded_sites || {}));
   if (!("accepted" in t)) return; // serveur injoignable : les requêtes suivantes le diront
   if (t.accepted) { markTermsAccepted(); return; }
   const d = termsDialog();
   if (t.history_days) d.querySelector("#terms-days").textContent = t.history_days;
+  // Le dialogue est centré : un changement de police après l'ouverture déplace tout son contenu.
+  await document.fonts.load('14px Inter').catch(() => {});
   showTerms();
 });

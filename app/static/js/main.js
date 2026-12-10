@@ -128,7 +128,7 @@ termsAccepted.then(() => { $("#error").hidden = true; });
 const params = new URLSearchParams(location.search);
 termsAccepted.then(async () => {
   await Promise.all([loadReviews(), loadDossier(), loadCaptures()]); // relectures, notes et captures (serveur)
-  // Restaurer la dernière recherche seulement après l'accord, car elle peut afficher des images externes.
+  // Restaurer la dernière recherche après l'accord et le chargement des relectures.
   loadHistory(!params.get("q"));
   if (!state.activeId || params.get("q")) $("#q").focus();
   if (params.get("q")) {
@@ -140,18 +140,15 @@ termsAccepted.then(async () => {
   }
 });
 
-// ---------- bandeau « connecter Google » (1re visite, tant que non connecté et non refusé) ----------
-(async () => {
-  let seen = null;
-  try { seen = localStorage.getItem("google-banner"); } catch {}
-  if (seen) return;
-  await termsAccepted; // une chose à la fois : d'abord l'accord, ensuite la proposition Google
-  try {
-    const acc = await (await fetch("/api/account")).json();
-    if (acc.google) { const a = document.querySelector('.shell a[href="/comptes"] span'); if (a) a.textContent = "Mes comptes · Google"; }
-    else if (acc.ghunt_available) $("#google-banner").hidden = false;
-  } catch {}
-})();
+// Le serveur indique l'état Google avec la page, avant le premier affichage.
+termsAccepted.then(() => {
+  const { google } = document.body.dataset;
+  if (google === "available") $("#google-banner").hidden = false;
+  if (google === "connected") {
+    const link = document.querySelector('.shell a[href="/comptes"] span');
+    if (link) link.textContent = "Mes comptes · Google";
+  }
+});
 $("#banner-later").addEventListener("click", () => {
   $("#google-banner").hidden = true;
   try { localStorage.setItem("google-banner", "later"); } catch {}

@@ -1,5 +1,9 @@
 "use strict";
 
+function toolsHref(type, value) {
+  return `/outils#${new URLSearchParams({ type, q: value || "" })}`;
+}
+
 // ---------- recherche (flux NDJSON) ----------
 // ---------- recherche par image (IMINT / GEOINT) : app/static/image.js ----------
 async function searchImage() {
@@ -168,7 +172,14 @@ function saveHistory() {
 
 function readSnapshots() {
   try {
-    return { list: JSON.parse(localStorage.getItem("pandite-history") || "[]"),
+    const list = JSON.parse(localStorage.getItem("pandite-history") || "[]");
+    for (const snap of list) {
+      const results = snap.results || [];
+      snap.results = results.filter((r) => !(r.module || "").split(", ").some((source) =>
+        excludedSites.get(source.split(" · ")[0])?.includes(r.platform)));
+      if (snap.results.length !== results.length) snap.counts = counts(dedupResults(snap.results));
+    }
+    return { list,
       active: localStorage.getItem("pandite-active") || "" };
   } catch { return { list: [], active: "" }; }
 }

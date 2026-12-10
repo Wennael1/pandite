@@ -27,6 +27,7 @@ from typing import Any
 
 from app.core.audit import record_cache_hit
 from app.core.config import DATA_DIR, HISTORY_DAYS
+from app.core.exclusions import excluded_site
 from app.core.models import Result
 from app.core.sessions import current_session
 from app.core.status import INFO_MODULES, LINK_MODULES
@@ -265,9 +266,11 @@ def _history_get(sid: str, id_: int) -> dict | None:
                         "FROM history WHERE sid=? AND id=?", (sid, id_)).fetchone()
     if not r:
         return None
+    observations = [item for item in json.loads(r[7] or "[]")
+                    if not excluded_site(item.get("module", ""), item.get("platform", ""))]
     return {"id": r[0], "query": r[1], "type": r[2], "started_at": r[3], "duration": r[4],
             "summary": json.loads(r[5] or "{}"), "audit": json.loads(r[6] or "[]"),
-            "observations": json.loads(r[7] or "[]")}
+            "observations": observations}
 
 
 async def history_get(sid: str, id_: int) -> dict | None:

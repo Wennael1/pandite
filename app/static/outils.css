@@ -1,6 +1,7 @@
 .toolbox { max-width: 880px; }
 .toolbox #tools-controls > label { display: block; font-weight: 500; margin-bottom: 6px; }
 .toolbox #tools-filter { width: 100%; max-width: 360px; }
+.toolbox label[for="tools-category"] { margin-top: 12px; }
 .toolbox #tools-status:empty { margin: 0; }
 .tools-anchors { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 24px; }
 .tools-category { scroll-margin-top: 72px; }

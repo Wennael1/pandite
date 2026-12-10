@@ -292,16 +292,31 @@ window.imint = (() => {
         nodes.push(ul, el("h3", "img-sub", `Photos Wikimedia Commons (${r.photos.length})`));
         if (r.photos_error) nodes.push(el("p", null, r.photos_error));
         const grid = el("div", "img-thumbs");
+        const thumbs = [];
         r.photos.forEach((p) => {
           const a = link(p.page, "");
           if (p.thumb) {
-            const img = el("img");
-            img.src = p.thumb; img.alt = p.title; img.loading = "lazy"; img.referrerPolicy = "no-referrer";
-            a.append(img);
+            thumbs.push(() => {
+              const img = new Image(120, 90);
+              img.alt = "";
+              img.loading = "lazy";
+              img.referrerPolicy = "no-referrer";
+              img.src = p.thumb;
+              a.prepend(img);
+            });
           }
           a.append(el("span", null, p.title));
           grid.append(a);
         });
+        if (thumbs.length) {
+          const show = el("button", "btn small", "Afficher les photos Wikimedia");
+          show.type = "button";
+          show.addEventListener("click", () => {
+            thumbs.forEach((load) => load());
+            show.disabled = true;
+          }, { once: true });
+          nodes.push(show);
+        }
         nodes.push(grid, hint(r.note));
         out.replaceChildren(...nodes);
       } catch (ex) { err.textContent = ex.message; err.hidden = false; }
@@ -322,6 +337,7 @@ window.imint = (() => {
 
   function render(d, { file, url }) {
     $("#img-result").hidden = false;
+    $("#img-tools").href = `/outils#${new URLSearchParams({ type: "image", q: url || "" })}`;
     const prev = $("#img-preview");
     const preview = url ? d.preview : file && URL.createObjectURL(file);
     if (preview) prev.src = preview;
@@ -346,10 +362,19 @@ window.imint = (() => {
     map.replaceChildren();
     if (d.gps) {
       const { lat, lon } = d.gps, k = 0.004;
-      const frame = el("iframe");
-      frame.title = "Position GPS de la photo";
-      frame.src = `https://www.openstreetmap.org/export/embed.html?bbox=${lon - k},${lat - k},${lon + k},${lat + k}&layer=mapnik&marker=${lat},${lon}`;
-      map.append(frame);
+      const button = el("button", "btn small", "Charger la carte");
+      button.type = "button";
+      button.title = "Transmet les coordonnées à OpenStreetMap";
+      button.addEventListener("click", () => {
+        const frame = el("iframe");
+        frame.title = "Position GPS de la photo";
+        frame.width = "600";
+        frame.height = "300";
+        frame.referrerPolicy = "no-referrer";
+        frame.src = `https://www.openstreetmap.org/export/embed.html?bbox=${lon - k},${lat - k},${lon + k},${lat + k}&layer=mapnik&marker=${lat},${lon}`;
+        button.replaceWith(frame);
+      }, { once: true });
+      map.append(button);
     }
     const box = $("#img-links");
     box.replaceChildren();

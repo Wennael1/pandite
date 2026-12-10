@@ -15,7 +15,7 @@ import httpx
 from anyio import CancelScope
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi import Path as PathParam, Query as QueryParam
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -25,6 +25,7 @@ from app.dork_routes import router as dork_router
 from app.evidence_routes import router as evidence_router
 from app.persona_routes import router as persona_router
 from app.core import access, audit, auth, config, ghunt, imint, imint_context, report_pdf, store
+from app.core.exclusions import EXCLUDED_SITES
 from app.core.observations import observe
 from app.core.http import install_shared_ssl_context
 from app.core.icons import get_icon, purge_icons
@@ -177,8 +178,14 @@ def _prepare(req: SearchRequest):
 
 
 @app.get("/", include_in_schema=False)
-async def index():
-    return FileResponse(STATIC / "index.html")
+async def index(request: Request):
+    session = request.state.session
+    google = "connected" if session.google() else "available" if ghunt.available() else ""
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    html = html.replace('data-google=""', f'data-google="{google}"', 1)
+    if session.terms_accepted():
+        html = html.replace('data-terms-accepted="false"', 'data-terms-accepted="true"', 1)
+    return HTMLResponse(html)
 
 
 @app.get("/outils", include_in_schema=False)
@@ -428,7 +435,8 @@ async def legal_page():
 @app.get("/api/terms")
 async def terms_state(request: Request):
     return {"accepted": request.state.session.terms_accepted(), "version": config.TERMS_VERSION,
-            "history_days": config.HISTORY_DAYS}
+            "history_days": config.HISTORY_DAYS,
+            "excluded_sites": {name: sorted(sites) for name, sites in EXCLUDED_SITES.items()}}
 
 
 @app.post("/api/terms")

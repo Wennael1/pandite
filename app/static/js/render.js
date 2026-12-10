@@ -9,9 +9,9 @@ function scheduleRender() {
   requestAnimationFrame(() => { renderQueued = false; render(); });
 }
 
-function counts() {
+function counts(results = state.shown) {
   const c = { confirmed: 0, probable: 0, possible: 0, info: 0, links: 0, notfound: 0, action: 0, unknown: 0, rejected: 0 };
-  for (const r of state.shown) c[bucket(r)]++;
+  for (const r of results) c[bucket(r)]++;
   return c;
 }
 
@@ -25,7 +25,7 @@ function defaultTab(c) {
 }
 
 function render() {
-  $("#r-tools").href = `/outils#${({ username: "pseudo", email: "email", phone: "telephone", name: "nom", domain: "domaine", ip: "domaine" })[state.query?.type] || ""}`;
+  $("#r-tools").href = state.query?.type ? toolsHref(state.query.type, state.query.value) : "/outils";
   state.shown = dedupResults(state.results);
   let reportUpdated = false;
   for (const r of state.shown) {
@@ -174,19 +174,36 @@ function renderProfile() {
   const { facts, photo, accounts } = buildProfile();
   const names = facts.get("Nom");
   const pending = !state.done && ["username", "email"].includes(state.query?.type);
+  const ph = $("#p-photo");
   if (!facts.size && !accounts.length) {
     box.hidden = !pending;
+    ph.replaceChildren();
+    delete ph.dataset.url;
     if (pending) {
-      $("#p-photo").hidden = true;
+      ph.hidden = true;
       $("#p-name").textContent = state.query.value;
       $("#p-facts").replaceChildren(el("dd", "pending", "Les informations recoupées par au moins deux sources apparaîtront ici à la fin de la recherche."));
     }
     return;
   }
   box.hidden = false;
-  const ph = $("#p-photo");
-  ph.replaceChildren();
-  if (photo) { const img = new Image(); img.src = photo; img.alt = ""; img.referrerPolicy = "no-referrer"; ph.append(img); }
+  if (ph.dataset.url !== (photo || "")) {
+    ph.dataset.url = photo || "";
+    ph.replaceChildren();
+    if (photo) {
+      const button = el("button", "btn small", "Afficher l’avatar");
+      button.type = "button";
+      button.addEventListener("click", () => {
+        const img = new Image(64, 64);
+        img.alt = "Avatar du profil";
+        img.referrerPolicy = "no-referrer";
+        img.addEventListener("error", () => img.replaceWith(el("span", "muted", "Avatar indisponible.")));
+        img.src = safeUrl(photo);
+        button.replaceWith(img);
+      }, { once: true });
+      ph.append(button);
+    }
+  }
   ph.hidden = !photo;
   $("#p-name").textContent = names ? [...names.keys()][0] : state.query?.value || "";
   const dl = $("#p-facts");

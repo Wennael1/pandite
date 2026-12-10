@@ -514,7 +514,7 @@ function blocksHtml(blocks, logo) {
       `<div><span>${cls ? `<i class="mark ${cls}"></i>` : ""}${esc(label)}</span><b>${n}</b></div>`).join("")}</div>`;
     if (b.graph) return `<figure class="graph">${b.graph}<figcaption><span><i class="mark lv1"></i>Confiance élevée ou moyenne</span>
       <span><i class="mark lv3"></i>Hypothèse</span><span><i class="hub"></i>Identifiant relancé</span></figcaption></figure>`;
-    if (b.photo) return `<img class="photo" src="${esc(b.photo)}" alt="" referrerpolicy="no-referrer">`;
+    if (b.photo) return `<img class="photo" src="${esc(b.photo)}" alt="" width="72" height="72">`;
     return "";
   }).join("\n");
 }
@@ -586,15 +586,15 @@ function reportMarkdown(c) {
 }
 
 // logos et photo intégrés : le rapport tient en un seul fichier, le PDF se fabrique sans réseau
-async function buildReport(model, { forPdf }) {
+async function buildReport(model, { includePhoto }) {
   await attachJournals(model);
   const domains = [...new Set(model.rows.map((x) => domainOf(x.result)).filter(Boolean))];
   const icons = new Map(await Promise.all(domains.map(async (d) => [d, await iconData(d)])));
-  const photoUrl = reportProfile(model.rows.filter((x) => x.result.category === "account" && /^[12]/.test(x.level))).photo;
+  const photoUrl = includePhoto && reportProfile(model.rows.filter((x) => x.result.category === "account" && /^[12]/.test(x.level))).photo;
   let photo = null;
   if (photoUrl) {
     photo = await fetchDataUrl(photoUrl, { mode: "cors", referrerPolicy: "no-referrer" })
-      .catch(() => (forPdf ? null : photoUrl));
+      .catch(() => null);
   }
   return reportHtml(reportContent(model, { icons, photo }), icons);
 }
@@ -685,8 +685,9 @@ async function downloadReport() {
   const btn = $("#report-pdf"), note = $("#report-note");
   const label = btn.textContent;
   btn.disabled = true; btn.textContent = "Préparation du PDF…"; note.hidden = true;
+  let html;
   try {
-    const html = await buildReport(model, { forPdf: true });
+    html = await buildReport(model, { includePhoto: $("#report-include-photo").checked });
     const r = await fetch("/api/report/pdf", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ html, title: model.meta.case || "Rapport OSINT", classification: model.meta.class }),
@@ -699,8 +700,10 @@ async function downloadReport() {
     saveBlob(await r.blob(), name + ".pdf");
   } catch (e) {
     // repli : le même rapport en HTML, à ouvrir puis imprimer en PDF depuis le navigateur
-    saveBlob(new Blob([await buildReport(model, { forPdf: false })], { type: "text/html" }), name + ".html");
-    note.textContent = `PDF indisponible (${e.message}) : le rapport a été téléchargé en HTML, à ouvrir puis imprimer en PDF.`;
+    if (html) saveBlob(new Blob([html], { type: "text/html" }), name + ".html");
+    note.textContent = html
+      ? `PDF indisponible (${e.message}) : le rapport a été téléchargé en HTML, à ouvrir puis imprimer en PDF.`
+      : `Rapport indisponible (${e.message}).`;
     note.hidden = false;
   } finally {
     btn.disabled = false; btn.textContent = label;

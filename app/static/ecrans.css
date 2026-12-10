@@ -1,9 +1,5 @@
-/* Écrans Historique, Rapport et Modules (+ éléments partagés avec l'écran Enquête : accord, cadrage).
+/* Écrans Historique, Rapport et Modules.
    Chargé après theme.css et style.css, avec leurs variables. */
-
-/* ---------- accord sur les conditions (terms.js) ---------- */
-.terms-dialog { border-top: 3px solid var(--accent); }
-.terms-dialog .error { margin-top: var(--space-4); }
 
 /* ---------- gabarit des écrans ---------- */
 .screen { max-width: 1240px; padding-top: var(--space-6); }
@@ -117,10 +113,6 @@
 .mod-health-figures .rate.ok dd { color: var(--confirmed); }
 .mod-health-figures .rate.warn dd { color: var(--accent); }
 .mod-health-figures .bad dd { color: var(--failure-text); }
-
-/* ---------- menu : compteur du dossier ---------- */
-.shell-count { display: inline-block; min-width: 1.5em; margin-left: var(--space-1); padding: 0 5px; border-radius: 999px;
-  background: var(--accent-soft); color: var(--accent); font: 11px/1.6 var(--mono); text-align: center; }
 
 /* ---------- écrans moyens et étroits ---------- */
 @media (max-width: 1080px) {

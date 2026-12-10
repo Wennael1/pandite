@@ -17,7 +17,7 @@ for (const [value, label] of Object.entries(TYPE_LABEL)) {
 async function loadServerHistory() {
   const status = $("#history-status");
   try {
-    const r = await fetch(`/api/history?limit=${HISTORY_LIMIT}`);
+    const [r] = await Promise.all([fetch(`/api/history?limit=${HISTORY_LIMIT}`), termsInfo]);
     if (!r.ok) throw new Error(`erreur ${r.status}`);
     history_.rows = await r.json();
   } catch (e) {

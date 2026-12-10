@@ -42,6 +42,28 @@ def test_profile_data_normalises_fields():
                            None) == {"image": "https://h.org/a.png"}
 
 
+def test_cached_results_apply_current_exclusions(tmp_path, monkeypatch):
+    monkeypatch.setattr(mm.store, "DB_PATH", tmp_path / "cache.db")
+    mm.store.init()
+    query = parse_input("pseudo_fictif", InputType.USERNAME)
+    batch = [
+        Result(module="maigret", platform="RubyGems", exists=True),
+        Result(module="maigret", platform="Exemple", exists=True),
+        Result(module="maigret", platform="Bilan", exists=True, category="info",
+               data={"claimed": 2, "rejected": 0}),
+    ]
+
+    def no_network(*args, **kwargs):
+        pytest.fail("Le lot en cache doit être relu sans lancer de recherche.")
+
+    monkeypatch.setattr(mm, "select_sites", no_network)
+    asyncio.run(mm.store.cache_set("maigret", f"pivots:{mm.TOP}:{query.value}",
+                                    [r.model_dump(mode="json") for r in batch], 60))
+    results = asyncio.run(mm.scan(query, "maigret", mm.TOP, deadline=1))
+    assert [r.platform for r in results] == ["Exemple", "Bilan"]
+    assert results[-1].data == {"claimed": 1, "rejected": 1}
+
+
 def test_to_results_filters_and_summarises():
     S = mm.MaigretCheckStatus
     raw = {

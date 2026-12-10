@@ -36,6 +36,7 @@ import httpx
 from anyio import CancelScope
 
 from app.core import store
+from app.core.exclusions import MAIGRET_EXCLUDED as BLACKLIST
 from app.core.inputs import parse_input
 from app.core.models import InputType, Pivot, Query, Result
 from app.core.profile_text import extract_aka, extract_emails
@@ -83,8 +84,6 @@ SITE_TIMEOUT = 8  # par site (secondes)
 RETRIES = 1
 CONNECTIONS = 30
 CACHE_TTL = 6 * 3600
-# sites qui disent « présent » pour tout pseudo, ou dont la réponse ne montre pas un profil
-BLACKLIST = {"Fredmiranda", "Coderwall", "FilmWeb", "RubyGems"}
 # champs extraits par socid-extractor -> champ commun des cartes
 FIELD_MAP = {
     "fullname": ("fullname", "name", "nickname"),
@@ -290,7 +289,14 @@ async def scan(query: Query, module_name: str, top: int | None, deadline: float,
     except Exception:  # cache indisponible : on interroge quand même
         cached = None
     if cached:
-        return [Result(**r) for r in cached]
+        results = [Result(**r) for r in cached if r["platform"] not in BLACKLIST]
+        removed = len(cached) - len(results)
+        if removed:
+            for result in results:
+                if result.category == "info" and "claimed" in result.data:
+                    result.data["claimed"] -= removed
+                    result.data["rejected"] += removed
+        return results
 
     sites = await asyncio.to_thread(select_sites, top)
     raw: dict = {}

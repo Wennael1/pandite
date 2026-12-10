@@ -10,6 +10,7 @@ from typing import AsyncIterator
 import httpx
 
 from app.core import audit
+from app.core.exclusions import excluded_site
 from app.core.id_dates import discord_created_at, explicit_created_at, github_created_at, x_created_at
 from app.core.models import Query, Result
 from app.core.observations import observation_key
@@ -97,6 +98,7 @@ async def run_module(spec: ModuleSpec, query: Query, client: httpx.AsyncClient) 
         audit.current_run.reset(audit_token)
     duration = time.monotonic() - t0
 
+    results = [r for r in results if not excluded_site(r.module, r.platform)]
     collected_at = datetime.now(timezone.utc)
     for r in results:
         annotate(r, spec.name)
