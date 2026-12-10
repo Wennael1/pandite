@@ -36,7 +36,7 @@ def test_screen_pages_are_served_like_the_others(client, path, title, script):
     assert page.headers["cache-control"] == "no-store"
     assert page.headers["x-frame-options"] == "DENY"
     assert title in page.text and script in page.text
-    assert '<script src="/static/shell.js"></script>' in page.text and 'id="contenu"' in page.text
+    assert '<script src="/static/shell.js?v=2"></script>' in page.text and 'id="contenu"' in page.text
 
 
 def test_menu_points_to_screens_and_redirects_old_anchors(client):
