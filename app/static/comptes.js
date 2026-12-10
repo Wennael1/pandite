@@ -61,10 +61,21 @@ async function load() {
 // onglets Firefox / manuel
 for (const b of document.querySelectorAll(".acc-tabs .tab")) {
   b.addEventListener("click", () => {
-    document.querySelectorAll(".acc-tabs .tab").forEach((x) => x.classList.toggle("active", x === b));
-    document.querySelectorAll(".steps").forEach((ol) => { ol.hidden = ol.dataset.method !== b.dataset.method; });
+    document.querySelectorAll(".acc-tabs .tab").forEach((x) => {
+      x.classList.toggle("active", x === b);
+      x.setAttribute("aria-selected", String(x === b));
+      x.tabIndex = x === b ? 0 : -1;
+    });
+    document.querySelectorAll(".acc-panel").forEach((el) => { el.hidden = el.dataset.method !== b.dataset.method; });
   });
 }
+// flèches gauche / droite entre les deux onglets
+document.querySelector(".acc-tabs").addEventListener("keydown", (e) => {
+  if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+  const tabs = [...document.querySelectorAll(".acc-tabs .tab")];
+  const next = tabs[(tabs.indexOf(document.activeElement) + (e.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length];
+  next.click(); next.focus(); e.preventDefault();
+});
 // Firefox par défaut seulement si on est déjà dans Firefox
 if (!/firefox/i.test(navigator.userAgent)) document.querySelector('.acc-tabs .tab[data-method="manual"]').click();
 

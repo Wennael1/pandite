@@ -40,11 +40,11 @@
           Utilisez de préférence <b>un compte Gmail créé pour l'occasion</b>, pas votre compte principal.</span></p>
 
         <div class="tabs acc-tabs" role="tablist">
-          <button class="tab active" data-method="firefox" type="button">Firefox + extension</button>
-          <button class="tab" data-method="manual" type="button">Autre navigateur (manuel)</button>
+          <button class="tab active" data-method="firefox" type="button" role="tab" id="tab-firefox" aria-selected="true" aria-controls="steps-firefox">Firefox + extension</button>
+          <button class="tab" data-method="manual" type="button" role="tab" id="tab-manual" aria-selected="false" aria-controls="steps-manual" tabindex="-1">Autre navigateur (manuel)</button>
         </div>
 
-        <ol class="steps" data-method="firefox">
+        <div class="acc-panel" data-method="firefox" id="steps-firefox" role="tabpanel" aria-labelledby="tab-firefox"><ol class="steps">
           <li>Ouvrez cette page dans <b>Firefox</b>. L'extension GHunt Companion n'existe plus que pour Firefox
             (Chrome et Edge ne font plus tourner ce type d'extension).</li>
           <li><a class="btn-link" href="https://addons.mozilla.org/fr/firefox/addon/ghunt-companion/" target="_blank" rel="noopener">Installer GHunt Companion</a>
@@ -54,9 +54,9 @@
           <li>Connectez-vous au compte Google à utiliser. La page <b>« Connected to Google ! »</b> s'affiche.</li>
           <li>Sur la ligne <b>Method 2 (copy / paste base64)</b>, cliquez sur <b>« Launch »</b> : le code est copié.</li>
           <li>Collez-le ci-dessous et validez.</li>
-        </ol>
+        </ol></div>
 
-        <ol class="steps" data-method="manual" hidden>
+        <div class="acc-panel" data-method="manual" id="steps-manual" role="tabpanel" aria-labelledby="tab-manual" hidden><ol class="steps">
           <li>Méthode de secours, sans extension (non documentée par GHunt : testez-la avec votre compte d'essai).</li>
           <li>Ouvrez <a class="btn-link" href="https://accounts.google.com/EmbeddedSetup" target="_blank" rel="noopener">la page de connexion Google</a>
             et connectez-vous. Une page blanche ou une erreur à la fin est normale.</li>
@@ -64,7 +64,7 @@
             puis <b>Cookies → https://accounts.google.com</b>.</li>
           <li>Copiez la valeur du cookie <code>oauth_token</code> (elle commence par <code>oauth2_4/</code>)
             et collez-la ci-dessous <b>tout de suite</b> : elle n'est valable que peu de temps.</li>
-        </ol>
+        </ol></div>
 
         <form id="g-login" class="acc-form">
           <textarea id="g-token" rows="3" placeholder="Code GHunt Companion (base64) ou jeton oauth2_4/…" spellcheck="false" required></textarea>
@@ -132,7 +132,7 @@
     </form>
   </template>
 
-  <script src="/static/comptes.js?v=4"></script>
+  <script src="/static/comptes.js?v=5"></script>
   <script type="module" src="/static/securite.js"></script>
   <script src="/static/legal.js?v=2"></script>
 </body>
