@@ -35,7 +35,8 @@
         <p class="error" id="g-logout-error" role="alert" hidden></p>
       </div>
 
-      <div id="g-form">
+      <p class="muted" id="g-unavailable" hidden>Google est indisponible sur cette instance. L’administrateur doit installer l’intégration GHunt sur le serveur pour l’activer.</p>
+      <div id="g-form" hidden>
         <p class="warn"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m21.7 18-8-14a2 2 0 0 0-3.4 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3"/><path d="M12 9v4M12 17h.01"/></svg><span>La connexion crée un jeton qui donne accès à presque tout le compte Google.
           Utilisez de préférence <b>un compte Gmail créé pour l'occasion</b>, pas votre compte principal.</span></p>
 
@@ -106,7 +107,7 @@
       <p class="warn">Les données que vous confirmez sont envoyées au fournisseur choisi. Préférez une clé d’API
         payante dont les conditions excluent l’entraînement sur vos données, un fournisseur européen ou un modèle
         local. Certaines offres gratuites peuvent réutiliser les données.</p>
-      <form class="security-form" id="ai-config" method="post">
+      <form class="security-form" id="ai-config" novalidate method="post">
         <label>Fournisseur
           <select class="field" id="ai-provider">
             <option value="anthropic">Anthropic</option>
@@ -189,6 +190,7 @@
       <form class="key-input" method="post">
         <input class="field" type="password" autocomplete="off" spellcheck="false" required>
         <button class="btn primary" type="submit">Enregistrer</button>
+        <button class="btn k-test" type="button" hidden>Tester</button>
         <button class="btn k-del" type="button" hidden>Supprimer</button>
       </form>
       <p class="error k-error" role="alert" hidden></p>
@@ -196,10 +198,10 @@
     </article>
   </template>
 
-  <script src="/static/comptes.js?v=7"></script>
+  <script src="/static/comptes.js?v=8"></script>
   <script src="/static/js/terms.js?v=2"></script>
-  <script src="/static/js/ai.js?v=1"></script>
+  <script src="/static/js/ai.js?v=2"></script>
   <script type="module" src="/static/securite.js"></script>
-  <script src="/static/legal.js?v=3"></script>
+  <script src="/static/legal.js?v=4"></script>
 </body>
 </html>

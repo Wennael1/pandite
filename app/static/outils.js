@@ -78,6 +78,7 @@
         details.append(element("span", "tool-warning",
           ` · ${dead}${tool.checked_at ? ` (contrôle du ${tool.checked_at})` : ""}`));
       }
+      if (value && template && !dead) details.append(element("span", "tool-group", " · Transmet la cible au clic"));
       list.append(row);
       const search = normalize([category.title, tool.name, tool.group, tool.use, tool.access, tool.url].join(" "));
       return { row, search };
@@ -95,6 +96,9 @@
       const { categories } = await response.json();
       const catalog = categories.map(addCategory);
       categoryFilter.value = CATEGORY_BY_TYPE[type] || "";
+      const target = document.getElementById("tools-target");
+      target.hidden = !value || !categoryFilter.value;
+      target.textContent = value ? `Cible préremplie : ${value}` : "";
       controls.hidden = false;
       status.textContent = "";
 

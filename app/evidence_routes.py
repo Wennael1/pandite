@@ -43,10 +43,18 @@ async def history_compare(request: Request, old: Annotated[int, Query(ge=1, le=2
                           new: Annotated[int, Query(ge=1, le=2**63 - 1)]):
     """Compare deux recherches de l'historique (ancienne -> récente) : apparus, disparus, changés…"""
     a, b = await _history(request, old), await _history(request, new)
+    if old == new:
+        raise HTTPException(422, "Choisissez deux recherches distinctes.")
+    if (a["type"], a["query"].casefold()) != (b["type"], b["query"].casefold()):
+        raise HTTPException(422, "Choisissez deux recherches portant sur la même cible et le même type.")
+    def scope(row):
+        params = row["relaunch"] or {}
+        return params.get("keyword"), params.get("mode", "simple"), set(params.get("modules") or ())
+    scope_changed = scope(a) != scope(b)
     if a["started_at"] > b["started_at"]:
         a, b = b, a
     brief = lambda h: {k: h[k] for k in ("id", "query", "type", "started_at", "duration")}  # noqa: E731
-    return {"old": brief(a), "new": brief(b), **compare(a["observations"], b["observations"])}
+    return {"old": brief(a), "new": brief(b), "scope_changed": scope_changed, **compare(a["observations"], b["observations"])}
 
 
 # ---------- relecture : validé / faux positif avec motif, note par résultat ----------

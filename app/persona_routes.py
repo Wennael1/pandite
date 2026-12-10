@@ -87,6 +87,14 @@ async def countries():
 async def generate(body: GenerateRequest):
     """Identité proposée, non enregistrée ; `keep` garde les champs déjà choisis."""
     keep = {k: v for k, v in body.keep.items() if k in persona_gen.FIELDS}
+    list_fields = {"interests", "usernames", "email_suggestions"}
+    for field, value in keep.items():
+        limit = 2000 if field in {"background", "bio"} else 200
+        if field in list_fields:
+            if not isinstance(value, list) or len(value) > 12 or any(not v.strip() or len(v) > limit for v in value):
+                raise HTTPException(422, f"Liste de valeurs invalide pour le champ {field}.")
+        elif not isinstance(value, str) or len(value) > limit:
+            raise HTTPException(422, f"Valeur invalide pour le champ {field}.")
     return persona_gen.generate(body.country, keep)
 
 

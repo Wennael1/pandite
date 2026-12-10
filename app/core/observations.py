@@ -87,7 +87,7 @@ def observe(results: list[Result]) -> list[dict]:
     """Relevé gardé avec l'historique. Les pistes (liens générés) ne sont pas des observations."""
     seen: dict[str, dict] = {}
     for r in results:
-        if r.category == "link":
+        if r.category == "link" or r.status_detail == "not_applicable":
             continue
         key = _comparison_item({"key": observation_key(r)})["key"]
         if r.exists:

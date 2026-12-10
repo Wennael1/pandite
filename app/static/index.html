@@ -15,16 +15,16 @@
   <script defer src="/static/theme.js?v=2"></script>
   <script defer src="/static/shell.js?v=2"></script>
   <script defer src="/static/js/terms.js?v=2"></script>
-  <script defer src="/static/image.js?v=22"></script>
-  <script defer src="/static/js/core.js?v=25"></script>
-  <script defer src="/static/js/search.js?v=28"></script>
-  <script defer src="/static/js/render.js?v=28"></script>
+  <script defer src="/static/image.js?v=23"></script>
+  <script defer src="/static/js/core.js?v=26"></script>
+  <script defer src="/static/js/search.js?v=30"></script>
+  <script defer src="/static/js/render.js?v=29"></script>
   <script defer src="/static/js/graph.js?v=22"></script>
-  <script defer src="/static/js/redaction.js?v=2"></script>
-  <script defer src="/static/js/ai.js?v=1"></script>
-  <script defer src="/static/js/report.js?v=27"></script>
-  <script defer src="/static/js/evidence.js?v=3"></script>
-  <script defer src="/static/js/main.js?v=27"></script>
+  <script defer src="/static/js/redaction.js?v=3"></script>
+  <script defer src="/static/js/ai.js?v=2"></script>
+  <script defer src="/static/js/report.js?v=28"></script>
+  <script defer src="/static/js/evidence.js?v=5"></script>
+  <script defer src="/static/js/main.js?v=28"></script>
 </head>
 <body class="with-shell investigation" data-google="" data-terms-accepted="false">
   <main id="contenu" tabindex="-1">
@@ -69,14 +69,14 @@
             <output class="sr-only" id="detected" for="q input-type" aria-live="polite">—</output>
           </div>
           <label class="sr-only" for="q">Cible de l’enquête</label>
-          <input id="q" name="q" type="text" placeholder="Email, pseudo, téléphone, domaine, SIREN…" spellcheck="false">
+          <input id="q" name="q" type="text" aria-describedby="detect-error" placeholder="Email, pseudo, téléphone, domaine, SIREN…" spellcheck="false">
           <input type="file" id="img-file" accept="image/*" hidden>
           <button class="btn attach" id="attach" type="button" hidden>Fichier</button>
           <fieldset id="mode" class="search-mode" aria-describedby="mode-help">
             <legend class="sr-only">Mode d’analyse</legend>
             <label><input class="sr-only" type="radio" name="mode" value="simple" checked><span>Simple</span></label>
             <label><input class="sr-only" type="radio" name="mode" value="advanced"><span>Avancé</span></label>
-            <span id="mode-help" class="mode-help" role="tooltip">Simple utilise les modules habituels. Avancé vérifie les pseudos sur davantage de plateformes et peut prendre plus de temps.</span>
+            <span id="mode-help" class="mode-help" role="tooltip">Pour un pseudo, Avancé remplace la sélection WhatsMyName par son catalogue complet. Les autres types utilisent les mêmes sources dans les deux modes.</span>
           </fieldset>
           <button class="btn primary go" id="go" type="submit">
             Analyser
@@ -87,8 +87,12 @@
           <label class="advanced" title="Contacte directement le site"><input type="checkbox" id="web-fingerprint" autocomplete="off" disabled aria-describedby="fingerprint-help"> Empreinte web</label>
           <span id="fingerprint-help" class="sr-only">Contacte directement le site.</span>
         </div>
+        <button class="btn small cancel-btn" id="cancel-btn" type="button" hidden>Annuler</button>
+        <p id="search-wait" role="status"></p>
+        <p class="error" id="detect-error" role="status" hidden></p>
         <p class="error" id="error" role="alert" hidden></p>
       </form>
+      <p class="muted small-print">Raccourcis pour la cible · <kbd>/</kbd> ou <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>K</kbd></p>
       <div class="examples">
         <span>Exemples fictifs</span>
         <button class="btn small" type="button" data-example="camille@example.invalid">camille@example.invalid</button>
@@ -123,7 +127,6 @@
           </div>
           <div class="target-actions">
             <a class="query-meta" id="r-tools" href="/outils">Outils pour cette cible</a>
-            <button class="btn small cancel-btn" id="cancel-btn" type="button" hidden>Annuler</button>
           </div>
         </div>
         <div class="progress-label"><span id="s-progress">Modules 0/0</span><span id="s-time">0 s</span></div>
@@ -216,7 +219,8 @@
               JSON
             </button>
             <button class="btn" id="export-csv" type="button" disabled title="Tableur : une ligne par résultat, avec la relecture de l'analyste">CSV</button>
-            <button class="btn" id="export-obsidian" type="button" disabled title="Coffre Obsidian : une note par compte et un index (ZIP)">Obsidian</button>
+            <button class="btn" id="export-obsidian" aria-describedby="obsidian-help" type="button" disabled title="Coffre Obsidian : une note par compte et un index (ZIP)">Obsidian (comptes)</button>
+            <span id="obsidian-help" class="sr-only">Une note par compte trouvé. Les autres éléments figurent dans l’index lorsqu’ils sont disponibles.</span>
           </div>
         </div>
         <div id="result-panel" role="tabpanel" aria-labelledby="tab-confirmed" tabindex="0">

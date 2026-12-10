@@ -136,10 +136,11 @@ async function writeDossier(changes) {
 // « Nouvelle analyse » : notes, cadrage et relectures du dossier sont effacés sur le serveur
 async function resetDossier() {
   await dossierWrite;
+  const response = await fetch("/api/dossier", { method: "DELETE" }).catch(() => null);
+  if (!response?.ok) throw new Error("Effacement impossible. Réessayez lorsque le serveur est disponible.");
   reviews.clear();
   captures.clear();
   Object.assign(dossier, { notes: "", framing: {}, expired: false, framing_versions: [], deliveries: [] });
-  try { await fetch("/api/dossier", { method: "DELETE" }); } catch {}
 }
 
 // ---------- fiche de cadrage (écran Rapport) ----------
@@ -217,11 +218,12 @@ async function attachJournals(model) {
         journal: j.journal };
     } catch { return null; }
   }))).filter(Boolean);
-  model.journals = $("#report-redacted").checked ? redactExport({ journals }).journals : journals;
+  model.journals = $("#report-redacted").checked
+    ? redactExport({ journals, entries: reportEntries() }).journals : journals;
   return model;
 }
 const JOURNAL_STATUS = { ok: "ok", partial: "partiel", failed: "échec", timeout: "délai dépassé", error: "erreur",
-  cancelled: "annulé" };
+  cancelled: "annulé", not_applicable: "non applicable" };
 const JOURNAL_REQUESTS_SHOWN = 4;
 // annexe : une table par recherche, quelques requêtes par module (le journal complet est dans le paquet ZIP)
 function journalBlocks(journals) {
@@ -290,9 +292,9 @@ async function downloadBundle() {
     };
     if (redacted) {
       body.journals = model.journals || [];
-      const masked = redactExport({ targets: reportTargets(), framing: dossier.framing || {}, notes: dossier.notes || "",
-        framing_versions: dossier.framing_versions || [],
-        reviews: reviewsFor(reportEntries().map((e) => e.result)) });
+      const results = reportEntries().map((e) => e.result);
+      const masked = redactExport({ targets: reportTargets(), results, framing: dossier.framing || {},
+        notes: dossier.notes || "", framing_versions: dossier.framing_versions || [], reviews: reviewsFor(results) });
       body.dossier = { framing: masked.framing, framing_versions: masked.framing_versions,
         notes: masked.notes, reviews: masked.reviews };
     }

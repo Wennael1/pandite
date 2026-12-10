@@ -101,7 +101,7 @@ def _connect() -> sqlite3.Connection:
                     con.execute(CACHE_SCHEMA)
                     history = {c[1] for c in con.execute("PRAGMA table_info(history)").fetchall()}
                     for column, kind in (("audit_json", "TEXT"), ("observations_json", "TEXT"),
-                                         ("cancelled", "INTEGER NOT NULL DEFAULT 0")):
+                                         ("cancelled", "INTEGER NOT NULL DEFAULT 0"), ("relaunch_json", "TEXT")):
                         if column not in history:
                             con.execute(f"ALTER TABLE history ADD COLUMN {column} {kind}")
                 _initialised.add(DB_PATH)
@@ -219,7 +219,8 @@ def _record_site_health(module: str, samples: list[tuple[str, str, float]], now:
 async def record_site_health(module: str, results: list[Result], elapsed: float) -> None:
     samples = []
     for r in results:
-        if module in LINK_MODULES or r.category == "link" or r.data.get("action") == "login_required":
+        if (module in LINK_MODULES or r.category == "link" or r.status_detail == "not_applicable"
+                or r.data.get("action") == "login_required"):
             continue
         # Les libellés d'infrastructure peuvent contenir la cible. La télémétrie ne conserve que la source.
         site = module if module in INFO_MODULES or r.category == "info" else r.platform
@@ -248,26 +249,26 @@ async def site_health() -> list[dict]:
 
 # --- historique ---
 def _history_add(sid: str, query: str, type_: str, started_at: float, duration: float, summary: dict,
-                 audit: list | None, observations: list | None, cancelled: bool = False) -> int:
+                 audit: list | None, observations: list | None, cancelled: bool = False, relaunch: dict | None = None) -> int:
     with _connect() as con:
         cur = con.execute("INSERT INTO history (sid, query, type, started_at, duration, summary_json, audit_json, "
-                          "observations_json, cancelled) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                          "observations_json, cancelled, relaunch_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                           (sid, query, type_, started_at, duration, json.dumps(summary),
-                           json.dumps(audit or []), json.dumps(observations or []), int(cancelled)))
+                           json.dumps(audit or []), json.dumps(observations or []), int(cancelled), json.dumps(relaunch)))
         con.execute("DELETE FROM history WHERE started_at < ?", (time.time() - HISTORY_DAYS * 86400,))
         return cur.lastrowid
 
 
 async def history_add(sid: str, query: str, type_: str, started_at: float, duration: float, summary: dict,
-                      audit: list | None = None, observations: list | None = None, cancelled: bool = False) -> int:
+                      audit: list | None = None, observations: list | None = None, cancelled: bool = False, relaunch: dict | None = None) -> int:
     """Range une recherche ; `cancelled` : arrêtée avant la fin (résultats partiels, comptes non confirmés)."""
     return await _write(_history_add, sid, query, type_, started_at, duration, summary, audit, observations,
-                        cancelled)
+                        cancelled, relaunch)
 
 
 def _history_get(sid: str, id_: int) -> dict | None:
     with _connect() as con:
-        r = con.execute("SELECT id, query, type, started_at, duration, summary_json, audit_json, observations_json "
+        r = con.execute("SELECT id, query, type, started_at, duration, summary_json, audit_json, observations_json, relaunch_json "
                         "FROM history WHERE sid=? AND id=?", (sid, id_)).fetchone()
     if not r:
         return None
@@ -275,7 +276,7 @@ def _history_get(sid: str, id_: int) -> dict | None:
                     if not excluded_site(item.get("module", ""), item.get("platform", ""))]
     return {"id": r[0], "query": r[1], "type": r[2], "started_at": r[3], "duration": r[4],
             "summary": json.loads(r[5] or "{}"), "audit": json.loads(r[6] or "[]"),
-            "observations": observations}
+            "observations": observations, "relaunch": json.loads(r[8] or "null")}
 
 
 async def history_get(sid: str, id_: int) -> dict | None:
@@ -285,10 +286,14 @@ async def history_get(sid: str, id_: int) -> dict | None:
 
 def _history_list(sid: str, limit: int) -> list[dict]:
     with _connect() as con:
-        rows = con.execute("SELECT id, query, type, started_at, duration, summary_json, cancelled FROM history "
+        rows = con.execute("SELECT id, query, type, started_at, duration, summary_json, cancelled, relaunch_json FROM history "
                            "WHERE sid=? ORDER BY id DESC LIMIT ?", (sid, limit)).fetchall()
-    return [{"id": r[0], "query": r[1], "type": r[2], "started_at": r[3], "duration": r[4],
-             "summary": json.loads(r[5] or "{}"), "cancelled": bool(r[6])} for r in rows]
+    return [
+        {"id": row[0], "query": row[1], "type": row[2], "started_at": row[3], "duration": row[4],
+         "summary": json.loads(row[5] or "{}"), "cancelled": bool(row[6]),
+         "keyword": (json.loads(row[7] or "null") or {}).get("keyword")}
+        for row in rows
+    ]
 
 
 async def history_list(sid: str, limit: int = 50) -> list[dict]:

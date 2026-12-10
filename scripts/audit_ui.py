@@ -39,10 +39,23 @@ def main() -> int:
         for path in PAGES:
             page.goto(args.url + path)
             page.wait_for_timeout(1200)
-            res = axe.run(page).response
+            if path == "/rapport":
+                # L'origine du cadre sandboxé est opaque. Auditer les deux documents sans postMessage.
+                options = {"resultTypes": ["violations"], "iframes": False}
+                violations = axe.run(page, options=options).response["violations"]
+                # L'aperçu interdit les scripts. Scanner une copie HTML dans une page isolée.
+                preview = browser.new_page(viewport=size)
+                try:
+                    preview.route("**/*", lambda route: route.abort())
+                    preview.set_content(page.locator("#report-frame").get_attribute("srcdoc") or "")
+                    violations += axe.run(preview, options=options).response["violations"]
+                finally:
+                    preview.close()
+            else:
+                violations = axe.run(page).response["violations"]
             report[path] = sorted(
                 ({"id": v["id"], "impact": v.get("impact") or "minor", "help": v["help"],
-                  "nodes": [n["target"] for n in v["nodes"]][:5]} for v in res["violations"]),
+                  "nodes": [n["target"] for n in v["nodes"]][:5]} for v in violations),
                 key=lambda v: ORDER.get(v["impact"], 9))
         browser.close()
     if args.json:

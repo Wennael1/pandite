@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 
 from app.core.inputs import DOMAIN_RE, PHONE_CHARS_RE, parse_input
 from app.core.models import InputType, Query
+from app.core.tasks import cancel_and_wait
 from app.modules import searxng_dorks as dorks
 
 router = APIRouter(prefix="/api/dorks")
@@ -103,9 +104,19 @@ async def build_or_search(form: DorkRequest, request: Request):
         return {"query": expression}
     if not dorks.configured_url():
         raise HTTPException(503, dorks.NOT_CONFIGURED)
+    async def wait_for_disconnect():
+        while (await request.receive())["type"] != "http.disconnect":
+            continue
+
+    search = asyncio.create_task(dorks.search(request.app.state.client, query, [expression]))
+    disconnect = asyncio.create_task(wait_for_disconnect())
     try:
         async with asyncio.timeout(9):
-            results = await dorks.search(request.app.state.client, query, [expression])
+            done, _ = await asyncio.wait((search, disconnect), return_when=asyncio.FIRST_COMPLETED)
+            if search not in done:
+                raise HTTPException(499, "Recherche annulée.")
+            return {"query": expression, "results": search.result()}
     except TimeoutError as exc:
         raise HTTPException(504, "Délai de réponse de SearXNG dépassé.") from exc
-    return {"query": expression, "results": results}
+    finally:
+        await cancel_and_wait(search, disconnect)

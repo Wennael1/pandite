@@ -30,7 +30,7 @@ const state = {
   interrupted: false,
   abort: null,
   shown: [], // résultats dédupliqués pour l'affichage (Twitter/X fusionnés, etc.)
-  history: [], // recherches de l'analyse en cours (persistées, vidées par « Nouvelle analyse »)
+  history: [], // résultats locaux des dernières recherches
   activeId: "", // id de la recherche actuellement affichée
   historyId: null, // id de la recherche dans l'historique du serveur (journal d'audit, comparaison)
 };
@@ -83,6 +83,8 @@ function refreshDetected() {
   const seq = ++detectSeq;
   const v = $("#q").value.trim();
   const out = $("#detected");
+  const error = $("#detect-error");
+  if (error) error.hidden = true;
   if (state.forcedType === "image") { // pas de détection : fichier ou adresse d'image
     out.textContent = "Image"; out.title = state.imgFile ? state.imgFile.name : "";
     return;
@@ -91,13 +93,20 @@ function refreshDetected() {
   out.textContent = "…";
   out.title = "";
   detectTimer = setTimeout(async () => {
-    const p = new URLSearchParams({ q: v });
-    if (state.forcedType) p.set("type", state.forcedType);
     try {
-      const d = await (await fetch(`/api/detect?${p}`)).json();
+      const response = await fetch("/api/detect", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ query: v, type: state.forcedType || null }),
+      });
+      if (!response.ok) throw new Error();
+      const d = await response.json();
       if (seq !== detectSeq) return; // réponse périmée : l'utilisateur a continué à taper
       out.textContent = d.type ? TYPE_LABEL[d.type] : "?";
-      out.title = d.type ? `${d.value}${d.keyword ? " + " + d.keyword : ""}` : d.error || "";
+      out.title = d.type ? `${d.value}${d.keyword ? " + " + d.keyword : ""}` : "";
+      if (error) {
+        error.textContent = d.error || "";
+        error.hidden = !d.error;
+      }
     } catch { if (seq === detectSeq) out.textContent = "Indisponible"; }
   }, 150);
 }
@@ -112,6 +121,7 @@ const isLink = (r) => r.category === "link" || r.data?.kind === "search_link";
 
 function bucket(r) {
   if (isLink(r)) return "links";
+  if (r.status_detail === "not_applicable") return "info";
   if (r.exists === null) return r.status_detail === "action_required" ? "action" : "unknown";
   if (r.exists === false) return "notfound";
   if (isRejected(r)) return "rejected"; // écarté par l'analyste : hors compteurs, graphe et fiche

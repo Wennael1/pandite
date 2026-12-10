@@ -105,3 +105,29 @@ vm.runInContext("iconData = async () => null", context);
     regular_json = json.loads(next(body for name, body in downloads.items() if "expurge" not in name and name.endswith(".json")))
     assert regular_json["query"] == original["query"]
     assert regular_json["results"] == [original["result"]]
+
+
+def test_expurgation_masque_pseudo_nom_affiche_et_profils():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js indisponible")
+    code = r"""
+const vm = require("node:vm");
+const fs = require("node:fs");
+const source = fs.readFileSync("app/static/js/redaction.js", "utf8");
+const output = vm.runInNewContext(source + `
+  redactExport({
+    query: {type: "username", raw: "alias_fictif", value: "alias_fictif"},
+    results: [{category: "account", url: "https://example.test/membre-ref",
+      platform: "Camille Exemple (@alias_fictif)",
+      evidence_url: "https://example.test/membre-ref?mode=public",
+      data: {username: "alias_fictif", displayName: "Camille Exemple",
+        notes: "alias_fictif et CAMILLE EXEMPLE", links: ["https://example.test/%61lias_fictif", "https://example.test/aide"]}}]
+  })
+`, {URL});
+console.log(JSON.stringify(output));
+"""
+    result = subprocess.run([node, "-e", code], cwd=ROOT, capture_output=True, text=True, timeout=15, check=True)
+    for identifier in ("alias_fictif", "%61lias_fictif", "camille exemple", "/membre-ref"):
+        assert identifier not in result.stdout.lower()
+    assert "https://example.test/aide" in result.stdout

@@ -49,7 +49,7 @@ function render() {
   $("#s-validated").textContent = state.shown.filter((r) => reviewOf(r)?.verdict === "validated").length;
   $("#s-rejected").textContent = c.rejected;
 
-  const finished = state.modules.filter((m) => m.status === "ok" || m.status === "warn").length;
+  const finished = state.modules.filter((m) => m.status !== "running").length;
   $("#bar").max = state.modules.length || 1;
   $("#bar").value = finished;
   $("#s-progress").textContent = `Modules ${finished}/${state.modules.length}`;
@@ -75,7 +75,7 @@ function renderModules() {
   const row = $("#modules-row");
   row.replaceChildren(...state.modules.map((m) => {
     const c = el("span", `mod-chip ${m.status}`, m.name);
-    c.append(el("span", "t", m.elapsed != null ? fmtSec(m.elapsed) : m.status === "stopped" ? "interrompu" : "…"));
+    c.append(el("span", "t", m.status === "not_applicable" ? "non applicable" : m.elapsed != null ? fmtSec(m.elapsed) : "…"));
     return c;
   }));
 }
@@ -273,8 +273,13 @@ function activateTab(tab) {
 }
 
 function matchesText(r) {
-  const t = state.text.toLowerCase();
-  return !t || `${r.platform} ${r.module} ${r.url || ""} ${r.evidence_url || ""}`.toLowerCase().includes(t);
+  const term = state.text.trim().toLowerCase();
+  if (!term) return true;
+  const details = Object.fromEntries(Object.entries(r.data || {}).filter(([key]) => !key.startsWith("_")));
+  const review = reviewOf(r);
+  return [r.platform, r.module, r.url, r.evidence_url, r.via, r.created_at, r.confirmation_reason,
+    r.error, review?.reason, review?.note, JSON.stringify(details)]
+    .some((value) => value?.toLowerCase().includes(term));
 }
 
 function visibleResults() {
@@ -399,7 +404,7 @@ function buildCard(r) {
   const sources = r.data?._sources || [];
   if (sources.length > 1) node.querySelector(".sources").textContent = `Modules · ${sources.join(", ")}`;
   const status = node.querySelector(".status");
-  status.textContent = STATUS_TEXT[b];
+  status.textContent = r.status_detail === "not_applicable" ? "Non applicable" : STATUS_TEXT[b];
   status.classList.add(STATUS_CLASS[b]);
   const url = r.url && safeUrl(r.url);
   const evidence = r.evidence_url && safeUrl(r.evidence_url);

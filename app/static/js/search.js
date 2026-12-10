@@ -7,6 +7,7 @@ function toolsHref(type, value) {
 // ---------- recherche (flux NDJSON) ----------
 // ---------- recherche par image (IMINT / GEOINT) : app/static/image.js ----------
 async function searchImage() {
+  window.imint.clear();
   const url = $("#q").value.trim();
   const src = state.imgFile && !url ? { file: state.imgFile } : url ? { url } : null;
   if (!src) return fail("Choisissez une image (Fichier, glisser-déposer ou Ctrl+V) ou collez l'adresse d'une image.");
@@ -15,12 +16,18 @@ async function searchImage() {
   $("#go").disabled = true;
   $("#results").hidden = true;
   $("#hero").classList.add("compact");
+  const run = {};
+  state.imageRun = run;
   try {
-    window.imint.render(await window.imint.analyze(src), src);
+    const result = await window.imint.analyze(src);
+    if (state.imageRun === run) window.imint.render(result, src);
   } catch (e) {
-    fail(e.message);
+    if (state.imageRun === run) fail(e.message);
   } finally {
-    $("#go").disabled = false;
+    if (state.imageRun === run) {
+      state.imageRun = null;
+      $("#go").disabled = false;
+    }
   }
 }
 function pickImage(f) {
@@ -36,23 +43,32 @@ async function search(ev, pivot = null) {
   if (!pivot && state.forcedType === "image") return searchImage();
   $("#img-result").hidden = true;
   const q = pivot?.value || $("#q").value.trim();
-  if (!q) return;
+  if (!q) return fail("Saisissez une cible à analyser.");
   if (pivot) { $("#q").value = q; selectType(pivot.type); }
   $("#error").hidden = true;
   $("#go").disabled = true;
+  $("#cancel-btn").hidden = false;
+  $("#search-wait").textContent = "Démarrage de la recherche…";
+  $("#results").hidden = true;
 
   state.abort?.abort(); // annule une éventuelle recherche encore en cours
   const abort = new AbortController();
+  const mode = $("#mode input:checked").value;
+  const previous = state.relaunch;
+  const sameRequest = !pivot && previous?.query === q && (previous.type || "") === state.forcedType
+    && previous.mode === mode && previous.fingerprint === $("#web-fingerprint").checked;
   cardCache.clear(); // une autre recherche : les cartes gardées ne valent plus
   Object.assign(state, {
     query: null, modules: [], results: [], pivots: [], proposedPivots: [], incomplete: [], done: false,
     cancelled: false, interrupted: false, elapsedFinal: null, historyId: null,
-    hypothesis: !!pivot || (state.hypothesis && state.query?.value === q),
-    ancestorKeys: pivot?.ancestor_keys || (state.query?.value === q ? state.ancestorKeys : []) || [],
+    hypothesis: sameRequest ? !!previous.hypothesis : !!pivot || (state.hypothesis && state.query?.value === q),
+    ancestorKeys: (sameRequest ? previous.ancestor_keys
+      : pivot?.ancestor_keys || (state.query?.value === q ? state.ancestorKeys : [])) || [],
     tabChosen: false, abort, shown: [], t0: performance.now(),
   });
   updateReportBtn(); // le dossier d'enquête est conservé entre les recherches
   clearInterval(state.timer);
+  state.timer = null;
   state.activeId = "";
   try { localStorage.removeItem("pandite-active"); } catch {}
 
@@ -62,25 +78,37 @@ async function search(ev, pivot = null) {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ query: q, type: pivot?.type || state.forcedType || null,
-        modules: selectedModules(), hypothesis: !!state.hypothesis, ancestor_keys: state.ancestorKeys }),
+        mode, modules: sameRequest && "modules" in previous ? previous.modules : selectedModules(),
+        hypothesis: !!state.hypothesis, ancestor_keys: state.ancestorKeys }),
       signal: abort.signal,
     });
   } catch (e) {
     if (state.abort !== abort) return;
-    if (e.name === "AbortError") return; // annulée avant même la réponse
+    if (abort.signal.aborted) {
+      endStartup();
+      $("#search-wait").textContent = "Recherche annulée.";
+      return;
+    }
+    endStartup();
     return fail("Serveur injoignable");
   }
   if (state.abort !== abort) return;
+  if (abort.signal.aborted) {
+    endStartup();
+    $("#search-wait").textContent = "Recherche annulée.";
+    return;
+  }
   if (!res.ok) {
     let msg = `Erreur ${res.status}`;
     try { const j = await res.json(); if (typeof j.detail === "string") msg = j.detail; } catch {}
+    if (state.abort !== abort) return;
+    endStartup();
     if (res.status === 403) showTerms();
     return fail(msg);
   }
 
   $("#hero").classList.add("compact");
   $("#results").hidden = false;
-  $("#cancel-btn").hidden = false;
   state.timer = setInterval(renderTime, 100);
 
   try {
@@ -97,19 +125,28 @@ async function search(ev, pivot = null) {
 }
 
 function cancelSearch() {
-  if (state.done) return;
+  if (!state.abort) return;
   state.cancelled = true;
   state.abort?.abort(); // interrompt le flux -> le catch de search() appelle finish()
 }
 
 // réinitialise tout (dossier de rapport + vue) pour repartir sur une nouvelle analyse
-function newAnalysis() {
-  if (report.items.size && !confirm("Nouvelle analyse : vider le dossier d'enquête en cours ?")) return;
-  report.items.clear();
-  try { localStorage.removeItem("pandite-report-items"); } catch {}
-  resetDossier();
-  updateReportBtn();
-  clearSearch();
+async function newAnalysis() {
+  if (!confirm("Effacer le dossier en cours, y compris le cas, le commanditaire, les notes, les relectures et les preuves ? L’historique des recherches reste accessible.")) return;
+  const button = $("#new-analysis");
+  button.disabled = true;
+  try {
+    await resetDossier();
+    report.items.clear();
+    saveReport();
+    try { localStorage.removeItem("pandite-report-meta"); } catch {}
+    updateReportBtn();
+    clearSearch();
+  } catch (e) {
+    fail(e.message);
+  } finally {
+    button.disabled = false;
+  }
 }
 
 // Revient à l'accueil vierge (clic sur le logo) : la recherche affichée disparaît,
@@ -119,11 +156,15 @@ function clearSearch() {
   cardCache.clear(); // une autre recherche : les cartes gardées ne valent plus
   Object.assign(state, {
     query: null, modules: [], results: [], pivots: [], proposedPivots: [], incomplete: [], shown: [],
-    done: false, cancelled: false, interrupted: false, hypothesis: false, tabChosen: false, abort: null, text: "",
+    done: false, cancelled: false, interrupted: false, hypothesis: false, relaunch: null, imageRun: null, tabChosen: false, abort: null, text: "",
   });
   clearInterval(state.timer);
+  state.timer = null;
   $("#q").value = "";
   $("#filter").value = "";
+  $("#search-wait").textContent = "";
+  $("#mode input[value=simple]").checked = true;
+  $("#web-fingerprint").checked = false;
   $("#results").hidden = true;
   $("#img-result").hidden = true;
   $("#hero").classList.remove("compact");
@@ -220,6 +261,7 @@ function loadHistory(restore = true) {
 function restoreSnapshot(snap) {
   state.abort?.abort();
   clearInterval(state.timer);
+  state.timer = null;
   cardCache.clear(); // une autre recherche : les cartes gardées ne valent plus
   Object.assign(state, {
     query: snap.query, results: snap.results || [], modules: snap.modules || [],
@@ -228,7 +270,7 @@ function restoreSnapshot(snap) {
     ancestorKeys: snap.ancestorKeys || [],
     text: "", elapsedFinal: snap.elapsed, activeId: snap.id, historyId: snap.historyId || null,
   });
-  $("#q").value = snap.query?.value || "";
+  $("#q").value = snap.query?.raw || snap.query?.value || "";
   $("#r-query").textContent = (snap.query?.value || "") + (snap.query?.keyword ? ` + ${snap.query.keyword}` : "");
   $("#r-type").textContent = `${TYPE_LABEL[snap.query?.type] || ""} · ${(snap.modules || []).length} module(s)`;
   $("#filter").value = "";
@@ -289,6 +331,7 @@ function updateModuleCount() {
 
 function handle(msg) {
   if (msg.type === "start") {
+    $("#search-wait").textContent = "";
     state.query = msg.query;
     state.modules = msg.modules.map((name) => ({ name, status: "running", elapsed: null }));
     $("#r-query").textContent = msg.query.value + (msg.query.keyword ? ` + ${msg.query.keyword}` : "");
@@ -298,7 +341,8 @@ function handle(msg) {
     const m = state.modules.find((x) => x.name === msg.module);
     if (m) {
       m.elapsed = msg.elapsed;
-      m.status = msg.results.some((r) => bucket(r) === "unknown") ? "warn" : "ok";
+      m.status = msg.results.every((r) => r.status_detail === "not_applicable") && msg.results.length
+        ? "not_applicable" : msg.results.some((r) => bucket(r) === "unknown") ? "warn" : "ok";
     }
     state.results.push(...msg.results);
     scheduleRender();
@@ -329,15 +373,21 @@ function handle(msg) {
   }
 }
 
+function endStartup() {
+  state.abort = null;
+  $("#go").disabled = false;
+  $("#cancel-btn").hidden = true;
+  $("#search-wait").textContent = "";
+}
+
 function finish() {
   state.done = true;
-  state.abort = null;
+  endStartup();
   clearInterval(state.timer);
+  state.timer = null;
   renderTime();
-  $("#go").disabled = false;
   $("#export").disabled = false;
   $("#export-csv").disabled = $("#export-obsidian").disabled = false;
-  $("#cancel-btn").hidden = true;
   $("#bar").classList.add("done");
   if (state.cancelled || state.interrupted) for (const m of state.modules) if (m.status === "running") m.status = "warn";
   const c = counts();
@@ -353,5 +403,5 @@ function fail(msg) {
   $("#error").textContent = msg;
   $("#error").hidden = false;
   const go = $("#go"); // absent hors de l'écran Enquête
-  if (go) go.disabled = false;
+  if (go && !state.abort) go.disabled = false;
 }

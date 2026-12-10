@@ -173,8 +173,9 @@ async function updatePreview() {
   const model = reportModel({ persist: false });
   const frame = $("#report-frame");
   if (!model.rows.length) {
-    frame.srcdoc = `<!doctype html><meta charset="utf-8"><style>body{font:14px system-ui;color:#52525b;padding:24px}</style>
-      <p>L'aperçu du rapport apparaîtra ici dès que le dossier contiendra un élément.</p>`;
+    frame.srcdoc = `<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Aperçu du rapport</title>
+      <style>body{font:14px system-ui;color:#52525b;background:white;padding:24px}h1{font-size:16px}</style></head>
+      <body><main><h1>Aperçu du rapport</h1><p>Ajoutez un élément au dossier pour afficher son aperçu.</p></main></body></html>`;
     $("#preview-state").textContent = "";
     return;
   }

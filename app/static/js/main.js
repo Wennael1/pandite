@@ -167,7 +167,27 @@ termsAccepted.then(async () => {
   // Restaurer la dernière recherche après l'accord et le chargement des relectures.
   const q = params.get("q");
   const type = params.get("type");
-  loadHistory(!q && !type);
+  const relaunchId = new URLSearchParams(location.hash.slice(1)).get("relance");
+  loadHistory(!q && !type && !relaunchId);
+  if (relaunchId && /^\d+$/.test(relaunchId)) {
+    try {
+      const response = await fetch(`/api/history/${relaunchId}/relaunch`);
+      if (!response.ok) throw new Error();
+      const previous = await response.json();
+      const mode = previous.mode === "advanced" ? "advanced" : "simple";
+      const fingerprint = previous.modules?.includes("web_fingerprint") || false;
+      $("#q").value = previous.query;
+      $("#mode input[value=" + mode + "]").checked = true;
+      $("#web-fingerprint").checked = fingerprint;
+      state.relaunch = { ...previous, mode, fingerprint };
+      selectType(knownType(previous.type) ? previous.type : "");
+      $("#search-wait").textContent = "Recherche préremplie. Cliquez sur Analyser pour la relancer.";
+      window.history.replaceState(null, "", "/");
+    } catch {
+      fail("Cette recherche n’est plus disponible dans cet historique.");
+    }
+    return;
+  }
   if (type && knownType(type)) selectType(type, false);
   if (!state.activeId || q) $("#q").focus();
   if (q) {

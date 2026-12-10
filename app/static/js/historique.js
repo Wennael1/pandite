@@ -47,7 +47,7 @@ function pruneSnapshots() {
 function matchesFilter(h) {
   const text = $("#history-filter").value.trim().toLowerCase();
   const type = $("#history-type").value;
-  return (!type || h.type === type) && (!text || h.query.toLowerCase().includes(text));
+  return (!type || h.type === type) && (!text || `${h.query} ${h.keyword || ""}`.toLowerCase().includes(text));
 }
 
 function renderHistoryTable() {
@@ -78,7 +78,7 @@ function historyRow(h) {
   const snap = snapshotFor(h, history_.snapshots);
   const time = el("time", null, fmtDate(h.started_at));
   time.dateTime = new Date(h.started_at * 1000).toISOString();
-  const target = el("span", "mono target", h.query);
+  const target = el("span", "mono target", h.query + (h.keyword ? ` · ${h.keyword}` : ""));
   tr.append(cell("Date", time), cell("Cible", target), cell("Type", TYPE_LABEL[h.type] || h.type));
   // compteurs : ceux de l'écran Enquête (doublons fusionnés) si la recherche est gardée ici, sinon ceux du
   // serveur (un par résultat, avant fusion des doublons entre modules)
@@ -103,17 +103,18 @@ function historyRow(h) {
     });
   } else {
     reopen.disabled = true;
-    reopen.title = "Résultats non gardés dans ce navigateur : relancez la recherche.";
   }
   const rerun = el("a", "btn small", "Relancer");
-  rerun.href = `/?${new URLSearchParams({ q: h.query, type: h.type })}`;
+  rerun.href = `/#relance=${h.id}`;
   rerun.setAttribute("aria-label", `Relancer la recherche ${h.query}`);
   const rm = el("button", "btn small danger", "Supprimer");
   rm.type = "button";
   rm.setAttribute("aria-label", `Supprimer la recherche ${h.query} du ${fmtDate(h.started_at)}`);
   rm.addEventListener("click", () => deleteSearch(h, snap, tr));
   actions.append(reopen, rerun, rm);
-  tr.append(cell("Actions", actions, "actions"));
+  const actionCell = cell("Actions", actions, "actions");
+  if (!snap) actionCell.append(el("small", "muted", "Copie locale indisponible. Utilisez « Relancer »."));
+  tr.append(actionCell);
   return tr;
 }
 
@@ -155,12 +156,23 @@ const COMPARE_GROUPS = [
 function fillCompare() {
   const rows = history_.rows;
   const label = (h) => `${TYPE_LABEL[h.type] || h.type} · ${h.query} · ${fmtDate(h.started_at)}${h.cancelled ? " (annulée)" : ""}`;
-  for (const [id, pick] of [["#compare-old", 1], ["#compare-new", 0]]) {
+  const latest = new Map();
+  let pair;
+  for (const row of rows) {
+    const key = `${row.type}:${row.query.toLowerCase()}`;
+    if (latest.has(key)) {
+      pair = [row, latest.get(key)];
+      break;
+    }
+    latest.set(key, row);
+  }
+  const [older, recent] = pair || [rows[1], rows[0]];
+  for (const [id, pick] of [["#compare-old", older], ["#compare-new", recent]]) {
     const sel = $(id);
     const keep = sel.value;
     sel.replaceChildren(...rows.map((h) => { const o = el("option", null, label(h)); o.value = h.id; return o; }));
     if (keep && rows.some((h) => String(h.id) === keep)) sel.value = keep;
-    else if (rows[pick]) sel.value = rows[pick].id;
+    else if (pick) sel.value = pick.id;
   }
   $("#compare-go").disabled = rows.length < 2;
   if (rows.length < 2) $("#compare-out").replaceChildren(el("p", "muted", "Il faut au moins deux recherches dans l'historique."));
@@ -168,6 +180,10 @@ function fillCompare() {
 async function runCompare() {
   const out = $("#compare-out");
   const p = new URLSearchParams({ old: $("#compare-old").value, new: $("#compare-new").value });
+  if (p.get("old") === p.get("new")) {
+    out.replaceChildren(el("p", "error", "Choisissez deux recherches distinctes."));
+    return;
+  }
   out.replaceChildren(el("p", "muted", "Comparaison…"));
   let d;
   try {
@@ -177,6 +193,7 @@ async function runCompare() {
     if (!r.ok) throw new Error(typeof d.detail === "string" ? d.detail : `erreur ${r.status}`);
   } catch (e) { out.replaceChildren(el("p", "error", `Comparaison impossible : ${e.message}`)); return; }
   const parts = [el("p", "muted", `${d.unchanged} inchangé(s).`)];
+  if (d.scope_changed) parts.unshift(el("p", "muted", "Le mot-clé, le mode ou la sélection de sources diffère entre ces recherches."));
   for (const [k, title] of COMPARE_GROUPS) {
     if (!d[k].length) continue;
     parts.push(el("h3", null, `${title} (${d[k].length})`));

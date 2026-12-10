@@ -34,6 +34,7 @@ const panditeAI = (() => {
     const fields = redacted ? redactExport({
       meta, cibles: selected.map((entry) => entry.query),
       images: selected.map(({ result }) => [result.data?.avatar, result.data?.profile_photo, result.data?.image]),
+      profiles: selected.map(({ result }) => ({ category: result.category, url: result.url, data: result.data })),
       rows: raw,
     }, { redactKeys: false }).rows : raw;
     const rows = fields.map((row, index) => ({
@@ -85,7 +86,7 @@ const panditeAI = (() => {
   async function confirmSend(action, entries = [], meta = {}) {
     const settings = await api("config");
     const config = settings.configuration;
-    if (!config) throw new Error("Configurez l’Assistant IA dans Mes comptes.");
+    if (!config) return undefined;
     const test = action === "test";
     const dialog = makeDialog();
     const confirm = get("ai-confirmed");
@@ -136,7 +137,14 @@ const panditeAI = (() => {
     button.disabled = true;
     status.textContent = "";
     try {
-      return await confirmSend(action, entries, meta);
+      const result = await confirmSend(action, entries, meta);
+      if (result === undefined) {
+        const link = document.createElement("a");
+        link.href = "/comptes#assistant-ia";
+        link.textContent = "Configurer l’Assistant IA dans Mes comptes";
+        status.replaceChildren(link);
+      }
+      return result;
     } catch (error) {
       status.textContent = error.message;
       return null;
@@ -204,6 +212,14 @@ const panditeAI = (() => {
     form.addEventListener("input", syncFields);
     form.addEventListener("submit", (event) => {
       event.preventDefault();
+      const missing = [[model, "Indiquez le nom du modèle."], [base, "Indiquez l’adresse du serveur IA."],
+        [key, "Saisissez la clé API du fournisseur."]].find(([field]) => field.required && !field.value.trim());
+      if (missing) {
+        const [field, message] = missing;
+        status.textContent = message;
+        field.focus();
+        return;
+      }
       manage(async () => {
         show(await api("config", "PUT", {
           provider: provider.value, model: model.value.trim(),

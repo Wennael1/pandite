@@ -551,9 +551,11 @@ function reportHtml(c, icons) {
     <h1>${esc(c.subject)}</h1>
     <dl class="meta">${metaRows.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>
   </header>
+  <main>
   ${c.sections.map((s, i) => `<section><h2><span class="no">${i + 1}</span>${esc(s.title)}</h2>${blocksHtml(s.blocks, logo)}</section>`).join("")}
   <section class="annexes"><h2><span class="no">—</span>Annexes</h2>
   ${c.annexes.map((s) => `<h3 class="annex">${esc(s.title)}</h3>${blocksHtml(s.blocks, logo)}`).join("")}</section>
+  </main>
   <footer>Généré par PANDITE le ${esc(c.date)} · sources ouvertes · usage légal : soi-même, personnes consentantes, missions autorisées, CTF.</footer>
 </body></html>`;
 }

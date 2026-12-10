@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import aclosing, asynccontextmanager
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 import httpx
 from anyio import CancelScope
@@ -147,8 +147,10 @@ async def session_cookie(request: Request, call_next):
 
 class SearchRequest(BaseModel):
     query: str
+    mode: Literal["simple", "advanced"] = "simple"
     type: InputType | None = None  # None = détection automatique
-    modules: list[str] | None = None  # None = tous les modules actifs
+    # None = tous les modules actifs
+    modules: list[Annotated[str, Field(min_length=1, max_length=100)]] | None = Field(default=None, max_length=150)
     hypothesis: bool = False  # lancement manuel d’un pivot proposé
     ancestor_keys: list[Annotated[str, Field(min_length=1, max_length=500)]] = Field(default_factory=list, max_length=100)
 
@@ -175,6 +177,8 @@ app.include_router(ai_router, dependencies=[Depends(require_terms)])
 
 
 def _prepare(req: SearchRequest):
+    if len(req.query) > 500:
+        raise HTTPException(422, "La cible doit contenir au maximum 500 caractères.")
     try:
         query = parse_input(req.query, req.type)
     except ValueError as e:
@@ -244,9 +248,16 @@ async def icon(domain: str, request: Request):
     })
 
 
+@app.post("/api/detect")
+async def detect_private(req: SearchRequest):
+    return await detect(req.query, req.type)
+
+
 @app.get("/api/detect")
 async def detect(q: str, type: InputType | None = None):
     """Type détecté pour l'aperçu de l'interface (même logique que la recherche)."""
+    if len(q) > 500:
+        return {"type": None, "error": "La cible doit contenir au maximum 500 caractères."}
     try:
         query = parse_input(q, type)
     except ValueError as e:
@@ -292,6 +303,11 @@ def _count_levels(summary: dict[str, int], confirmations: dict) -> None:
         summary[c["level"]] = summary.get(c["level"], 0) + 1
 
 
+def _relaunch(req: SearchRequest, query: Query) -> dict:
+    return {"query": query.raw, "type": req.type, "mode": req.mode, "modules": req.modules,
+            "keyword": query.keyword, "hypothesis": req.hypothesis, "ancestor_keys": req.ancestor_keys}
+
+
 @app.post("/api/search", response_model=SearchResponse)
 async def search(req: SearchRequest, request: Request):
     require_terms(request)
@@ -321,7 +337,7 @@ async def search(req: SearchRequest, request: Request):
                 modules += ev.payload["modules"]
     elapsed = round(time.monotonic() - t0, 2)
     history_id = await store.history_add(session.sid, query.value, query.type.value, started, elapsed, summary,
-                                         journal, observe(results + unshown))
+                                         journal, observe(results + unshown), relaunch=_relaunch(req, query))
     return SearchResponse(query=query, modules=modules, results=results, proposed_pivots=proposed,
                           history_id=history_id)
 
@@ -367,10 +383,10 @@ async def search_stream(req: SearchRequest, request: Request):
                 with CancelScope(shield=True):
                     await store.history_add(session.sid, query.value, query.type.value, started,
                                             round(loop.time() - t0, 2), summary, journal, observe(collected + unshown),
-                                            cancelled=True)
+                                            cancelled=True, relaunch=_relaunch(req, query))
         elapsed = round(loop.time() - t0, 2)
         history_id = await store.history_add(session.sid, query.value, query.type.value, started, elapsed, summary,
-                                             journal, observe(collected + unshown))
+                                             journal, observe(collected + unshown), relaunch=_relaunch(req, query))
         yield json.dumps({"type": "done", "elapsed": elapsed, "history_id": history_id}) + "\n"
 
     return SearchStream(gen(), media_type="application/x-ndjson")
@@ -405,6 +421,15 @@ async def health_sites():
 async def history(request: Request, limit: Annotated[int, QueryParam(ge=1, le=500)] = 50):
     """Recherches passées de CE navigateur seulement (les plus récentes d'abord)."""
     return await store.history_list(request.state.session.sid, limit)
+
+
+@app.get("/api/history/{history_id}/relaunch")
+async def history_relaunch(history_id: Annotated[int, PathParam(ge=1, le=2**63 - 1)], request: Request):
+    require_terms(request)
+    row = await store.history_get(request.state.session.sid, history_id)
+    if row is None:
+        raise HTTPException(404, "Recherche introuvable.")
+    return row["relaunch"] or {"query": row["query"], "type": row["type"], "mode": "simple"}
 
 
 @app.delete("/api/history/{history_id}", status_code=204)
@@ -483,7 +508,7 @@ async def account(request: Request):
     return {
         "google": s.google(),
         "ghunt_available": ghunt.available(),
-        "keys": [{"name": n, "label": label, "help_url": url, "why": why, "set": n in keys}
+        "keys": [{"name": n, "label": label, "help_url": url, "why": why, "set": n in keys, "testable": n == "github"}
                  for n, (label, url, why) in KEYS.items()],
     }
 
@@ -541,8 +566,36 @@ async def delete_wikimedia_contact(request: Request):
 async def set_key(name: str, body: KeyValue, request: Request):
     if name not in KEYS:
         raise HTTPException(status_code=404, detail="clé inconnue")
-    request.state.session.set_key(name, body.value.strip() or None)
+    if len(body.value) > 1024:
+        raise HTTPException(422, "La clé doit contenir au maximum 1 024 caractères.")
+    value = body.value.strip()
+    if any(not char.isascii() or not char.isprintable() or char.isspace() for char in value):
+        raise HTTPException(422, "La clé doit contenir uniquement des caractères ASCII imprimables, sans espace.")
+    request.state.session.set_key(name, value or None)
     return {"ok": True}
+
+
+@app.post("/api/account/keys/github/test")
+async def test_github_key(request: Request):
+    require_terms(request)
+    session = request.state.session
+    token = session.key("github")
+    if not token:
+        raise HTTPException(422, "Enregistrez d’abord un token GitHub.")
+    try:
+        # Cet endpoint GitHub ne débite pas le quota primaire ou le quota de recherche.
+        response = await request.app.state.client.get(
+            "https://api.github.com/rate_limit", headers={"Authorization": f"Bearer {token}"},
+            timeout=5, follow_redirects=False)
+    except httpx.HTTPError as exc:
+        raise HTTPException(503, "GitHub est injoignable. Réessayez plus tard.") from exc
+    if response.status_code == 401:
+        raise HTTPException(422, "GitHub a refusé la clé enregistrée.")
+    if response.status_code != 200:
+        raise HTTPException(503, "GitHub n’a pas pu vérifier la clé. Réessayez plus tard.")
+    if session.key("github") != token:
+        raise HTTPException(409, "La clé a changé. Relancez le test.")
+    return {"verified": True}
 
 
 @app.delete("/api/account/keys/{name}")

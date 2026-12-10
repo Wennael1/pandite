@@ -13,6 +13,9 @@ const EXPORT_EMAIL = new RegExp(
 const EXPORT_IPV4 = /(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?!\d|\.\d)/g;
 const EXPORT_IPV6 = /(?<![\w:])(?:[\da-f]{0,4}:){2,}(?:\d{1,3}(?:\.\d{1,3}){3}|[\da-f]{0,4})(?![\w:])/gi;
 const EXPORT_PHONE = /(?<![\w+])(?:\+|00)?\d(?:[ .()\t\u00a0\u202f-]*\d){6,14}(?![\w])/g;
+const EXPORT_USERNAME_FIELD = /^(?:user_?names?|login|handles?|pseudos?|nickname|screen_?name|preferred_?username|acct)$/i;
+const EXPORT_NAME_FIELD = /^(?:display_?name|full_?name|real_?name|profile_?name|name|nom)$/i;
+const EXPORT_PROFILE_FIELD = /^(?:profile_?(?:url|uri|link)|html_url)$/i;
 const EXPORT_PHONE_FIELD = /^(?:telephone|phone(?:_?(?:number|national))?|mobile(?:_?number)?|tel)$/i;
 
 const maskPhone = (value) => "***" + String(value).replace(/\D/g, "").slice(-2);
@@ -29,6 +32,8 @@ function decodeExportUrl(text) {
 
 function redactExport(payload, { redactKeys = true } = {}) {
   const names = new Set([payload.meta?.analyst, payload.meta?.client].filter(Boolean));
+  const usernames = new Set();
+  const profiles = new Set();
   const phones = new Set();
   const images = new Set();
   const collectImages = (value) => {
@@ -40,8 +45,19 @@ function redactExport(payload, { redactKeys = true } = {}) {
   };
   const collect = (value, key = "") => {
     if (imageField(key)) collectImages(value);
+    if (typeof value === "string" && value.trim()) {
+      if (EXPORT_USERNAME_FIELD.test(key)) usernames.add(value.trim().replace(/^@/, ""));
+      if (EXPORT_NAME_FIELD.test(key)) names.add(value.trim());
+      if (EXPORT_PROFILE_FIELD.test(key)) profiles.add(decodeExportUrl(value));
+    }
     if (!value || typeof value !== "object") return;
-    if (value.type === "name" && value.value) names.add(value.value);
+    if (Array.isArray(value)) {
+      value.forEach((v) => collect(v, key));
+      return;
+    }
+    if (value.category === "account" && typeof value.url === "string") profiles.add(decodeExportUrl(value.url));
+    if (value.type === "username" && typeof value.value === "string") usernames.add(value.value.replace(/^@/, ""));
+    if (value.type === "name" && typeof value.value === "string") names.add(value.value);
     if (value.type === "image") collectImages([value.value, value.raw]);
     if (value.type === "phone") {
       for (const phone of [value.value, value.raw, value.phone_national].filter(Boolean)) {
@@ -52,8 +68,10 @@ function redactExport(payload, { redactKeys = true } = {}) {
   };
   collect(payload);
   const imageUrls = [...images];
-  const namePatterns = [...names].sort((a, b) => b.length - a.length)
-    .map((name) => new RegExp(`(?<![\\p{L}\\p{N}])${name.trim().split(/\s+/).map(escapePattern).join("\\s+")}(?![\\p{L}\\p{N}])`, "giu"));
+  const patterns = (values, boundary) => [...values].filter(Boolean).sort((a, b) => b.length - a.length)
+    .map((value) => new RegExp(`(?<![${boundary}])${value.trim().split(/\s+/).map(escapePattern).join("\\s+")}(?![${boundary}])`, "giu"));
+  const namePatterns = patterns(names, "\\p{L}\\p{N}");
+  const usernamePatterns = patterns(usernames, "\\p{L}\\p{N}_");
 
   const maskText = (text) => {
     text = text.replace(EXPORT_EMAIL, (_, local, domain, tld) => local[0] + "***@" + domain[0] + "***." + tld);
@@ -70,6 +88,7 @@ function redactExport(payload, { redactKeys = true } = {}) {
       return international || national || phones.has(digits) ? maskPhone(phone) : phone;
     });
     for (const pattern of namePatterns) text = text.replace(pattern, "[Nom masqué]");
+    for (const pattern of usernamePatterns) text = text.replace(pattern, "[Pseudo masqué]");
     return text;
   };
   const redactText = (text) => {
@@ -82,7 +101,11 @@ function redactExport(payload, { redactKeys = true } = {}) {
         || imageUrls.some((image) => decoded.includes(image));
       output += maskText(text.slice(end, match.index));
       const form = decoded.replace(/\+/g, " ");
-      if (!media) output += maskText(decoded) !== decoded || maskText(form) !== form ? "[Lien expurgé]" : url;
+      if (!media) {
+        const profile = [...profiles].some((link) => decoded === link || decoded.startsWith(link + "?")
+          || decoded.startsWith(link + "/") || decoded.startsWith(link + "#"));
+        output += profile || maskText(decoded) !== decoded || maskText(form) !== form ? "[Lien expurgé]" : url;
+      }
       end = match.index + url.length;
     }
     return output + maskText(text.slice(end));

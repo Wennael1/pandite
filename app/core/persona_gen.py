@@ -201,7 +201,7 @@ def _ascii(text: str) -> str:
 
 def _usernames(first: str, last: str, year: int, interest: str) -> list[str]:
     f, l, y = _ascii(first).replace("-", ""), _ascii(last).replace("-", ""), str(year)
-    word = _ascii(interest.split()[0])[:8]
+    word = _ascii(interest.split(maxsplit=1)[0])[:8]
     out = [f"{f}.{l}", f"{f}{l[:1]}{y[2:]}", f"{f[:1]}{l}{_rng.randint(10, 99)}", f"{f}_{word}",
            f"{l}{f[:3]}{_rng.randint(1, 9)}"]
     return list(dict.fromkeys(out))
@@ -242,9 +242,13 @@ def generate(country: str = "FR", keep: dict | None = None, today: date | None =
         year=birth.year, city=city, studies=studies, job_l=job[:1].lower() + job[1:], since=since)
     # majuscule seulement quand le centre d'intérêt ouvre la phrase (« Jazz et … » mais « Into jazz and … »)
     i0 = interests[0][:1].upper() + interests[0][1:] if ". {i0}" in texts["bio"] else interests[0]
-    bio = keep.get("bio") or texts["bio"].format(job=job, city=city, i0=i0, i1=interests[1])
+    bio_template = texts["bio"]
+    if len(interests) == 1:
+        for conjunction in (" et ", " and ", " und ", " y "):
+            bio_template = bio_template.replace(conjunction + "{i1}", "")
+    bio = keep.get("bio") or bio_template.format(job=job, city=city, i0=i0, i1=interests[-1])
     usernames = keep.get("usernames") or _usernames(first, last, birth.year, interests[0])
-    local = [_ascii(f"{first}.{last}"), _ascii(f"{first}{last}{birth.year % 100:02d}"), usernames[1]]
+    local = [_ascii(f"{first}.{last}"), _ascii(f"{first}{last}{birth.year % 100:02d}")]
     return {
         "country": country, "country_label": c["label"], "language": c["lang"], "timezone": tz,
         "gender": gender, "first_name": first, "last_name": last, "birth_date": birth.isoformat(), "age": age,

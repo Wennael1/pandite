@@ -20,7 +20,8 @@ function renderGoogle(acc) {
   st.textContent = g ? "connecté" : acc.ghunt_available ? "non connecté" : "GHunt non installé sur le serveur";
   st.className = "status " + (g ? "found" : "notfound");
   $("#g-connected").hidden = !g;
-  $("#g-form").hidden = !!g;
+  $("#g-form").hidden = !!g || !acc.ghunt_available;
+  $("#g-unavailable").hidden = !!g || acc.ghunt_available;
   if (g) $("#g-who").textContent = [g.name, g.email].filter(Boolean).join(" · ") || "compte Google";
   $("#g-submit").disabled = !acc.ghunt_available;
 }
@@ -40,29 +41,39 @@ function renderKeys(acc) {
     input.setAttribute("aria-label", k.label);
     const save = f.querySelector('button[type="submit"]');
     const del = f.querySelector(".k-del");
+    const test = f.querySelector(".k-test");
     const err = card.querySelector(".k-error");
     const status = card.querySelector(".k-status");
     const showState = (isSet) => {
       input.placeholder = isSet ? "•••••••• (enregistrée)" : "Collez la clé";
       del.hidden = !isSet;
+      test.hidden = !isSet || !k.testable;
+      status.textContent = isSet ? "Clé enregistrée · vérification non confirmée." : "Aucune clé enregistrée.";
     };
     showState(k.set);
-    const attempt = async (method, body) => {
+    const path = `/api/account/keys/${k.name}`;
+    const attempt = async (method, body, verify = false) => {
       err.hidden = true;
-      status.textContent = "";
-      input.readOnly = save.disabled = del.disabled = true;
+      const previousStatus = status.textContent;
+      if (verify) status.textContent = "Vérification auprès de GitHub…";
+      input.readOnly = save.disabled = del.disabled = test.disabled = true;
       try {
-        await api(method, `/api/account/keys/${k.name}`, body);
+        await api(method, verify ? `${path}/test` : path, body);
+        if (verify) {
+          status.textContent = "Clé enregistrée · vérifiée auprès de GitHub.";
+          return;
+        }
         const saved = method === "PUT";
         showState(saved);
         input.value = "";
-        status.textContent = saved ? "Enregistrée." : "Supprimée.";
+        if (!saved) status.textContent = "Clé supprimée.";
         if (!saved) input.focus();
       } catch (ex) {
-        err.textContent = `Échec : ${ex.message}`;
+        status.textContent = verify ? "Clé enregistrée · vérification non confirmée." : previousStatus;
+        err.textContent = `Échec de l’opération. ${ex.message}`;
         err.hidden = false;
       } finally {
-        input.readOnly = save.disabled = del.disabled = false;
+        input.readOnly = save.disabled = del.disabled = test.disabled = false;
       }
     };
     f.addEventListener("submit", (e) => {
@@ -70,6 +81,7 @@ function renderKeys(acc) {
       if (!save.disabled && input.value.trim()) attempt("PUT", { value: input.value });
     });
     del.addEventListener("click", () => attempt("DELETE"));
+    test.addEventListener("click", () => attempt("POST", undefined, true));
     return card;
   }));
 }

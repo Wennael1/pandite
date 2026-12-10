@@ -18,6 +18,18 @@ const results = $("dork-results");
 const local = $("dork-searxng");
 const copyStatus = $("dork-copy-status");
 let templates;
+let pending;
+const progress = $("dork-progress");
+const cancel = $("dork-cancel");
+
+function stop(message = "") {
+  pending?.abort();
+  pending = null;
+  local.disabled = false;
+  cancel.hidden = true;
+  progress.textContent = message;
+}
+cancel.addEventListener("click", () => stop("Recherche SearXNG annulée."));
 
 function showError(message) {
   error.textContent = message;
@@ -54,7 +66,7 @@ function clearOutput() {
   copyStatus.textContent = "";
 }
 
-form.addEventListener("input", clearOutput);
+form.addEventListener("input", () => { stop(); clearOutput(); });
 fields.type.addEventListener("change", setTemplates);
 
 function showQuery(query) {
@@ -107,18 +119,29 @@ form.addEventListener("submit", async (event) => {
   data.after ||= null;
   data.before ||= null;
   data.search = event.submitter === local;
-  const controls = form.querySelector("fieldset");
-  controls.disabled = true;
-  form.setAttribute("aria-busy", "true");
+  stop();
+  const request = new AbortController();
+  pending = request;
+  if (data.search) {
+    local.disabled = true;
+    progress.textContent = "Recherche avec SearXNG en cours…";
+    cancel.hidden = false;
+  }
   try {
-    const response = await authRequest("/api/dorks", "POST", data);
-    showQuery(response.query);
-    if (data.search) showResults(response.results);
+    const response = await fetch("/api/dorks", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data), signal: request.signal,
+    });
+    const output = await response.json().catch(() => ({}));
+    if (pending !== request) return;
+    if (!response.ok) throw new Error(typeof output.detail === "string"
+      ? output.detail : "La requête a échoué. Vérifiez les champs ou réessayez.");
+    showQuery(output.query);
+    if (data.search) showResults(output.results);
   } catch (err) {
-    showError(err.message);
+    if (pending === request) showError(err.message);
   } finally {
-    form.removeAttribute("aria-busy");
-    controls.disabled = false;
+    if (pending === request) stop();
   }
 });
 

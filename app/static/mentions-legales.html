@@ -82,8 +82,18 @@
           Wikimedia pour les recherches Wikidata, Wikipédia et Wikimedia Commons.</li>
         <li><b>Personas</b> (sur le serveur) : les fiches fictives, leur suivi et leur journal sont rattachés à ce navigateur.
           La purge les supprime lorsque la date de fin est dépassée depuis plus que la durée de conservation de l’historique.</li>
-        <li><b>Analyse en cours et rapport</b> (dans votre navigateur) : effacés par « Nouvelle analyse » ou par le bouton ci-dessous.</li>
-        <li><b>Images analysées</b> : traitées en mémoire, jamais enregistrées.</li>
+        <li><b>Résultats complets</b> : jusqu’à 20 recherches dans ce navigateur pour « Rouvrir ». L’historique
+          serveur garde la cible, les paramètres de relance, le journal des requêtes aux sources et les relevés
+          de comparaison (identifiants, liens, état et empreinte des données) pendant la durée indiquée ci-dessus.
+          Supprimer une recherche retire aussi son journal et son relevé.</li>
+        <li><b>Dossier</b> : les cartes sélectionnées et les champs du rapport restent dans ce navigateur.
+          Le serveur garde par session les notes, les relectures et leurs motifs, le cadrage et ses versions,
+          les captures de preuve et leurs empreintes, ainsi que les traces de remise du ZIP. Ils suivent la durée
+          de conservation de l’historique. « Nouvelle analyse » demande confirmation pour effacer le dossier
+          sur les deux supports. « Effacer toutes mes données » supprime aussi l’historique, les copies locales et les personas.</li>
+        <li><b>Images analysées</b> : l’image est traitée en mémoire. Pour rapprocher les recadrages et
+          annotations, le serveur garde les empreintes des six dernières images de la session en mémoire
+          pendant une heure après la dernière analyse, jusqu’au redémarrage ou à l’effacement complet des données.</li>
       </ul>
       <p>Pour faire la recherche, la cible saisie est transmise aux sources interrogées (par exemple GitHub, Gravatar,
         des archives web). La personne recherchée ne reçoit aucun message.</p>
@@ -94,6 +104,10 @@
         Le journal de session conserve la date UTC, le fournisseur, le modèle, la taille du texte, l’état de
         l’expurgation et une empreinte SHA-256. Ces métadonnées suivent la durée de conservation de l’historique
         et sont comprises dans « Effacer toutes mes données ».</p>
+      <p>Le serveur MCP, lancé depuis un client compatible, utilise la même API et applique les mêmes
+        conditions d’utilisation. Il utilise sa propre session et transmet au client les résultats et
+        l’historique de cette session sur demande. Le client et les assistants auxquels il donne accès
+        peuvent conserver les données reçues selon leurs propres réglages et conditions.</p>
       <p>Une personne qui pense avoir fait l'objet d'une recherche peut exercer ses droits (accès, effacement, opposition)
         auprès de l'hébergeur de cette instance, et saisir la <a href="https://www.cnil.fr/fr/plaintes" target="_blank" rel="noopener">CNIL</a>.</p>
     </section>
@@ -108,7 +122,7 @@
     </section>
   </main>
 
-  <script src="/static/legal.js?v=3"></script>
+  <script src="/static/legal.js?v=4"></script>
   <script type="module" src="/static/auth.js"></script>
 </body>
 </html>

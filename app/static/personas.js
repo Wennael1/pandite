@@ -56,6 +56,9 @@ function profileForm(box, profile) {
   const meta = el("p", "muted", `${profile.country_label} · langue ${profile.language} · fuseau ${profile.timezone}${profile.age ? ` · ${profile.age} ans` : ""}`);
   box.append(meta);
   const inputs = {};
+  const error = el("p", "error");
+  error.setAttribute("role", "alert");
+  error.hidden = true;
   for (const [key, label, kind] of FIELDS) {
     const row = el("label", "persona-field");
     row.append(el("span", null, label));
@@ -64,19 +67,30 @@ function profileForm(box, profile) {
     const regen = el("button", "btn icon", "↻");
     regen.type = "button"; regen.title = `Régénérer : ${label}`; regen.setAttribute("aria-label", `Régénérer ${label}`);
     regen.addEventListener("click", async () => {
-      const current = read();
-      const keep = {};
-      for (const k of ANCHORS) if (k !== key && current[k] !== undefined) keep[k] = current[k];
-      // les textes dérivés suivent leur source : changer le prénom refait pseudos et adresses
-      const fresh = await api("/generate", { method: "POST", body: { country: profile.country, keep } });
-      const next = { ...current };
-      next[key] = fresh[key];
-      if (["first_name", "last_name", "birth_date", "gender"].includes(key)) {
-        Object.assign(next, { usernames: fresh.usernames, email_suggestions: fresh.email_suggestions, background: fresh.background });
-        if (key === "gender") Object.assign(next, { first_name: fresh.first_name, job: fresh.job });
+      error.hidden = true;
+      row.after(error);
+      regen.disabled = true;
+      try {
+        const current = read();
+        const keep = {};
+        for (const k of ANCHORS) if (k !== key && current[k] !== undefined) keep[k] = current[k];
+        // les textes dérivés suivent leur source : changer le prénom refait pseudos et adresses
+        const fresh = await api("/generate", { method: "POST", body: { country: profile.country, keep } });
+        const next = { ...current };
+        next[key] = fresh[key];
+        if (["first_name", "last_name", "birth_date", "gender"].includes(key)) {
+          Object.assign(next, { usernames: fresh.usernames, email_suggestions: fresh.email_suggestions, background: fresh.background });
+          if (key === "gender") Object.assign(next, { first_name: fresh.first_name, job: fresh.job });
+        }
+        if (["city", "job", "studies", "interests"].includes(key)) Object.assign(next, { background: fresh.background, bio: fresh.bio });
+        profileForm(box, { ...profile, ...next, age: fresh.age });
+        box.querySelector(`[name="${key}"] + button`)?.focus();
+      } catch (e) {
+        error.textContent = `Régénération impossible. ${e.message}`;
+        error.hidden = false;
+      } finally {
+        regen.disabled = false;
       }
-      if (["city", "job", "studies", "interests"].includes(key)) Object.assign(next, { background: fresh.background, bio: fresh.bio });
-      profileForm(box, { ...profile, ...next, age: fresh.age });
     });
     row.append(input, regen);
     box.append(row);
@@ -341,12 +355,20 @@ async function openDetail(id) {
 
   // journal
   const jSec = el("details", "persona-block");
-  jSec.append(el("summary", null, `Journal (${p.journal.length})`));
+  const jSummary = el("summary", null, `Journal (${p.journal.length})`);
+  jSec.append(jSummary);
   const jl = el("ol", "persona-journal");
-  for (const j of [...p.journal].reverse()) {
-    const li = el("li"); const t = el("time", "mono", j.at.replace("T", " ").slice(0, 16) + " UTC"); t.dateTime = j.at;
-    li.append(t, document.createTextNode(` ${j.action}`)); jl.append(li);
+  function showJournal(entries) {
+    jSummary.textContent = `Journal (${entries.length})`;
+    jl.replaceChildren(...[...entries].reverse().map((entry) => {
+      const row = el("li");
+      const time = el("time", "mono", entry.at.replace("T", " ").slice(0, 16) + " UTC");
+      time.dateTime = entry.at;
+      row.append(time, ` ${entry.action}`);
+      return row;
+    }));
   }
+  showJournal(p.journal);
   const jf = el("form", "persona-grid");
   const ji = fieldInput("", "text", ""); ji.placeholder = "Action effectuée"; ji.required = true; ji.maxLength = 500;
   ji.setAttribute("aria-label", "Action effectuée");
@@ -354,10 +376,23 @@ async function openDetail(id) {
   jf.append(ji, jb);
   jf.onsubmit = async (e) => {
     e.preventDefault();
-    try { await api(`/${p.id}/journal`, { method: "POST", body: { action: ji.value } }); openDetail(p.id); }
-    catch (err) { say(err.message); }
+    jb.disabled = true;
+    journalStatus.textContent = "";
+    try {
+      const updated = await api(`/${p.id}/journal`, { method: "POST", body: { action: ji.value } });
+      showJournal(updated.journal);
+      ji.value = "";
+      ji.focus();
+      journalStatus.textContent = "Action ajoutée au journal.";
+    } catch (err) {
+      journalStatus.textContent = err.message;
+    } finally {
+      jb.disabled = false;
+    }
   };
-  jSec.append(jl, jf);
+  const journalStatus = el("p", "muted");
+  journalStatus.setAttribute("role", "status");
+  jSec.append(jl, jf, journalStatus);
   box.append(jSec);
   box.scrollIntoView({ behavior: "smooth", block: "start" });
 }

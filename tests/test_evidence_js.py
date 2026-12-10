@@ -221,7 +221,9 @@ console.log(JSON.stringify({{ sent, name: run("globalThis.savedName"), error: fi
 """)
     body = out["sent"]["body"]
     assert out["sent"]["url"] == "/api/export/csv" and body["redacted"] is True
-    assert "zoe.fictive" not in str(body) and body["reviews"]["account|exemple.test|fictif_42"]["verdict"] == "validated"
+    assert "zoe.fictive" not in str(body) and "fictif_42" not in str(body)
+    key = body["results"][0]["data"]["_key"]
+    assert body["reviews"][key]["verdict"] == "validated"
     assert out["name"] == "osint.csv"
     assert "Obsidian impossible" in out["error"] and out["enabled"] is True
 

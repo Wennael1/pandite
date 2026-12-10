@@ -21,6 +21,7 @@
     <p id="dork-terms" hidden><a href="/">Accepter les conditions d’utilisation sur la page Recherche</a></p>
     <noscript><p>Activez JavaScript pour construire une requête.</p></noscript>
     <section class="acc-card" id="dork-builder" hidden>
+      <p class="muted">Types pris en charge : pseudo, nom, email, téléphone et domaine.</p>
       <form id="dork-form" method="post" action="/api/dorks" autocomplete="off">
         <fieldset class="dork-fields">
           <legend>Constructeur</legend>
@@ -69,9 +70,11 @@
           <div class="dork-actions">
             <button type="submit" class="btn primary">Construire</button>
             <button type="submit" class="btn" id="dork-searxng" hidden>Rechercher avec SearXNG local</button>
+            <button id="dork-cancel" class="btn small" type="button" hidden>Annuler la recherche SearXNG</button>
           </div>
         </fieldset>
       </form>
+      <p id="dork-progress" role="status"></p>
       <p class="muted" id="dork-config" hidden>SearXNG non configuré. Renseignez <code>PANDITE_SEARXNG_URL</code> sur le serveur pour l’activer.</p>
     </section>
     <section class="acc-card" id="dork-output" hidden>
@@ -92,6 +95,6 @@
   </main>
 
   <script type="module" src="/static/auth.js"></script>
-  <script type="module" src="/static/dorks.js?v=2"></script>
+  <script type="module" src="/static/dorks.js?v=3"></script>
 </body>
 </html>

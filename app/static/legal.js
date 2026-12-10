@@ -21,7 +21,7 @@
 
   if (!btn) return;
   btn.addEventListener("click", async () => {
-    if (!confirm("Effacer l'historique, le contact Wikimedia, les clés, la session Google et l'analyse en cours de ce navigateur ?")) return;
+    if (!confirm("Effacer les recherches, les copies locales, le dossier et ses preuves, les personas, les empreintes d’images, le journal IA, les clés, le contact Wikimedia, la session Google et l’accord de ce navigateur ?")) return;
     btn.disabled = true;
     try {
       const r = await fetch("/api/me", { method: "DELETE" });

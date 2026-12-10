@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import logging
 import time
 from datetime import datetime, timezone
@@ -12,7 +13,7 @@ import httpx
 from app.core import audit
 from app.core.exclusions import excluded_site
 from app.core.id_dates import discord_created_at, explicit_created_at, github_created_at, x_created_at
-from app.core.models import Query, Result
+from app.core.models import InputType, Query, Result
 from app.core.observations import observation_key
 from app.core.registry import ModuleSpec
 from app.core.request_limits import install_request_limits, observed_urls
@@ -70,6 +71,16 @@ async def _add_creation_dates(results: list[Result], client: httpx.AsyncClient) 
 
 
 async def run_module(spec: ModuleSpec, query: Query, client: httpx.AsyncClient) -> list[Result]:
+    if query.type is InputType.IP:
+        address = ipaddress.ip_address(query.value)
+        if not address.is_global or address.is_multicast or address.is_reserved:
+            results = [Result(module=spec.name, platform=spec.name, exists=None, category="info",
+                              status_detail="not_applicable", data={"motif": "Adresse IP à usage spécial."})]
+            if (journal := audit.search_log.get()) is not None:
+                journal.append(audit.entry_for(spec.name, "", query, audit.utc_now(),
+                                               0, results, {"requests": [], "cache": []}, None))
+            return results
+
     install_request_limits()
     urls: list[str] = []
     token = observed_urls.set(urls)

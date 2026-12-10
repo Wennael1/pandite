@@ -30,11 +30,15 @@
       <nav class="type-anchors" id="modules-anchors" aria-label="Types d'entrée"></nav>
     </div>
     <p class="muted" id="modules-status" role="status">Chargement…</p>
+      <div id="health-message" hidden>
+        <p role="status">Mesures de santé indisponibles.</p>
+        <button class="btn small" id="health-retry" type="button">Réessayer les mesures de santé</button>
+      </div>
     <div id="modules-groups"></div>
   </main>
 
-  <script src="/static/js/core.js?v=25"></script>
-  <script src="/static/js/modules.js?v=3"></script>
+  <script src="/static/js/core.js?v=26"></script>
+  <script src="/static/js/modules.js?v=4"></script>
   <script type="module" src="/static/auth.js"></script>
 </body>
 </html>

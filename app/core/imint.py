@@ -242,8 +242,10 @@ async def analyze(data: bytes, client: httpx.AsyncClient, source_url: str | None
             warnings.simplefilter("error", Image.DecompressionBombWarning)
             img = Image.open(io.BytesIO(data))
             img.load()
-    except Exception as e:
-        raise ValueError(f"fichier illisible comme image ({type(e).__name__})") from e
+    except (Image.DecompressionBombError, Image.DecompressionBombWarning) as e:
+        raise ValueError("L’image contient trop de pixels pour être analysée.") from e
+    except Exception as e:  # les décodeurs Pillow signalent les fichiers tronqués de plusieurs façons
+        raise ValueError("Impossible de lire l’image. Le fichier est endommagé ou son format est incompatible.") from e
     tags, gps = read_exif(img)
     out = {
         "format": img.format, "width": img.width, "height": img.height, "bytes": len(data),

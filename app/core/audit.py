@@ -155,6 +155,8 @@ def module_version(func) -> str:
 
 
 def module_status(results, error: str | None) -> tuple[str, dict[str, int]]:
+    if results and all(r.status_detail == "not_applicable" for r in results):
+        return "not_applicable", {}
     unknowns = [r for r in results if r.exists is None and r.status_detail != "info"]
     causes = Counter(r.status_detail for r in unknowns if r.status_detail)
     if error:
@@ -167,11 +169,12 @@ def module_status(results, error: str | None) -> tuple[str, dict[str, int]]:
 def entry_for(spec_name: str, version: str, query, started_at: str, duration: float, results, run: dict,
               error: str | None) -> dict:
     status, causes = module_status(results, error)
-    counts = Counter("info" if r.status_detail == "info" else "found" if r.exists
+    counts = Counter(r.status_detail if r.status_detail in {"info", "not_applicable"} else "found" if r.exists
                      else "notfound" if r.exists is False else "unknown" for r in results)
     return {
         "module": spec_name, "version": version, "input": {"type": getattr(query.type, "value", str(query.type)),
-                                                           "value": query.value},
+                                                           "value": query.value,
+                                                           **({"keyword": query.keyword} if query.keyword else {})},
         "started_at": started_at, "duration": round(duration, 3), "status": status,
         "error": error, "causes": causes, "results": dict(counts),
         "requests": follow_redirects(run["requests"]), "requests_total": run.get("requests_total", 0),

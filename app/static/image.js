@@ -343,6 +343,14 @@ window.imint = (() => {
     return d;
   }
 
+  function clear() {
+    $("#img-result").hidden = true;
+    const preview = $("#img-preview");
+    if (preview.src.startsWith("blob:")) URL.revokeObjectURL(preview.src);
+    preview.removeAttribute("src");
+    for (const id of ["img-facts", "img-extra"]) $(`#${id}`)?.replaceChildren();
+  }
+
   function render(d, { file, url }) {
     $("#img-result").hidden = false;
     $("#img-tools").href = `/outils#${new URLSearchParams({ type: "image", q: url || "" })}`;
@@ -424,7 +432,12 @@ window.imint = (() => {
     $("#img-form").addEventListener("submit", async (e) => {
       e.preventDefault();
       const url = $("#img-url").value.trim();
-      if (!file && !url) return;
+      clear();
+      if (!file && !url) {
+        $("#img-error").textContent = "Choisissez un fichier image ou collez son adresse.";
+        $("#img-error").hidden = false;
+        return;
+      }
       $("#img-error").hidden = true;
       const btn = $("#img-go");
       btn.disabled = true;
@@ -438,5 +451,5 @@ window.imint = (() => {
       }
     });
   }
-  return { analyze, render };
+  return { analyze, clear, render };
 })();

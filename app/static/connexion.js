@@ -34,7 +34,6 @@ authState.then((state) => {
     button.textContent = "Créer et se connecter";
   }
   form.hidden = false;
-  password.focus();
 }).catch(() => showError("Impossible de joindre le serveur. Actualisez la page."));
 
 form.addEventListener("submit", async (event) => {

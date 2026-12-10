@@ -10,7 +10,9 @@ const mods = { list: [], health: {} };
 // santé des sources sur 7 jours, agrégée par module
 async function moduleHealth() {
   try {
-    const { sites } = await (await fetch("/api/health/sites")).json();
+    const response = await fetch("/api/health/sites");
+    if (!response.ok) return null;
+    const { sites } = await response.json();
     const by = {};
     for (const s of sites) {
       const h = (by[s.module] ||= { total: 0, success: 0, unknown: 0, error: 0, lat: 0 });
@@ -18,7 +20,7 @@ async function moduleHealth() {
       h.lat += (s.avg_latency_ms || 0) * s.total;
     }
     return by;
-  } catch { return {}; }
+  } catch { return null; }
 }
 
 const pct = (n, total) => `${Math.round((100 * n) / total)} %`;
@@ -68,7 +70,7 @@ function moduleNode(m) {
       : " : le module marche sans, avec une limite plus basse."));
     li.append(p);
   }
-  li.append(healthNode(mods.health[m.name]));
+  if (mods.health) li.append(healthNode(mods.health[m.name]));
   return li;
 }
 
@@ -98,6 +100,7 @@ function renderModules() {
     a.href = `#${TYPE_ANCHOR[t]}`;
     anchors.push(a);
   }
+  $("#health-message").hidden = mods.health !== null;
   $("#modules-groups").replaceChildren(...groups);
   $("#modules-anchors").replaceChildren(...anchors);
   const status = $("#modules-status");
@@ -121,4 +124,12 @@ function renderModules() {
   renderModules();
   if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView();
 })();
+$("#health-retry").addEventListener("click", async (event) => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  mods.health = await moduleHealth();
+  renderModules();
+  if (mods.health) $("#modules-filter").focus();
+  button.disabled = false;
+});
 $("#modules-filter").addEventListener("input", renderModules);
