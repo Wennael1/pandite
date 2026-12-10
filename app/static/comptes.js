@@ -28,27 +28,49 @@ function renderGoogle(acc) {
 function renderKeys(acc) {
   const tpl = $("#key-tpl");
   $("#key-list").replaceChildren(...acc.keys.map((k) => {
-    const f = tpl.content.firstElementChild.cloneNode(true);
-    f.querySelector(".k-name").textContent = k.label;
-    f.querySelector(".k-help").href = k.help_url;
-    f.querySelector(".k-why").textContent = k.why;
+    const card = tpl.content.firstElementChild.cloneNode(true);
+    card.id = k.name;
+    card.querySelector(".k-name").textContent = k.label;
+    const help = card.querySelector(".k-help");
+    help.href = k.help_url;
+    help.textContent = `Obtenir gratuitement · ${k.label}`;
+    card.querySelector(".k-why").textContent = k.why;
+    const f = card.querySelector("form");
     const input = f.querySelector("input");
-    input.placeholder = k.set ? "•••••••• (enregistrée)" : "collez la clé";
+    input.setAttribute("aria-label", k.label);
+    const save = f.querySelector('button[type="submit"]');
     const del = f.querySelector(".k-del");
-    del.hidden = !k.set;
-    const err = f.querySelector(".k-error");
-    // chaque échec s'affiche sous la clé concernée (avant : rejet silencieux)
+    const err = card.querySelector(".k-error");
+    const status = card.querySelector(".k-status");
+    const showState = (isSet) => {
+      input.placeholder = isSet ? "•••••••• (enregistrée)" : "Collez la clé";
+      del.hidden = !isSet;
+    };
+    showState(k.set);
     const attempt = async (method, body) => {
       err.hidden = true;
-      try { await api(method, `/api/account/keys/${k.name}`, body); await load(); }
-      catch (ex) { err.textContent = `Échec : ${ex.message}`; err.hidden = false; }
+      status.textContent = "";
+      input.readOnly = save.disabled = del.disabled = true;
+      try {
+        await api(method, `/api/account/keys/${k.name}`, body);
+        const saved = method === "PUT";
+        showState(saved);
+        input.value = "";
+        status.textContent = saved ? "Enregistrée." : "Supprimée.";
+        if (!saved) input.focus();
+      } catch (ex) {
+        err.textContent = `Échec : ${ex.message}`;
+        err.hidden = false;
+      } finally {
+        input.readOnly = save.disabled = del.disabled = false;
+      }
     };
     f.addEventListener("submit", (e) => {
       e.preventDefault();
-      if (input.value.trim()) attempt("PUT", { value: input.value });
+      if (!save.disabled && input.value.trim()) attempt("PUT", { value: input.value });
     });
     del.addEventListener("click", () => attempt("DELETE"));
-    return f;
+    return card;
   }));
 }
 
@@ -144,4 +166,12 @@ $("#g-logout").addEventListener("click", async () => {
   catch (ex) { err.textContent = `Déconnexion impossible : ${ex.message}`; err.hidden = false; }
 });
 
-load().catch((e) => { $("#g-status").textContent = e.message; });
+load().then(() => {
+  const card = document.getElementById(location.hash.slice(1));
+  if (card?.classList.contains("key-card")) card.scrollIntoView();
+}).catch((e) => {
+  $("#g-status").textContent = e.message;
+  const error = $("#keys-error");
+  error.textContent = e.message;
+  error.hidden = false;
+});

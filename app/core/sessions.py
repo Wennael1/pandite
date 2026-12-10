@@ -1,7 +1,7 @@
 """Session par navigateur : comptes et clés que CHAQUE visiteur connecte lui-même.
 
 Un cookie `pandite_sid` aléatoire désigne un dossier data/sessions/<sid>/ qui contient :
-- keys.json : clés d'API du visiteur (GitHub) ;
+- keys.json : clés d'API du visiteur ;
 - wikimedia_contact : contact Wikimedia du visiteur ;
 - google.json : compte Google connecté (email, nom) ;
 - terms.json : version et date d'acceptation des conditions d'utilisation ;
@@ -91,13 +91,16 @@ def migrate_secrets() -> None:
                     pass
 
 # clés acceptées dans « Mes comptes » : nom -> (libellé, page où la créer, ce qu'elle apporte).
-# Seulement les clés qu'un module utilise vraiment (github_email). Ajouter une clé ici en même temps
-# que le module qui s'en sert (VirusTotal, AbuseIPDB, GreyNoise : fiche 18 des notes internes).
+# Ajouter une clé ici en même temps que le module qui s'en sert.
 KEYS = {
     "github": ("Token GitHub", "https://github.com/settings/tokens?type=beta",
                "Retrouver le compte GitHub d'un email via ses commits publics marche sans token, mais GitHub limite "
                "alors tout le serveur à 10 recherches par minute. Avec votre token : 30 par minute, rien que pour vous. "
                "Donnez-lui le minimum de droits : la recherche ne lit que des commits publics."),
+    "abuseipdb": ("Clé AbuseIPDB", "https://www.abuseipdb.com/account/api",
+                  "Consulter le score d’abus d’une adresse IP et les signalements sur 90 jours."),
+    "otx": ("Clé AlienVault OTX", "https://otx.alienvault.com/settings/",
+            "Consulter les pulses associés à un domaine ou à une adresse IPv4."),
 }
 
 

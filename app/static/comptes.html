@@ -8,7 +8,7 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='14' cy='14' r='9' fill='none' stroke='%23e0890c' stroke-width='3'/%3E%3Cpath d='M21 21l7 7' stroke='%23e0890c' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/static/theme.css">
   <link rel="stylesheet" href="/static/style.css?v=22">
-  <link rel="stylesheet" href="/static/comptes.css?v=9">
+  <link rel="stylesheet" href="/static/comptes.css?v=10">
   <script src="/static/theme.js?v=2"></script>
 </head>
 <body class="with-shell">
@@ -96,7 +96,8 @@
     <!-- ===== Clés d'API ===== -->
     <section class="acc-card" id="keys">
       <div class="acc-head"><h2>Clés de services</h2></div>
-      <p class="muted">Facultatives : elles lèvent les limites des services gratuits. Les clés ne sont jamais réaffichées.</p>
+      <p class="muted">Certains modules nécessitent une clé. Les clés enregistrées ne sont jamais réaffichées.</p>
+      <p class="error" id="keys-error" role="alert" hidden></p>
       <div id="key-list"></div>
     </section>
 
@@ -139,19 +140,20 @@
   </main>
 
   <template id="key-tpl">
-    <form class="key-row">
-      <div class="key-label"><b class="k-name"></b> <a class="k-help" target="_blank" rel="noopener">créer un compte ou une clé</a></div>
+    <article class="key-card">
+      <div class="key-label"><h3 class="k-name"></h3> <a class="k-help" target="_blank" rel="noopener"></a></div>
       <p class="muted k-why"></p>
-      <div class="key-input">
-        <input class="field" type="password" autocomplete="off" spellcheck="false" aria-label="Clé">
+      <form class="key-input" method="post">
+        <input class="field" type="password" autocomplete="off" spellcheck="false" required>
         <button class="btn primary" type="submit">Enregistrer</button>
         <button class="btn k-del" type="button" hidden>Supprimer</button>
-      </div>
+      </form>
       <p class="error k-error" role="alert" hidden></p>
-    </form>
+      <p class="muted k-status" role="status"></p>
+    </article>
   </template>
 
-  <script src="/static/comptes.js?v=6"></script>
+  <script src="/static/comptes.js?v=7"></script>
   <script type="module" src="/static/securite.js"></script>
   <script src="/static/legal.js?v=3"></script>
 </body>

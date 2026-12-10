@@ -58,13 +58,13 @@ function moduleNode(m) {
   if (m.account) {
     const p = el("p", "mod-account");
     const contact = m.account.name === "wikimedia";
-    const label = contact ? "Contact requis" : m.account.required ? "Compte requis" : "Clé facultative";
+    const google = m.account.name === "google";
+    const label = contact ? "Contact requis" : google ? "Compte requis" : m.account.required ? "Clé requise" : "Clé facultative";
     p.append(el("span", `badge ${m.account.required ? "warn" : ""}`, label), " ");
     const a = el("a", null, m.account.label);
-    const section = contact ? "wikimedia" : m.account.name === "google" ? "google" : "keys";
-    a.href = "/comptes#" + section;
+    a.href = "/comptes#" + m.account.name;
     p.append(a);
-    if (!contact) p.append(el("span", "muted", m.account.required ? " : sans connexion, le module renvoie « connexion requise »."
+    if (!contact) p.append(el("span", "muted", m.account.required ? " : nécessaire pour interroger ce service."
       : " : le module marche sans, avec une limite plus basse."));
     li.append(p);
   }

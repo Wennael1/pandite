@@ -86,10 +86,11 @@ function renderNotices() {
   box.hidden = !actions.length;
   box.replaceChildren(...actions.map((r) => {
     const line = el("div", "notice-line");
-    line.append(el("span", null, `${r.platform} : ${r.error || "action requise"}`));
+    line.append(el("span", null, `${r.platform} : ${r.error || r.data?._action_message || "action requise"}`));
     const url = r.url && (r.url.startsWith("/") ? r.url : safeUrl(r.url));
     if (url) {
-      const a = el("a", "btn primary small", r.data?.account === "wikimedia" ? "Renseigner le contact" : "Se connecter");
+      const label = r.data?._action_label || (r.data?.account === "wikimedia" ? "Renseigner le contact" : "Se connecter");
+      const a = el("a", "btn primary small", label);
       a.href = url;
       line.append(a);
     }
@@ -309,6 +310,8 @@ function valueNode(v) {
 const FIELD_LABEL = {
   domain: "Domaine", ip: "IP", ports: "Ports ouverts", technologies: "Technologies",
   vulnerabilites_connues: "Vulnérabilités connues (CVE)", tags: "Étiquettes", anonymisation: "Anonymisation",
+  score_abus: "Score d’abus", signalements: "Signalements sur 90 jours", fai: "FAI", type_usage: "Type d’usage",
+  tor: "Nœud Tor", pulses: "Pulses", references: "Références",
   sites_sur_cette_ip: "Sites sur cette IP", exemples_de_voisins: "Autres sites sur la même IP",
   noms_d_hote: "Noms d'hôte", domaines_lies: "Domaines liés", exemples_de_domaines_lies: "Exemples de domaines liés",
   whois: "WHOIS", scan_netlas: "Date du scan Netlas", sources: "Sources", resolved_from: "Résolu depuis",
@@ -419,7 +422,12 @@ function buildCard(r) {
   node.querySelector(".created-at").textContent = r.created_at ? `Créé vers ${fmtDay(r.created_at)}` : "";
   renderData(node.querySelector(".data"), r.data);
   node.querySelector(".err").textContent = r.error || "";
-  node.querySelector(".login-btn").hidden = b !== "action";
+  const action = node.querySelector(".login-btn");
+  action.hidden = b !== "action";
+  if (!action.hidden && r.url?.startsWith("/comptes#")) {
+    action.href = r.url;
+    if (r.data?._action_label) action.textContent = r.data._action_label;
+  }
   const via = node.querySelector(".via");
   via.textContent = r.via ? `via ${r.via}` : "";
   if (fromRejected(r)) via.prepend(el("span", "badge warn", REJECTED_ORIGIN), " ");
