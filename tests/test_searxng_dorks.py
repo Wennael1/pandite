@@ -1,4 +1,4 @@
-"""Contrat de recherche SearXNG et parcours Dorks, sans réseau."""
+"""Contrat de recherche SearXNG, parcours Dorks et vérification live facultative."""
 import asyncio
 import re
 from base64 import urlsafe_b64encode
@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from app.core import store
 from app.core.inputs import parse_input
 from app.core.models import InputType
+from app.core.registry import modules_for
 from app.modules import searxng_dorks as dorks
 
 
@@ -66,7 +67,8 @@ def test_automatic_phone_search_filters_mentions(monkeypatch, target, mentions, 
             return await dorks.run(query, client)
 
     assert [result.url for result in asyncio.run(run())] == urls
-    assert requests == [dorks.expression(query, "{phrase}")] * 2
+    expected = dorks.automatic_expressions(query)
+    assert requests == [expected[0], *expected]
 
 
 @pytest.fixture(autouse=True)
@@ -74,11 +76,9 @@ def no_delay(monkeypatch):
     monkeypatch.setenv("PANDITE_SEARXNG_DELAY", "0")
 
 
-def run_search(query, handler, **options):
+def run_search(query, handler):
     async def run():
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-            if options:
-                return await dorks.search(client, query, ['"Camille Exemple"'], **options)
             return await dorks.run(query, client)
 
     return asyncio.run(run())
@@ -86,22 +86,38 @@ def run_search(query, handler, **options):
 
 def test_automatic_name_expressions():
     query = parse_input("Camillé Exemple, Exemple SA Lyon")
-    general, keyword, docs, sport, training, social = dorks.automatic_expressions(query)
-    assert general == '("Camillé Exemple" OR "Exemple Camillé" OR "Camille Exemple" OR "Exemple Camille")'
-    assert '"C. Exemple"' in keyword and keyword.endswith('"Exemple SA Lyon"')
-    assert all(value.startswith(general) for value in (docs, sport, training, social))
-    assert "filetype:pdf OR filetype:doc OR filetype:xls" in docs
-    assert all(word in sport for word in ("club", "licencié", "résultats", "classement", "éducateur", "bénévole"))
-    assert all(word in training for word in ("lycée", "BTS", "alternance", "apprenti", "CFA", "diplôme"))
-    assert all("site:" + host in social for host in ("linkedin.com", "facebook.com", "instagram.com"))
-    assert '"C. Exemple"' not in " ".join(dorks.automatic_expressions(parse_input("Camillé Exemple")))
-    assert dorks.automatic_expressions(parse_input("Camille Exemple"))[0] == '("Camille Exemple" OR "Exemple Camille")'
-    assert '"Exemple Camille Anne"' in dorks.automatic_expressions(parse_input("Camille Anne Exemple"))[0]
-    assert dorks.automatic_expressions(parse_input("Camille", InputType.NAME))[0] == '"Camille"'
-    assert dorks.automatic_expressions(parse_input("camille@example.invalid"))[0] == (
-        '("camille@example.invalid" OR "camille")'
-    )
-    assert dorks.automatic_expressions(parse_input("camille-exemple"))[0] == '"camille-exemple"'
+    assert dorks.automatic_expressions(query) == [
+        '"Camillé Exemple"', '"Exemple Camillé"', '"Camille Exemple"', '"Exemple Camille"',
+        '"Camille Exemple" Exemple SA Lyon', '"Camille Exemple" club', '"Camille Exemple" résultats course',
+        '"Camille Exemple" apprenti', '"Camille Exemple" alternance', '"Camille Exemple" filetype:pdf',
+        '"Camille Exemple" site:linkedin.com', '"Camille Exemple" site:facebook.com',
+        '"Camille Exemple" site:instagram.com',
+    ]
+    assert dorks.automatic_expressions(parse_input("Camille Exemple"))[:3] == [
+        '"Camille Exemple"', '"Exemple Camille"', '"Camille Exemple" club',
+    ]
+    assert '"Exemple Camille Anne"' in dorks.automatic_expressions(parse_input("Camille Anne Exemple"))
+    assert '"Camille D\'Exemple"' in dorks.automatic_expressions(parse_input("Camille D’Exemple"))
+    assert dorks.automatic_expressions(parse_input("Camille", InputType.NAME))[:2] == [
+        '"Camille"', '"Camille" club',
+    ]
+
+
+@pytest.mark.parametrize(("kind", "target", "first"), [
+    (InputType.NAME, "Camille Exemple", ['"Camille Exemple"', '"Exemple Camille"']),
+    (InputType.EMAIL, "camille@example.invalid", ['"camille@example.invalid"', '"camille"']),
+    (InputType.USERNAME, "camille-exemple", ['"camille-exemple"', '"camille-exemple" site:github.com']),
+    (InputType.PHONE, FR_PHONE, [f'"{FR_PHONE}"', '"01 99 00 12 34"', '"0199001234"', '"+33199001234"']),
+    (InputType.PHONE, US_PHONE, ['"+1 202-555-0142"', '"202 555-0142"', '"2025550142"', '"+12025550142"']),
+    (InputType.DOMAIN, "exemple.test", ['"exemple.test"', 'site:exemple.test']),
+])
+def test_automatic_expressions_are_simple_and_prioritized(kind, target, first):
+    expressions = dorks.automatic_expressions(parse_input(target, kind))
+    assert expressions[:len(first)] == first
+    assert len(set(expressions)) == len(expressions)
+    assert all(not re.search(r"\bOR\b|[()]", expr) for expr in expressions)
+    if kind is InputType.PHONE:
+        assert expressions == first
 
 
 @pytest.mark.parametrize("target", ["Camille Exemple, mots de passe", "Camille Exemple, site:example.invalid"])
@@ -132,6 +148,12 @@ def test_module_filters_json_and_paginates(monkeypatch, kind, target, title, sni
         assert request.url == "http://searxng:8080/search"
         payload = parse_qs(request.content.decode())
         assert payload["format"] == ["json"]
+        assert payload["categories"] == ["general"]
+        if kind is InputType.NAME:
+            assert payload["locale"] == payload["language"] == ["fr-FR"]
+        else:
+            assert payload["locale"] == ["en"]
+            assert "language" not in payload
         requests.append((payload["q"][0], payload["pageno"][0]))
         if payload["pageno"] == ["1"]:
             return httpx.Response(200, json={"results": []})
@@ -147,7 +169,8 @@ def test_module_filters_json_and_paginates(monkeypatch, kind, target, title, sni
 
     query = parse_input(target, kind)
     result, = run_search(query, respond)
-    assert requests == [(expr, page) for expr in dorks.automatic_expressions(query) for page in ("1", "2")]
+    first, *others = dorks.automatic_expressions(query)
+    assert requests == [(first, "1"), (first, "2"), *((expr, "1") for expr in others)]
     assert result.url == real
     assert result.data["requête"] == requests[1][0]
     assert result.confirmation == "possible" and result.category == "info"
@@ -205,7 +228,7 @@ def test_engine_blocking(monkeypatch, other_engine, expected):
         assert requests == ["/search", "/config"]
     else:
         assert results == []
-        assert requests.count("/search") == 4 and requests.count("/config") == 1
+        assert requests.count("/search") == 5 and requests.count("/config") == 1
 
 
 @pytest.mark.parametrize(("configured", "expected"), [("0.75", 0.75), ("invalid", 2), (None, 2)])
@@ -226,22 +249,45 @@ def test_pause_between_search_requests(monkeypatch, configured, expected):
 
     monkeypatch.setattr(dorks.asyncio, "sleep", wait)
     assert run_search(parse_input("camille-exemple"), respond) == []
-    assert actions == ["1", expected, "2", expected, "1", expected, "2"]
+    assert actions == ["1", expected, "2", expected, "1", expected, "1", expected, "1"]
 
 
-def test_budget_preserves_collected_mentions(monkeypatch):
+@pytest.mark.parametrize("delay", ["0", "30"])
+def test_budget_preserves_collected_mentions(monkeypatch, delay):
     monkeypatch.setenv("PANDITE_SEARXNG_URL", "http://searxng:8080")
-    monkeypatch.setenv("PANDITE_SEARXNG_DELAY", "30")
+    monkeypatch.setenv("PANDITE_SEARXNG_DELAY", delay)
+    spec, = modules_for(InputType.NAME, {dorks.MODULE})
+    assert spec.timeout == 90
+    monkeypatch.setattr(dorks, "MODULE_TIMEOUT", 1.02)
+    pages = []
 
-    def respond(request):
-        assert parse_qs(request.content.decode())["pageno"] == ["1"]
+    async def respond(request):
+        pages.append(parse_qs(request.content.decode())["pageno"][0])
+        if pages[-1] == "2":
+            await asyncio.Event().wait()
         return httpx.Response(200, json={"results": [
             {"url": "https://example.org/camille-exemple"},
         ]})
 
-    mention, timeout = run_search(parse_input("Camille Exemple"), respond, pages=2, budget=0.02)
+    mention, timeout = run_search(parse_input("Camille Exemple"), respond)
+    assert pages == (["1", "2"] if delay == "0" else ["1"])
     assert mention.exists is True
     assert timeout.exists is None and timeout.status_detail == "timeout"
+
+
+@pytest.mark.live
+def test_live_public_name_mentions(monkeypatch):
+    if not dorks.configured_url():
+        pytest.skip("PANDITE_SEARXNG_URL absent")
+    monkeypatch.setenv("PANDITE_SEARXNG_DELAY", "3")
+
+    async def run():
+        async with httpx.AsyncClient(trust_env=False) as client:
+            return await dorks.run(parse_input("Linus Torvalds"), client)
+
+    results = asyncio.run(run())
+    mentions = sum(result.exists is True for result in results)
+    assert mentions >= 3, (mentions, [result.error for result in results if result.error])
 
 
 def test_module_disabled_without_url(monkeypatch):

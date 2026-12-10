@@ -30,10 +30,26 @@ engines:
 DuckDuckGo et Google CSE bloquent vite les requêtes successives avec des
 CAPTCHA ou des limites de débit.
 
+Le module automatique envoie d’abord les variantes exactes, une par requête.
+Pour un nom, il dédoublonne les formes accentuées et sans accents, puis utilise
+la forme sans accents pour le mot-clé et les recherches thématiques, avec une
+requête par thème ou par site. Les recherches de noms utilisent la langue
+`fr-FR` et toutes les recherches utilisent la catégorie `general`. Les
+requêtes automatiques évitent les groupes `OR`, mal interprétés par Bing et Yahoo.
+
 `PANDITE_SEARXNG_DELAY` fixe la pause en secondes entre deux appels de recherche
-automatiques. Par défaut, la pause est de 2 secondes. Le module demande deux pages
-par requête dans son budget de 40 secondes, pauses comprises. Si tous les moteurs
-sont bloqués, le module renvoie un résultat « inconnu » avec les moteurs en échec.
+automatiques. Par défaut, la pause est de 2 secondes. Seule la première requête
+est paginée jusqu’à la page 2. Le cœur accorde 90 secondes au module. Celui-ci
+interrompt ses appels après 89 secondes, pauses comprises, pour rendre les
+mentions déjà collectées avec un statut de délai dépassé. Si tous les moteurs
+sont bloqués, il renvoie un résultat « inconnu » avec les moteurs en échec.
+
+Le test `live` vérifie qu’une recherche sur un nom public renvoie au moins trois
+mentions. Il est ignoré si `PANDITE_SEARXNG_URL` est absente.
+
+```sh
+PANDITE_SEARXNG_URL=http://127.0.0.1:8888 python -m pytest -q -m live tests/test_searxng_dorks.py
+```
 
 ## Docker Compose
 

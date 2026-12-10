@@ -22,11 +22,12 @@ from app.modules.name_links import PROFILE_DORKS
 from app.modules.phone_links import variants as phone_variants
 
 MODULE = "searxng_dorks"
-MODULE_TIMEOUT = 40
+MODULE_TIMEOUT = 90
 MAX_RESULTS = 30
 NOT_CONFIGURED = "Non configuré : renseignez PANDITE_SEARXNG_URL pour activer SearXNG."
 EXACT = ("Mentions de la cible", "{phrase}")
 GITHUB = ("Profils GitHub", "site:github.com {phrase}")
+PROFILE_SITES = ("github.com", "linkedin.com", "facebook.com")
 SOCIAL_SITES = " OR ".join(template.removesuffix(" {phrase}").strip("()")
                            for _, template in PROFILE_DORKS)
 TEMPLATES = {
@@ -93,36 +94,41 @@ def _without_accents(value: str) -> str:
     return "".join(c for c in unicodedata.normalize("NFKD", value) if not unicodedata.combining(c))
 
 
-def _any_phrase(values: list[str]) -> str:
-    phrases = [f'"{public_term(value)}"' for value in dict.fromkeys(values)]
-    return phrases[0] if len(phrases) == 1 else f"({' OR '.join(phrases)})"
-
-
 def automatic_expressions(query: Query) -> list[str]:
     value = public_term(query.value)
+    phrase = f'"{value}"'
     if query.type is InputType.NAME:
         splits = split_name(value)[:2]
         names = [value, *(f"{last} {first}" for first, last in splits)]
-        phrase = _any_phrase(names + [_without_accents(name) for name in names])
-        searches = [phrase]
+        names += [name.replace("’", "'") for name in names if "’" in name]
+        names += [_without_accents(name) for name in names]
+        searches = [f'"{public_term(name)}"' for name in dict.fromkeys(names)]
+        plain_name = _without_accents(value).replace("’", "'")
+        phrase = f'"{plain_name}"'
+        themes = []
         if query.keyword:
-            variants = [*names, *(f"{first[0]}. {last}" for first, last in splits)]
-            narrowed = _any_phrase(variants + [_without_accents(name) for name in variants])
-            searches.append(f'{narrowed} "{public_term(query.keyword)}"')
-        return searches + [
-            f"{phrase} (filetype:pdf OR filetype:doc OR filetype:xls)",
-            f"{phrase} (club OR licencié OR résultats OR classement OR éducateur OR bénévole)",
-            f"{phrase} (lycée OR BTS OR alternance OR apprenti OR CFA OR diplôme)",
-            f"{phrase} (site:linkedin.com OR site:facebook.com OR site:instagram.com OR "
-            "site:github.com OR site:x.com OR site:twitter.com)",
-        ]
+            keyword = public_term(query.keyword)
+            if re.search(r"\b(?:AND|OR|NOT)\b|(?:^|\s)[+-]", keyword):
+                keyword = f'"{keyword}"'
+            themes.append(keyword)
+        themes.extend((
+            "club", "résultats course", "apprenti", "alternance", "filetype:pdf",
+            "site:linkedin.com", "site:facebook.com", "site:instagram.com",
+        ))
+        return list(dict.fromkeys([*searches, *(f"{phrase} {theme}" for theme in themes)]))
     if query.type is InputType.EMAIL:
-        phrase = _any_phrase([value, value.rsplit("@", 1)[0]])
-        return [phrase, f"{phrase} (site:github.com OR site:linkedin.com OR site:facebook.com)"]
+        local = public_term(value.rsplit("@", 1)[0])
+        return [phrase, f'"{local}"', *(f"{phrase} site:{site}" for site in PROFILE_SITES)]
     if query.type is InputType.USERNAME:
-        return [f'"{value}"', f'"{value}" (site:github.com OR site:linkedin.com OR site:facebook.com)']
-    limit = 1 if query.type is InputType.PHONE else 3
-    return [expression(query, template) for _, template in TEMPLATES[query.type][:limit]]
+        return [phrase, *(f"{phrase} site:{site}" for site in PROFILE_SITES)]
+    if query.type is InputType.PHONE:
+        number = phonenumbers.parse(value)
+        fmt = phonenumbers.PhoneNumberFormat
+        international = phonenumbers.format_number(number, fmt.INTERNATIONAL)
+        national = phonenumbers.format_number(number, fmt.NATIONAL).replace("(", "").replace(")", "")
+        digits = "".join(c for c in national if c.isdigit())
+        return [f'"{variant}"' for variant in dict.fromkeys((international, national, digits, value))]
+    return [phrase, *(expression(query, template) for _, template in TEMPLATES[query.type][:3])]
 
 
 def _status(message: str, *, status: str | None = None, engines: dict | None = None) -> Result:
@@ -305,18 +311,19 @@ async def search(client: httpx.AsyncClient, query: Query, expressions: list[str]
     engines = None
     already_requested = False
     delay = _delay()
+    locale = {"locale": "fr-FR", "language": "fr-FR"} if query.type is InputType.NAME else {"locale": "en"}
     endpoint = url.copy_with(path=url.path.rstrip("/") + "/search")
     try:
         async with asyncio.timeout(budget):
-            for dork in expressions:
-                for page in range(1, pages + 1):
+            for index, dork in enumerate(expressions):
+                for page in range(1, (pages if index == 0 else 1) + 1):
                     if already_requested and delay:
                         await asyncio.sleep(delay)
                     already_requested = True
                     try:
                         response = await client.post(
                             endpoint, data={"q": dork, "format": "json", "pageno": page,
-                                            "categories": "general", "locale": "en"},
+                                            "categories": "general", **locale},
                             follow_redirects=False, timeout=7,
                         )
                         if response.status_code == 429:
@@ -369,4 +376,5 @@ async def run(query: Query, client: httpx.AsyncClient) -> list[Result]:
         expressions = automatic_expressions(query)
     except ValueError as exc:
         return [_status(str(exc))]
+    # Laisser au module le temps de rendre les mentions avant l'annulation par le cœur.
     return await search(client, query, expressions, pages=2, budget=MODULE_TIMEOUT - 1)
