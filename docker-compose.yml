@@ -20,6 +20,7 @@ services:
       PANDITE_SECRET_KEY: ${PANDITE_SECRET_KEY:-}
       PANDITE_MASTODON_INSTANCES: ${PANDITE_MASTODON_INSTANCES:-mastodon.social,mstdn.social,fosstodon.org}
       PANDITE_SEARXNG_URL: ${PANDITE_SEARXNG_URL:-}
+      PANDITE_SEARXNG_DELAY: ${PANDITE_SEARXNG_DELAY:-2}
       PANDITE_CONTACT: ${PANDITE_CONTACT:-}
     volumes:
       - pandite-data:/data

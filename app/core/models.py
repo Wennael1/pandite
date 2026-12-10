@@ -76,6 +76,6 @@ class Result(BaseModel):
     ancestor_keys: list[str] = Field(default_factory=list)  # clés des résultats à l'origine de la relance
     confirmation: str | None = None  # niveau : « confirmé » / « probable » / « possible » (voir investigation.py)
     confirmation_reason: str | None = None  # pourquoi ce niveau (affiché à l'utilisateur)
-    # cause d'un inconnu : timeout | blocked | network | action_required | quota | error (app/core/status.py)
+    # « info » pour un lien à ouvrir, sinon cause d'un inconnu (app/core/status.py)
     status_detail: str | None = None
     category: str | None = None  # account | info | link

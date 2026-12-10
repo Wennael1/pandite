@@ -61,6 +61,8 @@ def annotate(r: Result, module: str) -> Result:
     if r.category is None:
         r.category = ("link" if module in LINK_MODULES or r.data.get("kind") == "search_link"
                       else "info" if module in INFO_MODULES else "account")
-    if r.exists is None and r.status_detail is None:
+    if r.data.get("kind") == "search_link":
+        r.status_detail = "info"
+    elif r.exists is None and r.status_detail is None:
         r.status_detail = "action_required" if r.data.get("action") == "login_required" else classify_error(r.error)
     return r

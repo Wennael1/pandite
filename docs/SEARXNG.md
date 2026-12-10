@@ -1,8 +1,39 @@
 # Activer SearXNG dans PANDITE
 
 L’écran « Dorks » et le module automatique utilisent l’API de votre instance SearXNG.
-Elle transmet les recherches aux moteurs configurés. Le module automatique conserve
-les résultats dont le titre ou l’extrait mentionne la cible.
+Elle transmet les recherches aux moteurs configurés. Le module automatique filtre
+les mentions sur le titre, l’extrait et l’URL décodée, puis conserve la requête
+avec chaque résultat.
+
+## Moteurs et cadence des recherches
+
+Dans `settings.yml` (ou [deploy/searxng/settings.yml](../deploy/searxng/settings.yml)
+pour Compose), activez le format JSON et diversifiez les moteurs Web.
+
+```yaml
+use_default_settings: true
+search:
+  formats: [html, json]
+engines:
+  - name: brave
+    disabled: false
+  - name: bing
+    disabled: false
+  - name: startpage
+    disabled: false
+  - name: mojeek
+    disabled: false
+  - name: yahoo
+    disabled: false
+```
+
+DuckDuckGo et Google CSE bloquent vite les requêtes successives avec des
+CAPTCHA ou des limites de débit.
+
+`PANDITE_SEARXNG_DELAY` fixe la pause en secondes entre deux appels de recherche
+automatiques. Par défaut, la pause est de 2 secondes. Le module demande deux pages
+par requête dans son budget de 40 secondes, pauses comprises. Si tous les moteurs
+sont bloqués, le module renvoie un résultat « inconnu » avec les moteurs en échec.
 
 ## Docker Compose
 
@@ -66,7 +97,7 @@ curl -fsS --data-urlencode 'q="Orvélune Varnétoile"' --data 'format=json' \
 `results` peut être vide pour un nom inventé. `unresponsive_engines` indique les
 moteurs en échec. Arrêtez l’instance locale avec Ctrl+C dans son terminal.
 
-## Essai du 10 décembre 2026
+## Essai du 10 décembre 2026 avec la version antérieure du module
 
 SearXNG `2026.12.6+4101794` a été installé depuis les sources dans un venv isolé
 avec Python 3.13.5. Le serveur local a occupé environ 83 Mio de mémoire résidente

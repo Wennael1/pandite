@@ -1,6 +1,7 @@
 """Contrat de recherche SearXNG et parcours Dorks, sans réseau."""
 import asyncio
 import re
+from base64 import urlsafe_b64encode
 from urllib.parse import parse_qs
 
 import httpx
@@ -65,57 +66,187 @@ def test_automatic_phone_search_filters_mentions(monkeypatch, target, mentions, 
             return await dorks.run(query, client)
 
     assert [result.url for result in asyncio.run(run())] == urls
-    assert requests == [dorks.expression(query, "{phrase}")]
+    assert requests == [dorks.expression(query, "{phrase}")] * 2
 
 
-@pytest.mark.parametrize(("kind", "target", "title", "snippet"), [
-    (InputType.NAME, "Élodie D’Arcy", "", "Actualités : ELODIE <strong>D’Arcy</strong> &amp; ses projets"),
-    (InputType.USERNAME, "neolune", "Page de NÉOLUNE", ""),
-    (InputType.EMAIL, "neolune@example.com", "", "Contact public : NEOLUNE@example.com"),
-    (InputType.DOMAIN, "exemple.test", "Projets sur EXEMPLE.TEST", ""),
+@pytest.fixture(autouse=True)
+def no_delay(monkeypatch):
+    monkeypatch.setenv("PANDITE_SEARXNG_DELAY", "0")
+
+
+def run_search(query, handler, **options):
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            if options:
+                return await dorks.search(client, query, ['"Camille Exemple"'], **options)
+            return await dorks.run(query, client)
+
+    return asyncio.run(run())
+
+
+def test_automatic_name_expressions():
+    query = parse_input("Camillé Exemple, Exemple SA Lyon")
+    general, keyword, docs, sport, training, social = dorks.automatic_expressions(query)
+    assert general == '("Camillé Exemple" OR "Exemple Camillé" OR "Camille Exemple" OR "Exemple Camille")'
+    assert '"C. Exemple"' in keyword and keyword.endswith('"Exemple SA Lyon"')
+    assert all(value.startswith(general) for value in (docs, sport, training, social))
+    assert "filetype:pdf OR filetype:doc OR filetype:xls" in docs
+    assert all(word in sport for word in ("club", "licencié", "résultats", "classement", "éducateur", "bénévole"))
+    assert all(word in training for word in ("lycée", "BTS", "alternance", "apprenti", "CFA", "diplôme"))
+    assert all("site:" + host in social for host in ("linkedin.com", "facebook.com", "instagram.com"))
+    assert '"C. Exemple"' not in " ".join(dorks.automatic_expressions(parse_input("Camillé Exemple")))
+    assert dorks.automatic_expressions(parse_input("Camille Exemple"))[0] == '("Camille Exemple" OR "Exemple Camille")'
+    assert '"Exemple Camille Anne"' in dorks.automatic_expressions(parse_input("Camille Anne Exemple"))[0]
+    assert dorks.automatic_expressions(parse_input("Camille", InputType.NAME))[0] == '"Camille"'
+    assert dorks.automatic_expressions(parse_input("camille@example.invalid"))[0] == (
+        '("camille@example.invalid" OR "camille")'
+    )
+    assert dorks.automatic_expressions(parse_input("camille-exemple"))[0] == '"camille-exemple"'
+
+
+@pytest.mark.parametrize("target", ["Camille Exemple, mots de passe", "Camille Exemple, site:example.invalid"])
+def test_automatic_keyword_guard(monkeypatch, target):
+    monkeypatch.setenv("PANDITE_SEARXNG_URL", "http://searxng:8080")
+    result, = run_search(parse_input(target), lambda _: pytest.fail("Requête inattendue"))
+    assert result.exists is None and result.error
+
+
+@pytest.mark.parametrize(("kind", "target", "title", "snippet", "url_path", "discarded"), [
+    (InputType.NAME, "Camillé Exemple", "EXEMPLE", "Projet de <b>Camillé</b> &amp; équipe", "public", "Camillé"),
+    (InputType.NAME, "Camillé Exemple", "EXEMPLE", "", "club/camill%C3%A9", "Camillé D’Exemplerie"),
+    (InputType.NAME, "Camille Exemple", "", "", "camille_exemple", "Camille"),
+    (InputType.NAME, "Camille D’Exemple", "d'Exemple", "Camille", "public", "Camille Exemple"),
+    (InputType.USERNAME, "camille-exemple", "Page de CAMILLE-EXEMPLE", "", "public", "camille-exemple-2"),
+    (InputType.USERNAME, "camille-exemple", "", "", "camille%2Dexemple", "camillé-exemple"),
+    (InputType.EMAIL, "camille@example.invalid", "", "", "camille%40example.invalid", "camille"),
+    (InputType.EMAIL, "camille@example.invalid", "", "CAMILLE@example.invalid", "public", "camille@example.invalid.test"),
+    (InputType.DOMAIN, "exemple.test", "Projets sur EXEMPLE.TEST", "", "public", "pas-exemple.test"),
 ])
-def test_module_filters_json_and_bounds_requests(monkeypatch, kind, target, title, snippet):
+def test_module_filters_json_and_paginates(monkeypatch, kind, target, title, snippet, url_path, discarded):
     monkeypatch.setenv("PANDITE_SEARXNG_URL", "http://searxng:8080")
     requests = []
+    real = f"https://example.org/{url_path}"
 
     def respond(request):
-        requests.append(request)
-        return httpx.Response(200, json={
-            "query": "exemple",
-            "results": [
-                {"url": "https://example.org/public", "title": title, "content": snippet, "engines": ["bing"]},
-                {"url": "https://example.org/public#profil", "title": title, "content": snippet},
-                {"url": f"https://example.org/{httpx.QueryParams({'q': target})}",
-                 "title": "Page sans mention", "content": "", "engines": ["bing"]},
-                {"url": "https://example.org/homonyme", "title": f"prefixe{target}suffixe"},
-                {"url": "data:text/html,test", "title": target},
-                {"url": "https://example.org/malformed", "title": [target], "content": None},
-            ],
-            "answers": [],
-            "suggestions": [],
-            "unresponsive_engines": [],
-        })
-
-    async def run():
-        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
-            return await dorks.run(parse_input(target, kind), client)
-
-    results = asyncio.run(run())
-    assert len(requests) == dorks.MAX_REQUESTS == 3
-    for request in requests:
         assert request.method == "POST"
         assert request.url == "http://searxng:8080/search"
         payload = parse_qs(request.content.decode())
         assert payload["format"] == ["json"]
-        assert target in payload["q"][0]
-    assert len(results) == 1
-    assert results[0].url == "https://example.org/public"
-    assert results[0].confirmation == "possible" and results[0].category == "info"
+        requests.append((payload["q"][0], payload["pageno"][0]))
+        if payload["pageno"] == ["1"]:
+            return httpx.Response(200, json={"results": []})
+        return httpx.Response(200, json={"results": [
+            {"url": real, "title": title, "content": snippet},
+            {"url": f"{real}#profil", "title": title, "content": snippet},
+            {"url": "https://example.org/homonyme", "title": discarded},
+            {"url": "https://example.org/homonyme", "title": f"prefixe{target}suffixe"},
+            {"url": "data:text/html,test", "title": target},
+            {"url": "https://example.org/malformed", "title": [target], "content": None},
+            {"url": "https://pastebin.com/public", "title": target},
+        ]})
+
+    query = parse_input(target, kind)
+    result, = run_search(query, respond)
+    assert requests == [(expr, page) for expr in dorks.automatic_expressions(query) for page in ("1", "2")]
+    assert result.url == real
+    assert result.data["requête"] == requests[1][0]
+    assert result.confirmation == "possible" and result.category == "info"
+
+
+def test_replaces_internal_links_without_following_them(monkeypatch):
+    monkeypatch.setenv("PANDITE_SEARXNG_URL", "http://searxng:8080")
+    bing_url = urlsafe_b64encode(b"https://example.org/classement").decode().rstrip("=")
+
+    def respond(request):
+        assert request.url.host == "searxng"
+        return httpx.Response(200, json={"results": [
+            {"url": "http:///go/v1/test", "original_url": "https://example.org/camille-exemple"},
+            {"url": "http://searxng:8080/go/v1/test", "title": "Camille Exemple"},
+            {"url": "https://www.bing.com/ck/a?test=1", "title": "Camille Exemple"},
+            {"url": f"https://www.bing.com/ck/a?u=a1{bing_url}", "title": "Camille Exemple"},
+            {"url": "https://www.google.com/url?q=https%3A%2F%2Fexample.org%2Fcamille-exemple",
+             "title": "Camille Exemple"},
+            {"url": "https://duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.org%2Fclub",
+             "title": "Exemple Camille"},
+            {"url": "https://example.org/go/v1/test", "target_url": "https://pastebin.com/camille-exemple"},
+        ]})
+
+    assert [r.url for r in run_search(parse_input("Camille Exemple"), respond)] == [
+        "https://example.org/camille-exemple", "https://example.org/classement", "https://example.org/club",
+    ]
+
+
+@pytest.mark.parametrize(("other_engine", "expected"), [
+    ({}, "blocked"),
+    ({"brave": "Suspended: HTTP 403"}, "blocked"),
+    ({"brave": "Network error"}, "blocked"),
+    ({"brave": None}, None),
+])
+def test_engine_blocking(monkeypatch, other_engine, expected):
+    monkeypatch.setenv("PANDITE_SEARXNG_URL", "http://searxng:8080")
+    requests = []
+    problems = {"duckduckgo": "Suspended: CAPTCHA", "google cse": "too many requests"}
+    failures = {name: message for name, message in (problems | other_engine).items() if message}
+
+    def respond(request):
+        requests.append(request.url.path)
+        if request.url.path == "/config":
+            engines = problems | other_engine
+            return httpx.Response(200, json={"engines": [
+                {"name": name, "enabled": True, "categories": ["general"]} for name in engines
+            ] + [{"name": "bing", "enabled": False, "categories": ["general"]}]})
+        return httpx.Response(200, json={"results": [], "unresponsive_engines": list(failures.items())})
+
+    results = run_search(parse_input("camille-exemple"), respond)
+    if expected:
+        result, = results
+        assert result.exists is None and result.status_detail == expected
+        assert result.data["moteurs_en_échec"] == failures
+        assert requests == ["/search", "/config"]
+    else:
+        assert results == []
+        assert requests.count("/search") == 4 and requests.count("/config") == 1
+
+
+@pytest.mark.parametrize(("configured", "expected"), [("0.75", 0.75), ("invalid", 2), (None, 2)])
+def test_pause_between_search_requests(monkeypatch, configured, expected):
+    monkeypatch.setenv("PANDITE_SEARXNG_URL", "http://searxng:8080")
+    if configured is None:
+        monkeypatch.delenv("PANDITE_SEARXNG_DELAY")
+    else:
+        monkeypatch.setenv("PANDITE_SEARXNG_DELAY", configured)
+    actions = []
+
+    async def wait(seconds):
+        actions.append(seconds)
+
+    def respond(request):
+        actions.append(parse_qs(request.content.decode())["pageno"][0])
+        return httpx.Response(200, json={"results": []})
+
+    monkeypatch.setattr(dorks.asyncio, "sleep", wait)
+    assert run_search(parse_input("camille-exemple"), respond) == []
+    assert actions == ["1", expected, "2", expected, "1", expected, "2"]
+
+
+def test_budget_preserves_collected_mentions(monkeypatch):
+    monkeypatch.setenv("PANDITE_SEARXNG_URL", "http://searxng:8080")
+    monkeypatch.setenv("PANDITE_SEARXNG_DELAY", "30")
+
+    def respond(request):
+        assert parse_qs(request.content.decode())["pageno"] == ["1"]
+        return httpx.Response(200, json={"results": [
+            {"url": "https://example.org/camille-exemple"},
+        ]})
+
+    mention, timeout = run_search(parse_input("Camille Exemple"), respond, pages=2, budget=0.02)
+    assert mention.exists is True
+    assert timeout.exists is None and timeout.status_detail == "timeout"
 
 
 def test_module_disabled_without_url(monkeypatch):
     monkeypatch.setenv("PANDITE_SEARXNG_URL", " ")
-    result, = asyncio.run(dorks.run(parse_input("neolune"), None))
+    result, = asyncio.run(dorks.run(parse_input("camille-exemple"), None))
     assert result.exists is None
     assert result.status_detail == "not_configured"
     assert "PANDITE_SEARXNG_URL" in result.error
@@ -131,7 +262,7 @@ def test_module_reports_api_errors(monkeypatch, response):
 
     async def run():
         async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _: response)) as client:
-            return await dorks.run(parse_input("neolune"), client)
+            return await dorks.run(parse_input("camille-exemple"), client)
 
     result, = asyncio.run(run())
     assert result.exists is None and result.error

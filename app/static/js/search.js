@@ -298,7 +298,7 @@ function handle(msg) {
     const m = state.modules.find((x) => x.name === msg.module);
     if (m) {
       m.elapsed = msg.elapsed;
-      m.status = msg.results.some((r) => r.exists === null && r.status_detail !== "action_required") ? "warn" : "ok";
+      m.status = msg.results.some((r) => bucket(r) === "unknown") ? "warn" : "ok";
     }
     state.results.push(...msg.results);
     scheduleRender();

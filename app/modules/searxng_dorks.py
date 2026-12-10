@@ -1,23 +1,29 @@
 """Mentions publiques de la cible dans l'index SearXNG."""
 from __future__ import annotations
 
+import asyncio
+import base64
+import math
 import os
 import re
 import unicodedata
+from collections.abc import Callable
 from html import unescape
+from urllib.parse import unquote
 
 import httpx
 import phonenumbers
 
 from app.core.models import InputType, Query, Result
+from app.core.names import split_name
 from app.core.registry import module
 from app.modules.domain_dorks import DOMAIN_DORKS
 from app.modules.name_links import PROFILE_DORKS
 from app.modules.phone_links import variants as phone_variants
 
 MODULE = "searxng_dorks"
-MAX_REQUESTS = 3
-MAX_RESULTS = 15
+MODULE_TIMEOUT = 40
+MAX_RESULTS = 30
 NOT_CONFIGURED = "Non configuré : renseignez PANDITE_SEARXNG_URL pour activer SearXNG."
 EXACT = ("Mentions de la cible", "{phrase}")
 GITHUB = ("Profils GitHub", "site:github.com {phrase}")
@@ -55,8 +61,7 @@ def configured_url() -> str:
 
 
 def normalize(value: str) -> str:
-    folded = unicodedata.normalize("NFKD", value.casefold())
-    return " ".join("".join(c for c in folded if not unicodedata.combining(c)).split())
+    return " ".join(_without_accents(value).casefold().split())
 
 
 def public_term(value: str) -> str:
@@ -84,29 +89,46 @@ def expression(query: Query, template: str, exact: bool = True) -> str:
     return template.format(phrase=phrase, domain=domain)
 
 
-def _target_matcher(query: Query):
-    if query.type is not InputType.PHONE:
-        target = re.compile(rf"(?<!\w){re.escape(normalize(query.value))}(?!\w)")
-        return lambda text: bool(target.search(normalize(text)))
-
-    number = phonenumbers.parse(query.value)
-    region = phonenumbers.region_code_for_number(number)
-    # La région de la cible permet le format local. FR permet aussi le préfixe 00.
-    regions = dict.fromkeys((region, "FR"))
-
-    def matches(text: str) -> bool:
-        return any(
-            phonenumbers.format_number(match.number, phonenumbers.PhoneNumberFormat.E164) == query.value
-            for country in regions
-            for match in phonenumbers.PhoneNumberMatcher(text, country)
-        )
-
-    return matches
+def _without_accents(value: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFKD", value) if not unicodedata.combining(c))
 
 
-def _status(message: str, *, status: str | None = None) -> Result:
+def _any_phrase(values: list[str]) -> str:
+    phrases = [f'"{public_term(value)}"' for value in dict.fromkeys(values)]
+    return phrases[0] if len(phrases) == 1 else f"({' OR '.join(phrases)})"
+
+
+def automatic_expressions(query: Query) -> list[str]:
+    value = public_term(query.value)
+    if query.type is InputType.NAME:
+        splits = split_name(value)[:2]
+        names = [value, *(f"{last} {first}" for first, last in splits)]
+        phrase = _any_phrase(names + [_without_accents(name) for name in names])
+        searches = [phrase]
+        if query.keyword:
+            variants = [*names, *(f"{first[0]}. {last}" for first, last in splits)]
+            narrowed = _any_phrase(variants + [_without_accents(name) for name in variants])
+            searches.append(f'{narrowed} "{public_term(query.keyword)}"')
+        return searches + [
+            f"{phrase} (filetype:pdf OR filetype:doc OR filetype:xls)",
+            f"{phrase} (club OR licencié OR résultats OR classement OR éducateur OR bénévole)",
+            f"{phrase} (lycée OR BTS OR alternance OR apprenti OR CFA OR diplôme)",
+            f"{phrase} (site:linkedin.com OR site:facebook.com OR site:instagram.com OR "
+            "site:github.com OR site:x.com OR site:twitter.com)",
+        ]
+    if query.type is InputType.EMAIL:
+        phrase = _any_phrase([value, value.rsplit("@", 1)[0]])
+        return [phrase, f"{phrase} (site:github.com OR site:linkedin.com OR site:facebook.com)"]
+    if query.type is InputType.USERNAME:
+        return [f'"{value}"', f'"{value}" (site:github.com OR site:linkedin.com OR site:facebook.com)']
+    limit = 1 if query.type is InputType.PHONE else 3
+    return [expression(query, template) for _, template in TEMPLATES[query.type][:limit]]
+
+
+def _status(message: str, *, status: str | None = None, engines: dict | None = None) -> Result:
     return Result(module=MODULE, platform="SearXNG", exists=None,
-                  category="info", error=message, status_detail=status)
+                  category="info", error=message, status_detail=status,
+                  data={"moteurs_en_échec": engines} if engines else {})
 
 
 def _plain_text(value: object) -> str:
@@ -126,7 +148,149 @@ def _http_url(value: object) -> httpx.URL | None:
     return None
 
 
-async def search(client: httpx.AsyncClient, query: Query, expressions: list[str]) -> list[Result]:
+def _redirect(link: httpx.URL, base: httpx.URL) -> bool:
+    host = link.host.removeprefix("www.")
+    path = link.path
+    return (link.host == base.host or path.startswith("/go/v1/")
+            or ((host == "bing.com" or host.endswith(".bing.com")) and path.startswith("/ck/a"))
+            or (host == "duckduckgo.com" and path.rstrip("/") == "/l")
+            or (host.endswith("search.yahoo.com") and "/RU=" in path)
+            or (host.startswith("google.") and path in {"/url", "/imgres"})
+            or (host == "startpage.com" and path.startswith("/do/redirect")))
+
+
+def _result_url(row: dict, base: httpx.URL) -> httpx.URL | None:
+    link = _http_url(row.get("url"))
+    if link and not _redirect(link, base):
+        return None if RESTRICTED_SITE.search(link.host.rstrip(".")) else link
+    candidates = [row.get(key) for key in ("original_url", "target_url", "real_url", "resolved_url",
+                                            "redirect_url", "href")]
+    if link:
+        candidates.extend(link.params.get(key) for key in ("url", "target", "uddg", "q"))
+        if link.host.endswith("search.yahoo.com") and "/RU=" in link.path:
+            candidates.append(link.path.split("/RU=", 1)[1].split("/RK=", 1)[0].split("/RS=", 1)[0])
+        if link.host.endswith(".bing.com") or link.host == "bing.com":
+            encoded = link.params.get("u", "")
+            if encoded.startswith("a1"):
+                encoded = encoded[2:]
+                try:
+                    candidates.append(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)).decode())
+                except ValueError:
+                    pass
+    for candidate in candidates:
+        resolved = _http_url(candidate)
+        if resolved and not _redirect(resolved, base) and not RESTRICTED_SITE.search(resolved.host.rstrip(".")):
+            return resolved
+    return None
+
+
+def _target_matcher(query: Query) -> Callable[..., bool]:
+    if query.type is InputType.PHONE:
+        matches_number = _phone_matcher(query)
+        return lambda *fields: any(matches_number(field) for field in fields)
+
+    if query.type is InputType.NAME:
+        patterns = [re.compile(rf"(?<![^\W_]){re.escape(part)}(?![^\W_])")
+                    for part in re.findall(r"[^\W_]+", normalize(query.value))]
+
+        def matches_name(*fields: str) -> bool:
+            text = normalize(" ".join(fields))
+            return all(pattern.search(text) for pattern in patterns)
+
+        return matches_name
+
+    value = re.escape(query.value.casefold())
+    atom = r"-\w@+%" if query.type is InputType.EMAIL else r"-\w"
+    pattern = re.compile(rf"(?<![{atom}.]){value}(?![{atom}]|\.\w)")
+    return lambda *fields: any(pattern.search(field.casefold()) for field in fields)
+
+
+def _phone_matcher(query: Query) -> Callable[[str], bool]:
+    number = phonenumbers.parse(query.value)
+    region = phonenumbers.region_code_for_number(number)
+    # La région de la cible permet le format local. FR permet aussi le préfixe 00.
+    regions = dict.fromkeys((region, "FR"))
+
+    def matches(text: str) -> bool:
+        return any(
+            phonenumbers.format_number(match.number, phonenumbers.PhoneNumberFormat.E164) == query.value
+            for country in regions
+            for match in phonenumbers.PhoneNumberMatcher(text, country)
+        )
+
+    return matches
+
+
+def _delay() -> float:
+    try:
+        delay = float(os.environ.get("PANDITE_SEARXNG_DELAY", "2"))
+    except ValueError:
+        return 2
+    return delay if math.isfinite(delay) and delay >= 0 else 2
+
+
+async def _configured_engines(client: httpx.AsyncClient, url: httpx.URL) -> dict[str, bool]:
+    try:
+        response = await client.get(url.copy_with(path=url.path.rstrip("/") + "/config"),
+                                    follow_redirects=False, timeout=3)
+        response.raise_for_status()
+        return {engine["name"]: engine.get("paging", True) for engine in response.json()["engines"]
+                if engine["enabled"] and "general" in engine["categories"]}
+    except (httpx.HTTPError, ValueError, KeyError, TypeError):
+        return {}
+
+
+def _engine_failures(payload: dict) -> dict[str, str]:
+    failures = {}
+    rows = payload.get("unresponsive_engines")
+    if isinstance(rows, list):
+        for pair in rows:
+            if isinstance(pair, (list, tuple)) and len(pair) == 2 and all(isinstance(v, str) for v in pair):
+                name, message = pair
+                failures[name] = message
+    return failures
+
+
+def _blocking_status(message: str) -> str | None:
+    message = message.casefold()
+    if any(marker in message for marker in ("captcha", "blocked", "forbidden", "403")):
+        return "blocked"
+    if any(marker in message for marker in ("too many requests", "rate limit", "429")):
+        return "quota"
+    return None
+
+
+def _failure_status(failures: dict[str, str], blocking: dict[str, str]) -> Result:
+    status = "blocked" if "blocked" in blocking.values() else "quota"
+    return _status(f"Moteurs SearXNG en échec ({', '.join(sorted(failures))}).", status=status, engines=failures)
+
+
+def _add_mentions(rows: list, results: dict[str, Result], matches_target: Callable[..., bool],
+                  url: httpx.URL, dork: str) -> None:
+    for row in rows:
+        if not isinstance(row, dict) or (link := _result_url(row, url)) is None:
+            continue
+        key = str(link.copy_with(fragment=None))
+        if key in results:
+            continue
+        title, snippet = _plain_text(row.get("title")), _plain_text(row.get("content"))
+        if not matches_target(title, snippet, unquote(key)):
+            continue
+        data = {"requête": dork}
+        if snippet:
+            data["extrait"] = snippet
+        results[key] = Result(
+            module=MODULE, platform=title or link.host, exists=True, url=key, domain=link.host,
+            category="info", confirmation="possible",
+            confirmation_reason="Mention de la cible dans le titre, l’extrait indexé ou l’URL.",
+            data=data,
+        )
+        if len(results) >= MAX_RESULTS:
+            break
+
+
+async def search(client: httpx.AsyncClient, query: Query, expressions: list[str], *,
+                 pages: int = 1, budget: float | None = None) -> list[Result]:
     base = configured_url()
     if not base:
         return [_status(NOT_CONFIGURED, status="not_configured")]
@@ -138,59 +302,71 @@ async def search(client: httpx.AsyncClient, query: Query, expressions: list[str]
     results: dict[str, Result] = {}
     last_error = None
     answered = False
+    engines = None
+    already_requested = False
+    delay = _delay()
     endpoint = url.copy_with(path=url.path.rstrip("/") + "/search")
-    for dork in expressions[:MAX_REQUESTS]:
-        try:
-            response = await client.post(endpoint, data={"q": dork, "format": "json"},
-                                         follow_redirects=False, timeout=7)
-            response.raise_for_status()
-            payload = response.json()
-            if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
-                raise ValueError("champ results manquant")
-        except httpx.HTTPStatusError as exc:
-            last_error = f"SearXNG a renvoyé HTTP {exc.response.status_code}. Vérifiez que le format JSON est activé."
-            continue
-        except httpx.RequestError:
-            last_error = "SearXNG injoignable ou délai dépassé."
-            continue
-        except ValueError:
-            last_error = "Réponse JSON de SearXNG invalide."
-            continue
+    try:
+        async with asyncio.timeout(budget):
+            for dork in expressions:
+                for page in range(1, pages + 1):
+                    if already_requested and delay:
+                        await asyncio.sleep(delay)
+                    already_requested = True
+                    try:
+                        response = await client.post(
+                            endpoint, data={"q": dork, "format": "json", "pageno": page,
+                                            "categories": "general", "locale": "en"},
+                            follow_redirects=False, timeout=7,
+                        )
+                        if response.status_code == 429:
+                            return [*results.values(), _status("SearXNG a renvoyé HTTP 429.", status="quota")]
+                        response.raise_for_status()
+                        payload = response.json()
+                        if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
+                            raise ValueError("champ results manquant")
+                    except httpx.HTTPStatusError as exc:
+                        last_error = _status(f"SearXNG a renvoyé HTTP {exc.response.status_code}. "
+                                             "Vérifiez que le format JSON est activé.")
+                        continue
+                    except httpx.RequestError:
+                        last_error = _status("SearXNG injoignable ou délai dépassé.")
+                        continue
+                    except ValueError:
+                        last_error = _status("Réponse JSON de SearXNG invalide.")
+                        continue
 
-        answered = True
-        for row in payload["results"]:
-            if not isinstance(row, dict):
-                continue
-            title, snippet = _plain_text(row.get("title")), _plain_text(row.get("content"))
-            if not (matches_target(title) or matches_target(snippet)):
-                continue
-            link = _http_url(row.get("url"))
-            if link is None:
-                continue
-            key = str(link.copy_with(fragment=None))
-            if key not in results:
-                results[key] = Result(
-                    module=MODULE, platform=title or link.host, exists=True, url=key, domain=link.host,
-                    category="info", confirmation="possible",
-                    confirmation_reason="Mention de la cible dans le titre ou l’extrait indexé.",
-                    data={"extrait": snippet} if snippet else {},
-                )
-            if len(results) >= MAX_RESULTS:
-                return list(results.values())
+                    rows = payload["results"]
+                    failures = _engine_failures(payload)
+                    blocking = {name: status for name, message in failures.items()
+                                if (status := _blocking_status(message))}
+                    if not rows and blocking:
+                        if engines is None:
+                            engines = await _configured_engines(client, url)
+                        active = {name for name, paging in engines.items() if page == 1 or paging}
+                        if not active or active <= failures.keys():
+                            last_error = _failure_status(failures, blocking)
+                            if engines and engines.keys() <= failures.keys():
+                                return [*results.values(), last_error]
+                            continue
+                    answered = True
+                    if len(results) < MAX_RESULTS:
+                        _add_mentions(rows, results, matches_target, url, dork)
+    except TimeoutError:
+        return [*results.values(), _status("Budget de temps SearXNG dépassé.", status="timeout")]
     if not answered and last_error:
-        return [_status(last_error)]
+        return [last_error]
     return list(results.values())
 
 
 # actif par défaut seulement si SearXNG est configuré : sinon il échouerait à chaque recherche
-@module(name=MODULE, inputs=set(TEMPLATES), timeout=24, enabled=bool(configured_url()),
-        description="SearXNG : mentions publiques dans les titres ou extraits indexés")
+@module(name=MODULE, inputs=set(TEMPLATES), timeout=MODULE_TIMEOUT, enabled=bool(configured_url()),
+        description="SearXNG : mentions publiques dans les titres, extraits ou URL indexés")
 async def run(query: Query, client: httpx.AsyncClient) -> list[Result]:
     if not configured_url():
         return [_status(NOT_CONFIGURED, status="not_configured")]
     try:
-        limit = 1 if query.type is InputType.PHONE else MAX_REQUESTS
-        expressions = [expression(query, template) for _, template in TEMPLATES[query.type][:limit]]
+        expressions = automatic_expressions(query)
     except ValueError as exc:
         return [_status(str(exc))]
-    return await search(client, query, expressions)
+    return await search(client, query, expressions, pages=2, budget=MODULE_TIMEOUT - 1)

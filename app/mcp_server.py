@@ -5,6 +5,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 from collections import Counter, OrderedDict
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -16,6 +17,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 from pydantic import Field
 
 from app.core.models import InputType
+from app.core.sessions import COOKIE
 
 LEGAL = "Usage légal : soi-même, personne consentante, CTF."
 TERMS_REQUIRED = (
@@ -24,6 +26,7 @@ TERMS_REQUIRED = (
 )
 MAX_RESPONSE_BYTES = 12_000
 MAX_SNAPSHOTS = 20
+MAX_BREACH_NAMES = 12
 LEVELS = ("confirmé", "probable", "possible")
 Value = Annotated[str, Field(min_length=1, max_length=320)]
 DorkType = Literal["username", "name", "email", "phone", "domain"]
@@ -72,6 +75,41 @@ def _result(row: dict, confirmation: dict) -> dict:
     }
 
 
+def _information(row: dict) -> tuple[int, dict] | None:
+    module = row["module"].split(" ·", 1)[0]
+    data = row.get("data") or {}
+    action = row.get("status_detail") == "action_required" or data.get("action") == "login_required"
+    gravatar = module == "gravatar" and row.get("platform") == "Gravatar"
+    info = row.get("category") == "info"
+    if not (action or info or (gravatar and row["exists"] is True)):
+        return None
+    item = {
+        "module": _text(module, 80),
+        "plateforme": _text(row.get("platform"), 160),
+        "url": _text(row.get("url"), 512),
+        "statut": "action_required" if action else row.get("status_detail") or (
+            "trouvé" if row["exists"] else "non trouvé" if row["exists"] is False else "inconnu"),
+    }
+    if message := row.get("error"):
+        item["message"] = _text(message, 240)
+    if module == "xposedornot":
+        names = data.get("breaches") or []
+        item["fuites"] = [_text(re.sub(r" \((?:\d{4}|date \?)\)$", "", name), 100)
+                          for name in names[:MAX_BREACH_NAMES]]
+        if len(names) > MAX_BREACH_NAMES:
+            item["tronqué"] = True
+    if gravatar and row["exists"] is True:
+        for key in ("display_name", "username"):
+            if value := data.get(key):
+                item[key] = _text(value, 160)
+    if module == "searxng_dorks":
+        for key in ("requête", "extrait"):
+            if value := data.get(key):
+                item[key] = _text(value, 400)
+    priority = 0 if action or gravatar or module == "xposedornot" else 1 if module == "searxng_dorks" else 2
+    return priority, item
+
+
 def _check(response: httpx.Response) -> None:
     status = response.status_code
     if response.is_success:
@@ -100,7 +138,7 @@ class Pandite:
         self.password = password
         self.accept_terms = accept_terms
         self.session_lock = asyncio.Lock()
-        self.snapshots: OrderedDict[int, str] = OrderedDict()
+        self.snapshots: OrderedDict[tuple[str | None, int], str] = OrderedDict()
 
     async def request(self, method: str, path: str, **kwargs) -> httpx.Response:
         response = await self.client.request(method, path, **kwargs)
@@ -108,7 +146,7 @@ class Pandite:
         return response
 
     @asynccontextmanager
-    async def session(self) -> AsyncIterator[None]:
+    async def session(self) -> AsyncIterator[str | None]:
         if not self.accept_terms:
             raise ToolError(TERMS_REQUIRED)
         try:
@@ -127,7 +165,8 @@ class Pandite:
                     accepted = await self.request("POST", "/api/terms")
                     if accepted.json()["accepted"] is not True:
                         raise ToolError(TERMS_REQUIRED)
-            yield
+                sid = self.client.cookies.get(COOKIE)
+            yield sid
         except (httpx.TimeoutException, TimeoutError) as exc:
             raise ToolError("Le délai de réponse de PANDITE est dépassé.") from exc
         except httpx.InvalidURL as exc:
@@ -146,7 +185,7 @@ class Pandite:
 
     async def search(self, valeur: Value, type: InputType | None = None,
                      mode: Literal["simple", "avancé"] = "simple") -> str:
-        async with self.session(), asyncio.timeout(600):
+        async with self.session() as sid, asyncio.timeout(600):
             modules = None
             if mode == "avancé":
                 catalog = (await self.request("GET", "/api/modules")).json()
@@ -156,20 +195,22 @@ class Pandite:
                 if not modules:
                     raise ToolError("Aucun module disponible en mode avancé.")
             body = {"query": valeur, "type": type, "modules": modules}
-            fields, rows, launched, proposed = await self.search_summary(body)
+            fields, rows, information, launched, proposed = await self.search_summary(body)
             summaries = {"pivots_lancés": launched[:6], "pivots_proposés": proposed[:6]}
-            self.snapshots[fields["id"]] = _response(
-                {**fields, "tronqué": len(rows) > 40 or len(launched) > 6 or len(proposed) > 6},
-                **summaries, résultats=rows[:40],
-            )
+            truncated = len(launched) > 6 or len(proposed) > 6 or any(item.get("tronqué") for item in information)
+
+            def render(account_limit: int, info_limit: int) -> str:
+                return _response(
+                    {**fields, "tronqué": truncated or len(rows) > account_limit or len(information) > info_limit},
+                    **summaries, informations=information[:info_limit], résultats=rows[:account_limit],
+                )
+
+            self.snapshots[sid, fields["id"]] = render(40, 16)
             if len(self.snapshots) > MAX_SNAPSHOTS:
                 self.snapshots.popitem(last=False)
-            return _response(
-                {**fields, "tronqué": len(rows) > 8 or len(launched) > 6 or len(proposed) > 6},
-                **summaries, résultats=rows[:8],
-            )
+            return render(8, 8)
 
-    async def search_summary(self, body: dict) -> tuple[dict, list, list, list]:
+    async def search_summary(self, body: dict) -> tuple[dict, list, list, list, list]:
         rows, launched, proposed = [], [], []
         confirmations = {}
         quota_count = 0
@@ -187,8 +228,7 @@ class Pandite:
                         for row in event["results"]:
                             if row.get("status_detail") == "quota":
                                 quota_count += 1
-                            if row["exists"] is True:
-                                rows.append(row)
+                            rows.append(row)
                     case "pivots":
                         # Cet événement contient la liste cumulée, même après plusieurs vagues.
                         launched = event["pivots"]
@@ -203,7 +243,10 @@ class Pandite:
                         break
             else:
                 raise ToolError("Flux de recherche PANDITE interrompu avant la fin.")
-        results = [_result(row, confirmations.get(row.get("data", {}).get("_id"), {})) for row in rows]
+        results = [_result(row, confirmations.get(row.get("data", {}).get("_id"), {})) for row in rows
+                   if row["exists"] is True and row.get("category") in (None, "account")]
+        info = [item for row in rows if (item := _information(row)) is not None]
+        info.sort(key=lambda item: item[0])
         counts = Counter(row["niveau"] for row in results)
         order = {level: index for index, level in enumerate((*LEVELS, None))}
         results.sort(key=lambda row: order[row["niveau"]])
@@ -212,13 +255,15 @@ class Pandite:
             "niveaux": {level: counts[level] for level in LEVELS},
             "résultats_limités_par_quota": quota_count,
         }
-        return fields, results, [_pivot(p) for p in launched], [_pivot(p) for p in proposed]
+        return fields, results, [item for _, item in info], [_pivot(p) for p in launched], [_pivot(p) for p in proposed]
 
     async def get_results(self, id: Annotated[int, Field(ge=1)]) -> str:
-        async with self.session():
-            if id not in self.snapshots:
-                raise ToolError("Résultats absents de cette session MCP. Consultez list_history pour les recherches de la session.")
-            return self.snapshots[id]
+        async with self.session() as sid:
+            snapshot = self.snapshots.get((sid, id))
+            if snapshot is None:
+                raise ToolError("L’API d’historique PANDITE ne fournit que des résumés et observations. "
+                                "Relancez search pour obtenir les résultats de cette recherche.")
+            return snapshot
 
     async def list_history(self) -> str:
         async with self.session():
@@ -245,7 +290,7 @@ def create_server(pandite: Pandite) -> FastMCP:
         (pandite.detect_type, "Détecte le type d’une valeur et renvoie sa forme normalisée."),
         (pandite.search, "Attend la fin d’une recherche PANDITE et renvoie son identifiant et un résumé. "
          "Le mode avancé étend la couverture des pseudos."),
-        (pandite.get_results, "Relit le résumé détaillé d’une recherche récente de cette session MCP par son identifiant."),
+        (pandite.get_results, "Relit les résultats disponibles par identifiant et indique quand relancer search."),
         (pandite.list_history, "Liste jusqu’à 20 recherches récentes dans l’historique de cette session."),
         (pandite.build_dorks, "Construit une requête de recherche publique sans l’exécuter. "
          "Le modèle est facultatif et son indice commence à zéro."),

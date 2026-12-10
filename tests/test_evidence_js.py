@@ -55,6 +55,23 @@ RESULT = """{ module: "wmn", platform: "Exemple", exists: true, category: "accou
   url: "https://exemple.test/fictif_42", data: { _id: "r1-1", _key: "account|exemple.test|fictif_42" } }"""
 
 
+def test_generated_links_do_not_warn_or_count_as_failures():
+    out = run_node("""
+run("scheduleRender = () => {}");
+run("state.modules = [{ name: 'name_links' }, { name: 'name_companies' }]");
+const oldLink = { exists: null, status_detail: "error", data: { kind: "search_link" } };
+const newLink = { ...oldLink, category: "link", status_detail: "info" };
+const failure = { exists: null, category: "info", status_detail: "network" };
+run("handle")({ type: "module", module: "name_links", results: [oldLink, newLink] });
+run("handle")({ type: "module", module: "name_companies", results: [newLink, failure] });
+console.log(JSON.stringify({ statuses: run("state.modules.map(m => m.status)"),
+  counts: run("counts")([oldLink, newLink]), tab: run("tabForResult")(newLink) }));
+""")
+    assert out["statuses"] == ["ok", "warn"]
+    assert out["counts"]["links"] == 2 and out["counts"]["unknown"] == 0
+    assert out["tab"] == "links"
+
+
 def test_review_needs_reason_then_saves_and_rejects():
     out = run_node(f"""
 const r = {RESULT};

@@ -8,6 +8,7 @@ import pytest
 pytest.importorskip("mcp")
 
 from mcp.server.fastmcp.exceptions import ToolError
+from app.core.sessions import COOKIE
 from app.mcp_server import MAX_RESPONSE_BYTES, Pandite, create_server
 
 
@@ -144,6 +145,56 @@ def test_search_summary_history_and_utf8_limit():
             assert len(result["résultats"]) < len(saved["résultats"]) < 40
             assert saved["tronqué"]
             assert (await call(server, "list_history"))["historique"][0]["id"] == 41
+
+    asyncio.run(run())
+
+
+def test_summary_includes_bounded_information_and_history_fallback():
+    rows = [
+        {"module": "searxng_dorks", "platform": "Sport de Camille Exemple", "category": "info",
+         "exists": True, "url": "https://exemple.invalid/course",
+         "data": {"requête": '"Camille Exemple"', "extrait": "Résultats de course"}},
+        {"module": "xposedornot", "platform": "Fuites de données (noms)", "category": "info",
+         "exists": True, "data": {"breaches": ["Portail Exemple (2025)"] * 20,
+                                 "exposed_categories": ["valeur-fictive-confidentielle"]}},
+        {"module": "gravatar", "platform": "Gravatar", "category": "account", "exists": True,
+         "data": {"display_name": "Camille Exemple", "md5": "empreinte-fictive"}},
+        {"module": "gravatar", "platform": "Compte lié", "category": "account", "exists": True},
+        {"module": "ghunt", "platform": "Google", "category": "account", "exists": None,
+         "status_detail": "action_required", "error": "Connexion Google requise"},
+        {"module": "name_wikidata", "platform": "Wikidata", "category": "info", "exists": None,
+         "data": {"action": "login_required"}, "error": "Contact Wikimedia requis"},
+        {"module": "name_links", "platform": "Moteur", "category": "link", "exists": None,
+         "status_detail": "info"},
+    ]
+
+    def handler(request):
+        if request.url.path == "/api/terms":
+            return httpx.Response(200, json={"accepted": True})
+        assert request.url.path == "/api/search/stream"
+        events = [{"type": "module", "results": rows}, {"type": "done", "history_id": 41}]
+        return httpx.Response(200, text="\n".join(map(json.dumps, events)))
+
+    async def run():
+        async with mock_client(handler) as client:
+            server = create_server(Pandite(client, None, True))
+            summary = await call(server, "search", valeur="camille@example.invalid")
+            assert summary["total"] == 2
+            assert summary["tronqué"]
+            info = {row["module"]: row for row in summary["informations"]}
+            assert set(info) == {"xposedornot", "gravatar", "ghunt", "name_wikidata", "searxng_dorks"}
+            assert info["xposedornot"]["fuites"] == ["Portail Exemple"] * 12
+            assert "valeur-fictive-confidentielle" not in json.dumps(summary)
+            assert info["gravatar"]["display_name"] == "Camille Exemple"
+            assert "empreinte-fictive" not in json.dumps(summary)
+            assert info["ghunt"]["statut"] == info["name_wikidata"]["statut"] == "action_required"
+            assert info["searxng_dorks"]["requête"] == '"Camille Exemple"'
+            assert (await call(server, "get_results", id=41))["informations"] == summary["informations"]
+            with pytest.raises(ToolError, match="Relancez search"):
+                await server.call_tool("get_results", {"id": 40})
+            client.cookies.set(COOKIE, "autre-session-fictive")
+            with pytest.raises(ToolError, match="Relancez search"):
+                await server.call_tool("get_results", {"id": 41})
 
     asyncio.run(run())
 

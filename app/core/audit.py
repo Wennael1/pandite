@@ -155,19 +155,20 @@ def module_version(func) -> str:
 
 
 def module_status(results, error: str | None) -> tuple[str, dict[str, int]]:
-    causes = Counter(r.status_detail for r in results if r.exists is None and r.status_detail)
+    unknowns = [r for r in results if r.exists is None and r.status_detail != "info"]
+    causes = Counter(r.status_detail for r in unknowns if r.status_detail)
     if error:
         return ("timeout" if error.startswith("timeout") else "error"), dict(causes)
-    unknown = sum(r.exists is None for r in results)
-    if results and unknown == len(results):
+    if results and len(unknowns) == len(results):
         return "failed", dict(causes)
-    return ("partial" if unknown else "ok"), dict(causes)
+    return ("partial" if unknowns else "ok"), dict(causes)
 
 
 def entry_for(spec_name: str, version: str, query, started_at: str, duration: float, results, run: dict,
               error: str | None) -> dict:
     status, causes = module_status(results, error)
-    counts = Counter("found" if r.exists else "notfound" if r.exists is False else "unknown" for r in results)
+    counts = Counter("info" if r.status_detail == "info" else "found" if r.exists
+                     else "notfound" if r.exists is False else "unknown" for r in results)
     return {
         "module": spec_name, "version": version, "input": {"type": getattr(query.type, "value", str(query.type)),
                                                            "value": query.value},
