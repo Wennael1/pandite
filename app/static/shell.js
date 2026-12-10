@@ -45,7 +45,7 @@
   nav.setAttribute("aria-label", "Navigation principale");
   nav.innerHTML = `
     <div class="shell-inner">
-      <a class="shell-brand" href="/">${icon("search", 24)} PANDITE</a>
+      <a class="shell-brand" href="/" title="Accueil (efface la recherche affichée, garde le rapport et l'historique)">${icon("search", 24)} PANDITE</a>
       ${links.filter((entry) => entry[3]).map(link).join("")}
       <button class="shell-more" type="button" aria-expanded="false" aria-controls="shell-extra">${icon("more")} Plus</button>
       <div class="shell-extra" id="shell-extra">
@@ -64,6 +64,15 @@
     nav.classList.toggle("open", open);
     more.setAttribute("aria-expanded", String(open));
   };
+  // logo : accueil vierge, sans rouvrir la dernière recherche (rapport et historique gardés)
+  nav.querySelector(".shell-brand").addEventListener("click", (event) => {
+    try { localStorage.removeItem("pandite-active"); } catch {}
+    if (location.pathname === "/" && typeof window.clearSearch === "function") {
+      event.preventDefault();
+      history.replaceState(null, "", "/");
+      window.clearSearch();
+    }
+  });
   more.addEventListener("click", () => setOpen(!nav.classList.contains("open")));
   document.addEventListener("click", (event) => {
     if (!nav.contains(event.target) || event.target.closest("a")) {

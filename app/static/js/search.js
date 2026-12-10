@@ -104,11 +104,17 @@ function cancelSearch() {
 // réinitialise tout (dossier de rapport + vue) pour repartir sur une nouvelle analyse
 function newAnalysis() {
   if (report.items.size && !confirm("Nouvelle analyse : vider le dossier d'enquête en cours ?")) return;
-  state.abort?.abort();
   report.items.clear();
   try { localStorage.removeItem("pandite-report-items"); } catch {}
   resetDossier();
   updateReportBtn();
+  clearSearch();
+}
+
+// Revient à l'accueil vierge (clic sur le logo) : la recherche affichée disparaît,
+// mais le dossier du rapport et l'historique sont gardés.
+function clearSearch() {
+  state.abort?.abort();
   cardCache.clear(); // une autre recherche : les cartes gardées ne valent plus
   Object.assign(state, {
     query: null, modules: [], results: [], pivots: [], proposedPivots: [], incomplete: [], shown: [],
