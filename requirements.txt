@@ -9,3 +9,4 @@ user-scanner==1.5.2.6  # version figée : on utilise ses briques internes (app/m
 playwright>=1.50  # avis Google Maps (app/core/maps.py) ; puis : python -m playwright install chromium
 python-multipart>=0.0.9  # envoi d'images (page Image)
 pillow>=11
+mcp>=1.26,<2  # SDK MCP officiel (serveur stdio)

@@ -116,6 +116,10 @@ Compose lit `.env`. Pour un lancement manuel, définissez les variables dans l�
 - **Wikimedia**. Renseignez un contact pour les modules Wikimedia si l’instance ne fournit pas de contact de secours.
 - **Sécurité**. Gérez le mot de passe de l’instance. Les clés et identifiants de services sont rattachés à la session du navigateur et les secrets sont chiffrés sur le serveur.
 
+## Intégration MCP
+
+Claude Code et Claude Desktop peuvent interroger une instance PANDITE en cours d’exécution. Le [guide MCP](docs/MCP.md) couvre l’installation, l’accord d’utilisation et le traitement des résultats.
+
 ## Cadre légal et RGPD
 
 - Le serveur exige l’acceptation des conditions d’utilisation avant une recherche ou une analyse d’image. Cet accord avec l’outil s’ajoute à l’autorisation requise pour la recherche. Respectez le périmètre convenu et les conditions des sources.
