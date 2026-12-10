@@ -116,11 +116,13 @@ COMMONS = {"batchcomplete": True, "query": {"pages": [
 ]}}
 
 
-def test_nearby_articles_and_photos():
+def test_nearby_articles_and_photos(monkeypatch):
+    monkeypatch.setenv("PANDITE_CONTACT", "https://example.invalid/contact")
     seen = []
 
     def handler(req):
         seen.append(req.url)
+        assert req.headers["user-agent"].endswith("(+https://example.invalid/contact)")
         return httpx.Response(200, json=WIKI if "wikipedia" in req.url.host else COMMONS)
 
     async def go():
@@ -136,7 +138,8 @@ def test_nearby_articles_and_photos():
     assert r["photos"][0]["thumb"] is None and r["photos"][1]["thumb"].startswith("https://")
 
 
-def test_nearby_commons_busy_is_reported():
+def test_nearby_commons_busy_is_reported(monkeypatch):
+    monkeypatch.setenv("PANDITE_CONTACT", "contact@example.invalid")
     def handler(req):
         if "wikipedia" in req.url.host:
             return httpx.Response(200, json=WIKI)
@@ -166,8 +169,40 @@ def test_nearby_endpoint_requires_terms(tmp_path, monkeypatch):
         assert c.post("/api/image/nearby", json={"lat": 1, "lon": 2, "lang": "de"}).status_code == 422
 
 
+def test_nearby_endpoint_uses_session_contact(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    monkeypatch.setattr("app.core.sessions.DATA_DIR", tmp_path)
+    monkeypatch.delenv("PANDITE_CONTACT", raising=False)
+    seen = []
+
+    def handler(req):
+        seen.append((req.url.host, req.headers["user-agent"]))
+        return httpx.Response(200, json={"query": {}})
+
+    monkeypatch.setattr(imint_context, "wikimedia_client", lambda: mock(handler))
+    with TestClient(app) as c:
+        c.post("/api/terms")
+        query = {"lat": 1, "lon": 2}
+        missing = c.post("/api/image/nearby", json=query).json()
+        assert missing["action"] == "login_required" and missing["url"] == "/comptes#wikimedia"
+        assert seen == []
+        monkeypatch.setenv("PANDITE_CONTACT", "operateur@example.invalid")
+        c.put("/api/account/wikimedia", json={"value": "contact@example.invalid"})
+        result = c.post("/api/image/nearby", json=query).json()
+        assert result["articles"] == result["photos"] == []
+        assert seen == [
+            (host, f"{imint_context.PANDITE_UA} (+contact@example.invalid)")
+            for host in ("fr.wikipedia.org", "commons.wikimedia.org")
+        ]
+
+
 @pytest.mark.live
 def test_nearby_live():
+    if imint_context.wikimedia.headers() is None:
+        pytest.skip("PANDITE_CONTACT requis")
     async def go():
         return await imint_context.nearby(48.8584, 2.2945, radius=500)
     r = run(go())

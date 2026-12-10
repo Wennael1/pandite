@@ -57,10 +57,14 @@ function moduleNode(m) {
   li.append(head, el("p", "mod-desc", m.description || "—"));
   if (m.account) {
     const p = el("p", "mod-account");
-    p.append(el("span", `badge ${m.account.required ? "warn" : ""}`, m.account.required ? "Compte requis" : "Clé facultative"), " ");
+    const contact = m.account.name === "wikimedia";
+    const label = contact ? "Contact requis" : m.account.required ? "Compte requis" : "Clé facultative";
+    p.append(el("span", `badge ${m.account.required ? "warn" : ""}`, label), " ");
     const a = el("a", null, m.account.label);
-    a.href = m.account.name === "google" ? "/comptes#google" : "/comptes#keys";
-    p.append(a, el("span", "muted", m.account.required ? " : sans connexion, le module renvoie « connexion requise »."
+    const section = contact ? "wikimedia" : m.account.name === "google" ? "google" : "keys";
+    a.href = "/comptes#" + section;
+    p.append(a);
+    if (!contact) p.append(el("span", "muted", m.account.required ? " : sans connexion, le module renvoie « connexion requise »."
       : " : le module marche sans, avec une limite plus basse."));
     li.append(p);
   }

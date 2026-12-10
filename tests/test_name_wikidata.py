@@ -5,13 +5,17 @@ import os
 import httpx
 import pytest
 
+from app.core.http import PANDITE_UA
 from app.core.inputs import parse_input
 from app.core.models import InputType
+from app.core.sessions import Session, set_current
+from app.core.status import annotate
 from app.modules import name_wikidata
 
 
-def search(raw, handler=None):
+def search(raw, handler=None, session=None):
     async def go():
+        set_current(session)
         transport = httpx.MockTransport(handler) if handler else None
         async with httpx.AsyncClient(transport=transport) as client:
             return await name_wikidata.run(parse_input(raw, InputType.NAME), client)
@@ -58,7 +62,41 @@ def test_candidates_and_accounts(monkeypatch):
 def test_contact_required(monkeypatch):
     monkeypatch.delenv("PANDITE_CONTACT", raising=False)
     [result] = search("Zorbak Quilmendre", lambda _: pytest.fail("aucune requête sans contact"))
-    assert result.exists is None and "PANDITE_CONTACT" in result.error
+    annotate(result, name_wikidata.NAME)
+    assert result.exists is None and result.status_detail == "action_required"
+    assert result.url == "/comptes#wikimedia"
+
+
+def test_session_contact_has_priority_over_environment(tmp_path, monkeypatch):
+    monkeypatch.setattr("app.core.sessions.DATA_DIR", tmp_path)
+    monkeypatch.setenv("PANDITE_CONTACT", "operateur@example.invalid")
+    session = Session("w" * 43)
+    session.set_wikimedia_contact("contact@example.invalid")
+    seen = []
+
+    def handle(request):
+        seen.append(request.headers["user-agent"])
+        return httpx.Response(200, json={"query": {"search": []}})
+
+    search("Zorbak Quilmendre", handle, session)
+    search("Zorbak Quilmendre", handle, Session("x" * 43))
+    session.set_wikimedia_contact(None)
+    search("Zorbak Quilmendre", handle, session)
+    assert seen == [
+        f"{PANDITE_UA} (+contact@example.invalid)",
+        f"{PANDITE_UA} (+operateur@example.invalid)",
+        f"{PANDITE_UA} (+operateur@example.invalid)",
+    ]
+
+
+def test_legacy_http_environment_contact(monkeypatch):
+    monkeypatch.setenv("PANDITE_CONTACT", "http://example.invalid/contact")
+
+    def handle(request):
+        assert request.headers["user-agent"].endswith("(+http://example.invalid/contact)")
+        return httpx.Response(200, json={"query": {"search": []}})
+
+    assert search("Zorbak Quilmendre", handle)[0].exists is False
 
 
 @pytest.mark.parametrize("response,exists", [

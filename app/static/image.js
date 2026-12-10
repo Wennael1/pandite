@@ -267,7 +267,7 @@ window.imint = (() => {
   // Wikipedia / Commons autour du point : requête externe seulement sur clic
   function renderNearby(d) {
     const sec = section("Photos et articles de référence autour du lieu (Wikipedia, Commons)");
-    sec.append(el("p", null, "Sur demande uniquement : seules les coordonnées sont envoyées à Wikimedia."));
+    sec.append(el("p", null, "Sur demande uniquement. Les coordonnées et le contact sont envoyés à Wikimedia."));
     const form = el("form", "img-actions");
     const [l1, lat] = input("Latitude", { type: "number", step: "any", min: -90, max: 90, required: true, value: d.gps?.lat ?? "" });
     const [l2, lon] = input("Longitude", { type: "number", step: "any", min: -180, max: 180, required: true, value: d.gps?.lon ?? "" });
@@ -285,6 +285,14 @@ window.imint = (() => {
       go.disabled = true;
       try {
         const r = await postJSON("/api/image/nearby", { lat: +lat.value, lon: +lon.value, radius: +radius.value, lang: lang.value });
+        if (r.action === "login_required") {
+          const a = el("a", "link", "Mes comptes");
+          a.href = r.url;
+          err.replaceChildren(r.error, " ", a);
+          err.hidden = false;
+          out.replaceChildren();
+          return;
+        }
         const nodes = [el("h3", "img-sub", `Articles Wikipedia (${r.articles.length})`)];
         if (r.articles_error) nodes.push(el("p", null, r.articles_error));
         const ul = el("ul", "img-list");

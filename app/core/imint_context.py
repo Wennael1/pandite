@@ -19,7 +19,7 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 
-from app.core import store
+from app.core import store, wikimedia
 from app.core.http import PANDITE_UA
 
 OPEN_METEO = "https://archive-api.open-meteo.com/v1/archive"
@@ -89,9 +89,11 @@ async def weather(lat: float, lon: float, when: datetime, client: httpx.AsyncCli
     }
 
 
-async def _mediawiki(client: httpx.AsyncClient, url: str, params: dict) -> tuple[dict | None, str | None]:
+async def _mediawiki(client: httpx.AsyncClient, url: str, params: dict,
+                     headers: dict[str, str]) -> tuple[dict | None, str | None]:
     try:
-        r = await client.get(url, params={**params, "format": "json", "formatversion": 2}, headers=UA, timeout=15)
+        r = await client.get(url, params={**params, "format": "json", "formatversion": 2},
+                             headers=headers, timeout=15, follow_redirects=False)
         data = r.json()
     except (httpx.HTTPError, ValueError) as e:
         return None, f"injoignable ({type(e).__name__})"
@@ -104,24 +106,28 @@ async def _mediawiki(client: httpx.AsyncClient, url: str, params: dict) -> tuple
 
 
 def wikimedia_client() -> httpx.AsyncClient:
-    return httpx.AsyncClient(http2=True, timeout=15, headers=UA)
+    return httpx.AsyncClient(http2=True, timeout=15)
 
 
 async def nearby(lat: float, lon: float, client: httpx.AsyncClient | None = None, radius: int = 1000,
                  lang: str = "fr") -> dict:
     """Articles Wikipedia et photos Commons géolocalisés autour du point (photos de référence à comparer).
     Sans client fourni, un client HTTP/2 est ouvert pour l'occasion (voir l'en-tête du module)."""
+    headers = wikimedia.headers()
+    if headers is None:
+        return {"action": "login_required", "url": wikimedia.ACCOUNTS_URL, "error": wikimedia.CONTACT_REQUIRED}
     async with nullcontext(client) if client is not None else wikimedia_client() as c:
-        return await _nearby(lat, lon, c, radius, lang)
+        return await _nearby(lat, lon, c, radius, lang, headers)
 
 
-async def _nearby(lat: float, lon: float, client: httpx.AsyncClient, radius: int, lang: str) -> dict:
+async def _nearby(lat: float, lon: float, client: httpx.AsyncClient, radius: int, lang: str,
+                  headers: dict[str, str]) -> dict:
     radius = max(10, min(int(radius), 10_000))
     lang = lang if lang in ("fr", "en") else "fr"
     coord = f"{lat}|{lon}"
     out: dict = {"radius_m": radius, "lang": lang, "articles": [], "photos": []}
     wiki, err = await _mediawiki(client, WIKI.format(lang=lang), {
-        "action": "query", "list": "geosearch", "gscoord": coord, "gsradius": radius, "gslimit": 15})
+        "action": "query", "list": "geosearch", "gscoord": coord, "gsradius": radius, "gslimit": 15}, headers)
     if err:
         out["articles_error"] = f"Wikipedia : {err}"
     else:
@@ -131,7 +137,7 @@ async def _nearby(lat: float, lon: float, client: httpx.AsyncClient, radius: int
                                     "url": f"https://{lang}.wikipedia.org/?curid={a.get('pageid')}"})
     commons, err = await _mediawiki(client, COMMONS, {
         "action": "query", "generator": "geosearch", "ggscoord": coord, "ggsradius": radius, "ggslimit": 16,
-        "ggsnamespace": 6, "prop": "imageinfo|coordinates", "iiprop": "url", "iiurlwidth": 240})
+        "ggsnamespace": 6, "prop": "imageinfo|coordinates", "iiprop": "url", "iiurlwidth": 240}, headers)
     if err:
         out["photos_error"] = f"Commons : {err}"
     else:

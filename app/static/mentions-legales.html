@@ -77,8 +77,9 @@
         <li><b>Cache</b> (sur le serveur) : réponses de certaines sources, icônes et adresses approximatives
           issues de la position GPS d'une image. Ces données sont rattachées à votre session et suivent la même
           durée maximale de conservation que l'historique.</li>
-        <li><b>Vos clés et votre session Google</b> (sur le serveur) : uniquement si vous les saisissez dans « Mes comptes »,
-          et chiffrées jusqu'à ce que vous les supprimiez.</li>
+        <li><b>Vos clés, votre session Google et votre contact Wikimedia</b> sont enregistrés sous forme chiffrée
+          sur le serveur lorsque vous les renseignez dans « Mes comptes ». Le contact est envoyé aux serveurs de
+          Wikimedia pour les recherches Wikidata, Wikipédia et Wikimedia Commons.</li>
         <li><b>Personas</b> (sur le serveur) : les fiches fictives, leur suivi et leur journal sont rattachés à ce navigateur.
           La purge les supprime lorsque la date de fin est dépassée depuis plus que la durée de conservation de l’historique.</li>
         <li><b>Analyse en cours et rapport</b> (dans votre navigateur) : effacés par « Nouvelle analyse » ou par le bouton ci-dessous.</li>
@@ -93,14 +94,14 @@
     <section class="acc-card">
       <h2>Effacer mes données</h2>
       <p class="muted">Supprime l'historique, les personas et les caches de votre session sur le serveur, vos clés, votre session Google,
-        votre accord à ces conditions et le dossier gardé dans le navigateur.</p>
+        votre contact Wikimedia, votre accord à ces conditions et le dossier gardé dans le navigateur.</p>
       <a id="erase-login" href="/connexion" hidden>Se connecter pour effacer mes données</a>
       <button class="btn" id="erase-btn" type="button" disabled>Effacer toutes mes données</button>
       <p class="muted" id="erase-done" hidden>Données effacées.</p>
     </section>
   </main>
 
-  <script src="/static/legal.js?v=2"></script>
+  <script src="/static/legal.js?v=3"></script>
   <script type="module" src="/static/auth.js"></script>
 </body>
 </html>

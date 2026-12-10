@@ -45,6 +45,60 @@ def test_forged_sid_rejected(client):
     assert r.cookies.get("pandite_sid") and r.cookies["pandite_sid"] != "../../etc"
 
 
+WIKIMEDIA_PATH = "/api/account/wikimedia"
+
+
+def test_wikimedia_contact_is_encrypted_masked_and_isolated(client, monkeypatch):
+    from app.core.sessions import COOKIE, ENCRYPTED
+    from app.main import app
+
+    key = Fernet.generate_key()
+    monkeypatch.setenv("PANDITE_SECRET_KEY", key.decode())
+    email = "contact@example.invalid"
+    client.post("/api/terms")
+    response = client.put(WIKIMEDIA_PATH, json={"value": email})
+    assert response.status_code == 200 and email not in response.text
+    assert client.get(WIKIMEDIA_PATH).json() == {"set": True, "contact": "c•••@example.invalid"}
+    session = Session(client.cookies[COOKIE])
+    stored = (session.dir / "wikimedia_contact").read_bytes()
+    assert stored.startswith(ENCRYPTED) and email.encode() not in stored
+    assert Fernet(key).decrypt(stored.removeprefix(ENCRYPTED)).decode() == email
+
+    with TestClient(app) as other:
+        other.post("/api/terms")
+        assert other.get(WIKIMEDIA_PATH).json() == {"set": False, "contact": None}
+        url = "https://example.invalid/info@contact"
+        assert other.put(WIKIMEDIA_PATH, json={"value": url}).json() == {"set": True, "contact": url}
+        assert client.get(WIKIMEDIA_PATH).json()["contact"] == "c•••@example.invalid"
+        assert client.delete(WIKIMEDIA_PATH).json() == {"set": False, "contact": None}
+        assert session.wikimedia_contact() is None
+        client.put(WIKIMEDIA_PATH, json={"value": "a@example.invalid"})
+        assert client.get(WIKIMEDIA_PATH).json()["contact"] == "•••@example.invalid"
+        assert client.delete("/api/me").status_code == 204
+        assert not session.dir.exists()
+        assert other.get(WIKIMEDIA_PATH).json()["contact"] == url
+
+    client.post("/api/terms")
+    assert client.get(WIKIMEDIA_PATH).json() == {"set": False, "contact": None}
+
+
+def test_wikimedia_contact_requires_terms_and_validates_input(client):
+    for method, kwargs in [("GET", {}), ("PUT", {"json": {"value": "contact@example.invalid"}}), ("DELETE", {})]:
+        assert client.request(method, WIKIMEDIA_PATH, **kwargs).status_code == 403
+    client.post("/api/terms")
+    for value in ("", "contact..test@example.invalid", "contact@invalid", "contact@K.example.invalid", "http://example.invalid/",
+                  "https://", "https://example..invalid/", "https://example.invalid:99999/",
+                  "https://contact@example.invalid/", "https://example.invalid/\r\nX-Test:yes",
+                  "https://example.invalid/" + "a" * 177):
+        response = client.put(WIKIMEDIA_PATH, json={"value": value})
+        assert response.status_code == 422
+        assert "200 caractères" in response.json()["detail"]
+    assert client.get(WIKIMEDIA_PATH).json() == {"set": False, "contact": None}
+    value = "https://example.invalid/" + "a" * 176
+    assert len(value) == 200
+    assert client.put(WIKIMEDIA_PATH, json={"value": value}).status_code == 200
+
+
 def test_ghunt_module_without_login():
     from app.modules.ghunt import run
     set_current(Session("a" * 43))

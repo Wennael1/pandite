@@ -34,7 +34,7 @@ class ModuleSpec:
     timeout: float = 30.0
     enabled: bool = True
     description: str = ""
-    # compte ou clé du visiteur dont le module se sert (« google », ou un nom de sessions.KEYS) ;
+    # Compte, contact ou clé du visiteur (« google », « wikimedia », ou un nom de sessions.KEYS).
     # account_optional : le module marche sans, en moins bien (quota partagé…)
     account: str = ""
     account_optional: bool = False

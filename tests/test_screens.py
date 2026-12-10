@@ -103,6 +103,8 @@ def test_modules_say_which_account_or_key_they_use(client):
     mods = {m["name"]: m for m in client.get("/api/modules").json()}
     assert mods["ghunt"]["account"] == {"name": "google", "label": "Compte Google", "required": True}
     assert mods["github_email"]["account"] == {"name": "github", "label": "Token GitHub", "required": False}
+    for name in ("name_wikidata", "image_nearby"):
+        assert mods[name]["account"] == {"name": "wikimedia", "label": "Contact Wikimedia", "required": True}
     assert all("account" in m for m in mods.values())
     assert mods["gravatar"]["account"] is None
 

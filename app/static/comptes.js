@@ -58,6 +58,43 @@ async function load() {
   renderKeys(acc);
 }
 
+const wikimediaPath = "/api/account/wikimedia";
+const contact = $("#w-contact");
+const contactSave = $("#w-save");
+const contactDelete = $("#w-delete");
+const contactError = $("#w-error");
+
+async function updateContact(method, body) {
+  contactError.textContent = "";
+  contact.readOnly = true;
+  contactSave.disabled = true;
+  contactDelete.disabled = true;
+  try {
+    const state = await api(method, wikimediaPath, body);
+    const status = $("#w-status");
+    status.textContent = state.set ? "enregistré" : method === "DELETE" ? "supprimé" : "non renseigné";
+    status.className = "status " + (state.set ? "found" : "notfound");
+    contact.placeholder = state.contact || "";
+    contact.value = "";
+    contact.disabled = false;
+    contactDelete.hidden = !state.set;
+    if (method === "DELETE") contact.focus();
+  } catch (ex) {
+    contactError.textContent = ex.message;
+  } finally {
+    contact.readOnly = false;
+    contactSave.disabled = contact.disabled;
+    contactDelete.disabled = false;
+  }
+}
+
+$("#w-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  if (!contactSave.disabled) updateContact("PUT", { value: contact.value });
+});
+contactDelete.addEventListener("click", () => updateContact("DELETE"));
+updateContact("GET");
+
 // onglets Firefox / manuel
 for (const b of document.querySelectorAll(".acc-tabs .tab")) {
   b.addEventListener("click", () => {

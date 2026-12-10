@@ -74,6 +74,25 @@
       </div>
     </section>
 
+    <section class="acc-card" id="wikimedia">
+      <div class="acc-head">
+        <h2>Contact pour Wikimedia (Wikidata)</h2>
+        <span class="status unknown" id="w-status" aria-live="polite"></span>
+      </div>
+      <p class="muted" id="w-help">Wikimedia exige que PANDITE indique comment joindre la personne qui l’utilise.
+        Ce contact est envoyé uniquement aux serveurs de Wikimedia lors des recherches Wikidata, Wikipédia et Commons.</p>
+      <form class="key-row" id="w-form" method="post">
+        <label for="w-contact">Adresse email ou URL HTTPS</label>
+        <div class="key-input">
+          <input class="field" id="w-contact" type="text" maxlength="200" autocomplete="off" spellcheck="false"
+                 aria-describedby="w-help w-error" required disabled>
+          <button class="btn primary" id="w-save" type="submit" disabled>Enregistrer</button>
+          <button class="btn" id="w-delete" type="button" hidden>Supprimer</button>
+        </div>
+      </form>
+      <p class="error k-error" id="w-error" aria-live="polite"></p>
+    </section>
+
     <!-- ===== Clés d'API ===== -->
     <section class="acc-card" id="keys">
       <div class="acc-head"><h2>Clés de services</h2></div>
@@ -112,7 +131,7 @@
     <section class="acc-card" id="donnees">
       <div class="acc-head"><h2>Mes données</h2></div>
       <p class="muted">L'historique des recherches est supprimé au bout de <span id="history-days">30</span> jours.
-        Vous pouvez tout effacer maintenant : historique, clés, session Google et analyse en cours.
+        Vous pouvez tout effacer maintenant : historique, contact Wikimedia, clés, session Google et analyse en cours.
         Voir les <a href="/mentions-legales">conditions d'utilisation</a>.</p>
       <button class="btn" id="erase-btn" type="button">Effacer toutes mes données</button>
       <p class="muted" id="erase-done" hidden>Données effacées.</p>
@@ -132,8 +151,8 @@
     </form>
   </template>
 
-  <script src="/static/comptes.js?v=5"></script>
+  <script src="/static/comptes.js?v=6"></script>
   <script type="module" src="/static/securite.js"></script>
-  <script src="/static/legal.js?v=2"></script>
+  <script src="/static/legal.js?v=3"></script>
 </body>
 </html>

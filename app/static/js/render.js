@@ -86,7 +86,11 @@ function renderNotices() {
     const line = el("div", "notice-line");
     line.append(el("span", null, `${r.platform} : ${r.error || "action requise"}`));
     const url = r.url && (r.url.startsWith("/") ? r.url : safeUrl(r.url));
-    if (url) { const a = el("a", "btn primary small", "Se connecter"); a.href = url; line.append(a); }
+    if (url) {
+      const a = el("a", "btn primary small", r.data?.account === "wikimedia" ? "Renseigner le contact" : "Se connecter");
+      a.href = url;
+      line.append(a);
+    }
     return line;
   }));
   const inc = $("#incomplete");

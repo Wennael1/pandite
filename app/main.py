@@ -24,7 +24,7 @@ from app.auth_routes import secure_cookie
 from app.dork_routes import router as dork_router
 from app.evidence_routes import router as evidence_router
 from app.persona_routes import router as persona_router
-from app.core import access, audit, auth, config, ghunt, imint, imint_context, report_pdf, store
+from app.core import access, audit, auth, config, ghunt, imint, imint_context, report_pdf, store, wikimedia
 from app.core.exclusions import EXCLUDED_SITES
 from app.core.observations import observe
 from app.core.http import install_shared_ssl_context
@@ -248,12 +248,13 @@ async def detect(q: str, type: InputType | None = None):
     return {"type": query.type, "value": query.value, "keyword": query.keyword}
 
 
-def _account_need(m) -> dict | None:
+def _account_need(account: str, optional: bool = False) -> dict | None:
     """Compte ou clé du visiteur dont le module se sert (page Modules : lien vers « Mes comptes »)."""
-    if not m.account:
+    if not account:
         return None
-    label = "Compte Google" if m.account == "google" else KEYS.get(m.account, (m.account,))[0]
-    return {"name": m.account, "label": label, "required": not m.account_optional}
+    labels = {"google": "Compte Google", wikimedia.ACCOUNT: "Contact Wikimedia"}
+    label = labels.get(account) or KEYS.get(account, (account,))[0]
+    return {"name": account, "label": label, "required": not optional}
 
 
 @app.get("/api/modules")
@@ -262,12 +263,12 @@ async def list_modules():
         {"name": m.name, "inputs": sorted(i.value for i in m.inputs), "enabled": m.enabled,
          "timeout": m.timeout, "description": m.description,
          "category": "link" if m.name in LINK_MODULES else "info" if m.name in INFO_MODULES else "account",
-         "account": _account_need(m)}
+         "account": _account_need(m.account, m.account_optional)}
         for m in discover().values()
     ] + [
         # analyse d'image : traitement à part (POST /api/image), listé ici pour que l'interface l'affiche
         {"name": name, "inputs": ["image"], "enabled": True, "timeout": 30, "description": desc,
-         "category": "info", "account": None}
+         "category": "info", "account": _account_need(wikimedia.ACCOUNT) if name == "image_nearby" else None}
         for name, desc in imint.COMPONENTS
     ]
 
@@ -447,7 +448,7 @@ async def accept_terms(request: Request):
 
 @app.delete("/api/me")
 async def erase_me(request: Request):
-    """Droit à l'effacement : historique, personas, clés, session Google et accord de CE navigateur."""
+    """Droit à l'effacement : historique, personas, contact Wikimedia, clés, session Google et accord."""
     session: Session = request.state.session
     await store.session_delete(session.sid)
     session.erase()
@@ -499,6 +500,30 @@ async def google_logout(request: Request):
 
 class KeyValue(BaseModel):
     value: str
+
+
+WIKIMEDIA_CONTACT_PATH = "/api/account/wikimedia"
+
+
+@app.get(WIKIMEDIA_CONTACT_PATH, dependencies=[Depends(require_terms)])
+async def wikimedia_contact(request: Request):
+    return wikimedia.contact_status(request.state.session.wikimedia_contact())
+
+
+@app.put(WIKIMEDIA_CONTACT_PATH, dependencies=[Depends(require_terms)])
+async def save_wikimedia_contact(body: KeyValue, request: Request):
+    try:
+        contact = wikimedia.validate_contact(body.value)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    request.state.session.set_wikimedia_contact(contact)
+    return wikimedia.contact_status(contact)
+
+
+@app.delete(WIKIMEDIA_CONTACT_PATH, dependencies=[Depends(require_terms)])
+async def delete_wikimedia_contact(request: Request):
+    request.state.session.set_wikimedia_contact(None)
+    return wikimedia.contact_status(None)
 
 
 @app.put("/api/account/keys/{name}")

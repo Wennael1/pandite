@@ -8,20 +8,20 @@ Source : API MediaWiki de Wikidata, sans clé (testé le 2026-12-09) :
    {"datavalue": {"value": {"time": "+1969-12-28T00:00:00Z"}}}}], "P2037": [… "value": "pseudo"], …}}}}.
 
 Politique User-Agent de Wikimedia (https://meta.wikimedia.org/wiki/User-Agent_policy) : sans adresse de
-contact, les requêtes de ce client sont refusées (403 « Please respect our robot policy »). L'opérateur
-renseigne PANDITE_CONTACT (URL ou email) ; sans lui, le module ne tourne pas.
+contact, les requêtes de ce client sont refusées (403 « Please respect our robot policy »). Le contact
+du visiteur est prioritaire sur celui configuré par l'opérateur (PANDITE_CONTACT).
 
 Fiabilité : libellé ou alias identique au nom cherché ; chaque candidat reste « possible ». Les comptes
 déclarés (GitHub, X, Instagram, Mastodon, TikTok, YouTube) sont des pivots proposés, jamais relancés seuls.
 """
 from __future__ import annotations
 
-import os
 import re
 
 import httpx
 
-from app.core.http import PANDITE_UA, get_with_retry
+from app.core import wikimedia
+from app.core.http import get_with_retry
 from app.core.models import InputType, Pivot, Query, Result
 from app.core.names import normalize, split_name
 from app.core.registry import module
@@ -36,13 +36,6 @@ QID = re.compile(r"Q[1-9]\d{0,11}")
 ACCOUNTS = {"P2037": ("github.com", "GitHub"), "P2002": ("x.com", "X"), "P2003": ("instagram.com", "Instagram"),
             "P7085": ("tiktok.com", "TikTok"), "P11245": ("youtube.com", "YouTube"), "P4033": (None, "Mastodon")}
 HANDLE = re.compile(r"@?([A-Za-z0-9_.-]{2,40})")
-
-
-def headers() -> dict | None:
-    contact = os.getenv("PANDITE_CONTACT", "").strip()
-    if not contact or any(c in contact for c in "\r\n()"):
-        return None
-    return {"Accept": "application/json", "User-Agent": f"{PANDITE_UA} (+{contact})"}
 
 
 def _values(claims: dict, prop: str) -> list:
@@ -108,16 +101,17 @@ def extract(full_name: str, entities: dict, order: list[str]) -> list[dict]:
     return out
 
 
-@module(name=NAME, inputs={InputType.NAME}, timeout=20,
+@module(name=NAME, inputs={InputType.NAME}, timeout=20, account=wikimedia.ACCOUNT,
         description="Nom + prénom : personnalités décrites dans Wikidata (comptes déclarés en pivots proposés)")
 async def run(query: Query, client: httpx.AsyncClient) -> list[Result]:
     base = dict(module=NAME, platform=PLATFORM, url="https://www.wikidata.org/", domain="wikidata.org", category="info")
     if not split_name(query.value):
         return [Result(**base, exists=None, error="prénom + nom requis pour Wikidata")]
-    hdrs = headers()
+    hdrs = wikimedia.headers()
     if hdrs is None:
-        return [Result(**base, exists=None, data={"action": "contact_required"},
-                       error="contact requis : renseignez PANDITE_CONTACT (politique User-Agent de Wikimedia)")]
+        return [Result(**{**base, "url": wikimedia.ACCOUNTS_URL}, exists=None,
+                       data={"action": "login_required", "account": wikimedia.ACCOUNT},
+                       error=wikimedia.CONTACT_REQUIRED)]
     phrase = UNSAFE.sub(" ", query.value).strip()
     try:
         r = await get_with_retry(client, API, headers=hdrs, timeout=12, follow_redirects=False, params={

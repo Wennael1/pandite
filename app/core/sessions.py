@@ -2,6 +2,7 @@
 
 Un cookie `pandite_sid` aléatoire désigne un dossier data/sessions/<sid>/ qui contient :
 - keys.json : clés d'API du visiteur (GitHub) ;
+- wikimedia_contact : contact Wikimedia du visiteur ;
 - google.json : compte Google connecté (email, nom) ;
 - terms.json : version et date d'acceptation des conditions d'utilisation ;
 - ghunt_home/.malfrats/ghunt/creds.m : session GHunt (GHunt la cherche dans le dossier personnel,
@@ -139,6 +140,19 @@ class Session:
             keys.pop(name, None)
         _write_secret(self._keys_file(), json.dumps(keys).encode())
 
+    def wikimedia_contact(self) -> str | None:
+        try:
+            return _read_secret(self.dir / "wikimedia_contact").decode("utf-8")
+        except FileNotFoundError:
+            return None
+
+    def set_wikimedia_contact(self, value: str | None) -> None:
+        path = self.dir / "wikimedia_contact"
+        if value is None:
+            path.unlink(missing_ok=True)
+        else:
+            _write_secret(path, value.encode("utf-8"))
+
     # --- Google / GHunt ---
     @property
     def ghunt_home(self) -> Path:
@@ -187,7 +201,7 @@ class Session:
 
     # --- droit à l'effacement ---
     def erase(self) -> None:
-        """Supprime tout ce que le serveur garde pour ce navigateur : clés, session Google, accord."""
+        """Supprime le dossier de session du navigateur, y compris ses contacts et ses clés."""
         if self.dir.exists():
             shutil.rmtree(self.dir)
 
