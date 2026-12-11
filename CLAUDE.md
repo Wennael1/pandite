@@ -54,6 +54,13 @@ Fait le 2026-12-09 (branche refonte/lots-securite, détail : notes-internes/CHEC
 - Preuve : journal d'audit, validé / faux positif avec motif, notes, fiche de cadrage, CSV / Obsidian, comparaison de recherches, capture Playwright + SHA-256, ZIP de remise vérifiable (verifier.py). Pas de surveillance planifiée (rejetée).
 - Personas v2 (voir ligne Sock puppets) ; nom de famille inventé, jamais tiré d'une liste de vrais noms.
 
+Fait le 2026-12-10 / 11 (branche suite/cles-searxng, fusionnée dans main) :
+- Modules à clé AbuseIPDB et AlienVault OTX (clé de chaque utilisateur dans Mes comptes). VirusTotal écarté : les indicateurs consultés sont analysés par le service (contraire à « aucun scan actif »).
+- SearXNG sans Docker (~/outils/searxng, 127.0.0.1:8888) ; activer brave, bing, startpage, mojeek, yahoo (DuckDuckGo et Google CSE bloquent vite). Dorks automatiques en requêtes simples : Bing / Yahoo ignorent les groupes OR. Dorks par numéro de téléphone.
+- Assistant IA : chaque utilisateur branche sa propre clé (Anthropic, OpenAI, Mistral, compatible OpenAI / Ollama) ; envoi seulement sur clic, aperçu, version expurgée par défaut, journal par empreinte. Pas de connexion par abonnement (claude.ai / ChatGPT) : contraire à leurs conditions.
+- Serveur MCP « pandite » (app/mcp_server.py, docs/MCP.md) pour piloter PANDITE depuis Claude Code / Codex avec le compte de l'utilisateur.
+- Audit complet de l'interface (15 points corrigés, docs/AUDIT-INTERFACE.md).
+
 Environnement :
 - Passation (pour reprendre avec une autre IA) : notes-internes/HANDOFF.md, plan complet notes-internes/PLAN_DEBAT.md, fiches de tâches notes-internes/tasks/ (dossier local, ignoré par git).
 - Tests : `.\.venv\Scripts\python.exe -m pytest -q` (hors ligne, ~5 s) ; `-m live` pour les tests qui interrogent de vrais sites. Banc de bout en bout (serveur lancé) : `python -m scripts.bench` ; évaluation sur les cas de TP : `python -m scripts.eval_tp` (cas dans data/tp_cases.json, LOCAL et ignoré par git).
