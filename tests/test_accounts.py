@@ -217,3 +217,21 @@ def test_ghunt_credentials_pass_via_pipes_and_are_encrypted(tmp_path, monkeypatc
     assert asyncio.run(ghunt_core.email(session, "target@example.com")).status == "not_found"
     assert not (tmp_path / "secret.key").exists()
     assert cipher.decrypt(session.ghunt_creds.read_bytes()[len(ENCRYPTED):]) == b"test-refreshed-creds"
+
+
+@pytest.mark.parametrize("name", ["epo_ops", "opensky_flights"])
+def test_oauth_credentials_are_saved_together_and_masked(client, name):
+    from app.core.sessions import COOKIE, ENCRYPTED
+
+    path = f"/api/account/keys/{name}"
+    value = "client-de-test:secret-de-test"
+    for incomplete in ("client-de-test", "client-de-test:", ":secret-de-test"):
+        assert client.put(path, json={"value": incomplete}).status_code == 422
+    assert client.put(path, json={"value": value}).status_code == 200
+    state = next(key for key in client.get("/api/account").json()["keys"] if key["name"] == name)
+    assert state["set"] and state["client_label"] and value not in str(state)
+    session = Session(client.cookies[COOKIE])
+    content = session._keys_file().read_bytes()
+    assert content.startswith(ENCRYPTED) and b"secret-de-test" not in content
+    assert session.key(name) == value
+    assert client.delete(path).status_code == 200 and session.key(name) is None

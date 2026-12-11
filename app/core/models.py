@@ -16,6 +16,7 @@ class InputType(str, Enum):
     DOMAIN = "domain"
     NAME = "name"  # prénom + nom
     COMPANY = "company"  # entreprise : SIREN (9 chiffres), SIRET (14) ou nom libre si type forcé
+    AIRCRAFT = "aircraft"
 
 
 class Query(BaseModel):

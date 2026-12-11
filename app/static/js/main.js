@@ -83,6 +83,7 @@ function selectType(type, focusQuery = true) {
   $(".search-opts").hidden = isImage;
   $("#q").placeholder = isImage ? "Adresse d’une image (https://…)"
     : type === "company" ? "SIREN, SIRET ou nom d’entreprise"
+    : type === "aircraft" ? "Immatriculation ou adresse ICAO 24 bits"
     : "Email, pseudo, téléphone, domaine, SIREN…";
   if (!isImage) {
     state.imgFile = null;

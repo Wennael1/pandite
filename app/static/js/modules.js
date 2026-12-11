@@ -2,9 +2,9 @@
 // Écran Modules (/modules) : modules par type d'entrée, description, actif ou non par défaut,
 // santé sur 7 jours (/api/health/sites) et compte ou clé dont le module se sert (lien vers Mes comptes).
 
-const MODULE_TYPES = ["email", "username", "phone", "domain", "ip", "name", "company", "image"];
+const MODULE_TYPES = ["email", "username", "phone", "domain", "ip", "name", "company", "aircraft", "image"];
 const TYPE_ANCHOR = { email: "email", username: "pseudo", phone: "telephone", domain: "domaine", ip: "ip",
-  name: "nom", company: "entreprise", image: "image" };
+  name: "nom", company: "entreprise", aircraft: "aeronef", image: "image" };
 const mods = { list: [], health: {} };
 
 // santé des sources sur 7 jours, agrégée par module

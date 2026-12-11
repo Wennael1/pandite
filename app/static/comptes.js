@@ -38,14 +38,20 @@ function renderKeys(acc) {
     card.querySelector(".k-why").textContent = k.why;
     const f = card.querySelector("form");
     const input = f.querySelector("input");
-    input.setAttribute("aria-label", k.label);
+    input.setAttribute("aria-label", k.client_label || k.label);
+    const secret = k.client_label ? input.cloneNode() : null;
+    if (secret) {
+      secret.setAttribute("aria-label", "Secret client");
+      input.after(secret);
+    }
     const save = f.querySelector('button[type="submit"]');
     const del = f.querySelector(".k-del");
     const test = f.querySelector(".k-test");
     const err = card.querySelector(".k-error");
     const status = card.querySelector(".k-status");
     const showState = (isSet) => {
-      input.placeholder = isSet ? "•••••••• (enregistrée)" : "Collez la clé";
+      input.placeholder = k.client_label || (isSet ? "•••••••• (enregistrée)" : "Collez la clé");
+      if (secret) secret.placeholder = "Secret client";
       del.hidden = !isSet;
       test.hidden = !isSet || !k.testable;
       status.textContent = isSet ? "Clé enregistrée · vérification non confirmée." : "Aucune clé enregistrée.";
@@ -57,6 +63,7 @@ function renderKeys(acc) {
       const previousStatus = status.textContent;
       if (verify) status.textContent = "Vérification auprès de GitHub…";
       input.readOnly = save.disabled = del.disabled = test.disabled = true;
+      if (secret) secret.readOnly = true;
       try {
         await api(method, verify ? `${path}/test` : path, body);
         if (verify) {
@@ -66,6 +73,7 @@ function renderKeys(acc) {
         const saved = method === "PUT";
         showState(saved);
         input.value = "";
+        if (secret) secret.value = "";
         if (!saved) status.textContent = "Clé supprimée.";
         if (!saved) input.focus();
       } catch (ex) {
@@ -74,11 +82,17 @@ function renderKeys(acc) {
         err.hidden = false;
       } finally {
         input.readOnly = save.disabled = del.disabled = test.disabled = false;
+        if (secret) secret.readOnly = false;
       }
     };
     f.addEventListener("submit", (e) => {
       e.preventDefault();
-      if (!save.disabled && input.value.trim()) attempt("PUT", { value: input.value });
+      if (save.disabled || !input.value.trim()) return;
+      if (!secret) {
+        attempt("PUT", { value: input.value });
+      } else if (secret.value.trim()) {
+        attempt("PUT", { value: `${input.value.trim()}:${secret.value.trim()}` });
+      }
     });
     del.addEventListener("click", () => attempt("DELETE"));
     test.addEventListener("click", () => attempt("POST", undefined, true));

@@ -18,7 +18,7 @@ function counts(results = state.shown) {
 function defaultTab(c) {
   const t = state.query?.type;
   if (t === "name") return "links";
-  if (["phone", "domain", "ip", "company"].includes(t) && c.info) return "info";
+  if (["phone", "domain", "ip", "company", "aircraft"].includes(t) && c.info) return "info";
   if (c.confirmed) return "confirmed";
   if (c.probable || c.possible) return "possible";
   return state.done ? "all" : "confirmed";
@@ -429,9 +429,10 @@ function buildCard(r) {
   renderData(node.querySelector(".data"), r.data);
   node.querySelector(".err").textContent = r.error || "";
   const action = node.querySelector(".login-btn");
-  action.hidden = b !== "action";
-  if (!action.hidden && r.url?.startsWith("/comptes#")) {
-    action.href = r.url;
+  const actionUrl = r.url?.startsWith("/comptes") ? r.url : url;
+  action.hidden = b !== "action" || !actionUrl;
+  if (!action.hidden) {
+    action.href = actionUrl;
     if (r.data?._action_label) action.textContent = r.data._action_label;
   }
   const via = node.querySelector(".via");

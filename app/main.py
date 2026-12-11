@@ -39,7 +39,7 @@ from app.core.registry import discover, modules_for
 from app.core.request_limits import install_request_limits
 from app.core.investigation import investigate
 from app.core.status import INFO_MODULES, LINK_MODULES
-from app.core.sessions import COOKIE, KEYS, Session, SessionActivity, migrate_secrets, new_sid, set_current, valid_sid
+from app.core.sessions import COOKIE, KEYS, OAUTH_KEY_LABELS, Session, SessionActivity, migrate_secrets, new_sid, set_current, valid_sid
 
 logging.basicConfig(level=logging.INFO)
 install_shared_ssl_context()
@@ -533,7 +533,8 @@ async def account(request: Request):
     return {
         "google": s.google(),
         "ghunt_available": ghunt.available(),
-        "keys": [{"name": n, "label": label, "help_url": url, "why": why, "set": n in keys, "testable": n == "github"}
+        "keys": [{"name": n, "label": label, "help_url": url, "why": why, "set": n in keys, "testable": n == "github",
+                  "client_label": OAUTH_KEY_LABELS.get(n)}
                  for n, (label, url, why) in KEYS.items()],
     }
 
@@ -596,6 +597,8 @@ async def set_key(name: str, body: KeyValue, request: Request):
     value = body.value.strip()
     if any(not char.isascii() or not char.isprintable() or char.isspace() for char in value):
         raise HTTPException(422, "La clé doit contenir uniquement des caractères ASCII imprimables, sans espace.")
+    if value and name in OAUTH_KEY_LABELS and (value.count(":") != 1 or not all(value.split(":"))):
+        raise HTTPException(422, "Renseignez l’identifiant et le secret du client.")
     request.state.session.set_key(name, value or None)
     return {"ok": True}
 

@@ -102,7 +102,15 @@ KEYS = {
                   "Consulter le score d’abus d’une adresse IP et les signalements sur 90 jours."),
     "otx": ("Clé AlienVault OTX", "https://otx.alienvault.com/settings/",
             "Consulter les pulses associés à un domaine ou à une adresse IPv4."),
+    "company_sirene": ("Clé INSEE Sirene", "https://portail-api.insee.fr/catalog/all",
+                       "Consulter les périodes d’une entreprise et les successions de ses établissements."),
+    "epo_ops": ("Accès OEB OPS", "https://developers.epo.org/",
+                "Rechercher des publications de brevets par nom de demandeur ou d’inventeur."),
+    "opensky_flights": ("Accès OpenSky", "https://opensky-network.org/data/api",
+                        "Consulter les vols récents si l’exploitant a activé l’accès après accord d’OpenSky."),
 }
+
+OAUTH_KEY_LABELS = {"epo_ops": "Clé consommateur", "opensky_flights": "Identifiant client"}
 
 
 def new_sid() -> str:

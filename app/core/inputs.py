@@ -35,6 +35,9 @@ WORD_RE = re.compile(r"^[^\W\d_]+(?:['’-][^\W\d_]+)*$")
 COMPANY_ID_RE = re.compile(r"^(?:\d{9}|\d{14}|\d{3}[ \u00a0\u202f]\d{3}[ \u00a0\u202f]\d{3}(?:[ \u00a0\u202f]\d{5})?)$")
 DIGITS_SPACES_RE = re.compile(r"^[\d \u00a0\u202f]+$")
 HOSTLIKE_RE = re.compile(r"^[a-z0-9.-]+\.[a-z]{2,}/", re.I)  # « x.com/johndoe » sans http://
+ICAO24_RE = re.compile(r"[0-9a-f]{6}", re.ASCII | re.I)
+AIRCRAFT_REG_RE = re.compile(r"(?:[A-Z0-9]{1,3}-[A-Z0-9]{1,5}|[A-Z][A-Z0-9]{1,7})", re.ASCII)
+AIRCRAFT_AUTO_RE = re.compile(r"(?:F-[A-Z]{4}|N[1-9][0-9]{0,4}[A-HJ-NP-Z]{0,2})")
 
 # segments d'URL qui précèdent le pseudo (linkedin.com/in/x, reddit.com/user/x…)
 PROFILE_PREFIXES = {"user", "users", "u", "in", "profile", "profiles", "people", "channel", "c",
@@ -205,6 +208,13 @@ def _parse_as(kind: InputType, raw: str, region: str, allow_single: bool = False
         return _parse_name(raw, allow_single=allow_single)
     if kind is InputType.COMPANY:
         return _parse_company(raw)
+    if kind is InputType.AIRCRAFT:
+        address = raw.removeprefix("0x").removeprefix("0X")
+        if ICAO24_RE.fullmatch(address):
+            return Query(raw=raw, type=kind, value=address.lower())
+        if raw.isascii() and AIRCRAFT_REG_RE.fullmatch(raw.upper()):
+            return Query(raw=raw, type=kind, value=raw.upper())
+        raise ValueError("immatriculation ou adresse ICAO 24 bits invalide (6 chiffres hexadécimaux)")
     username = _username_from_url(raw) if "/" in raw else raw.removeprefix("@")
     if not username or not USERNAME_RE.match(username):
         raise ValueError("pseudo invalide (lettres, chiffres, . _ - ; 64 caractères max)")
@@ -226,6 +236,9 @@ def _candidates(raw: str) -> list[InputType]:
     kinds = []
     if company_id(raw):  # nom libre d'entreprise : seulement par le type forcé
         kinds.append(InputType.COMPANY)
+    if ((len(raw) <= 6 and AIRCRAFT_AUTO_RE.fullmatch(raw)) or
+            (raw[:2].lower() == "0x" and ICAO24_RE.fullmatch(raw[2:]))):
+        kinds.append(InputType.AIRCRAFT)
     if PHONE_CHARS_RE.match(raw):
         kinds.append(InputType.PHONE)
     if " " in raw or "," in raw:
