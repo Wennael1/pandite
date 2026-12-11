@@ -118,6 +118,14 @@ def test_search_summary_history_and_utf8_limit():
                     "query": "pseudo_fictif", "type": "username", "modules": ["wmn_all", "module-test"],
                 }
                 return httpx.Response(200, text="\n".join(map(json.dumps, events)))
+            case "/api/history/41/results":
+                confirmations = events[2]["confirmations"]
+                return httpx.Response(200, json={
+                    "results": [{**row, "confirmation": confirmations[str(i)]["level"],
+                                 "confirmation_reason": confirmations[str(i)]["reason"]}
+                                for i, row in enumerate(rows)] + [events[0]["results"][-1]],
+                    "pivots": [pivot], "proposed_pivots": [pivot],
+                })
             case "/api/history":
                 assert request.url.params["limit"] == "20"
                 return httpx.Response(200, json=[{
@@ -171,6 +179,12 @@ def test_summary_includes_bounded_information_and_history_fallback():
     def handler(request):
         if request.url.path == "/api/terms":
             return httpx.Response(200, json={"accepted": True})
+        if request.url.path == "/api/history/41/results":
+            if request.headers.get("cookie") != f"{COOKIE}=session-fictive":
+                return httpx.Response(404)
+            return httpx.Response(200, json={"results": rows})
+        if request.url.path == "/api/history/40/results":
+            return httpx.Response(404)
         assert request.url.path == "/api/search/stream"
         events = [{"type": "module", "results": rows}, {"type": "done", "history_id": 41}]
         return httpx.Response(200, text="\n".join(map(json.dumps, events)))
@@ -189,11 +203,13 @@ def test_summary_includes_bounded_information_and_history_fallback():
             assert "empreinte-fictive" not in json.dumps(summary)
             assert info["ghunt"]["statut"] == info["name_wikidata"]["statut"] == "action_required"
             assert info["searxng_dorks"]["requête"] == '"Camille Exemple"'
-            assert (await call(server, "get_results", id=41))["informations"] == summary["informations"]
-            with pytest.raises(ToolError, match="Relancez search"):
+            client.cookies.set(COOKIE, "session-fictive")
+            fresh_server = create_server(Pandite(client, None, True))
+            assert (await call(fresh_server, "get_results", id=41))["informations"] == summary["informations"]
+            with pytest.raises(ToolError, match="introuvables"):
                 await server.call_tool("get_results", {"id": 40})
             client.cookies.set(COOKIE, "autre-session-fictive")
-            with pytest.raises(ToolError, match="Relancez search"):
+            with pytest.raises(ToolError, match="introuvables"):
                 await server.call_tool("get_results", {"id": 41})
 
     asyncio.run(run())

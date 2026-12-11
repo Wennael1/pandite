@@ -10,7 +10,7 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from app.core import store
-from app.core.models import InputType
+from app.core.models import InputType, Result
 from app.core.registry import ModuleSpec
 
 
@@ -203,12 +203,14 @@ def test_browser_new_analysis_confirmation_and_server_failure(browser, client):
     page.once("dialog", lambda dialog: dialog.dismiss())
     page.locator("#new-analysis").click()
     assert client.get("/api/dossier").json()["notes"] == "Note fictive"
-    page.route("**/api/dossier", lambda route: route.fulfill(status=503))
+    page.route("**/api/dossiers/*/content", lambda route: route.fulfill(status=503))
     page.once("dialog", lambda dialog: dialog.accept())
     page.locator("#new-analysis").click()
     expect(page.locator("#error")).to_contain_text("Effacement impossible")
-    assert page.evaluate('localStorage.getItem("pandite-report-meta")')
-    page.unroute("**/api/dossier")
+    path = "/api/dossiers/" + client.get("/api/dossiers").json()["active_id"]
+    assert client.get(path).json()["meta"]["case"] == "Cas fictif"
+    assert page.evaluate('localStorage.getItem("pandite-report-meta")') is None
+    page.unroute("**/api/dossiers/*/content")
     page.once("dialog", lambda dialog: dialog.accept())
     page.locator("#new-analysis").click()
     expect(page.locator("#new-analysis")).to_be_enabled()
@@ -221,7 +223,7 @@ def test_browser_relaunch_uses_opaque_link_and_waits(browser, client, monkeypatc
     monkeypatch.setattr("app.main.modules_for", lambda *_: [])
     client.post("/api/search", json={"query": "Camille Exemple, atelier", "type": "name", "mode": "advanced"})
     page.goto("http://testserver/historique")
-    expect(page.get_by_text("Copie locale indisponible.", exact=False)).to_be_visible()
+    expect(page.get_by_role("link", name="Rouvrir la recherche Camille Exemple", exact=False)).to_be_visible()
     assert page.get_by_role("link", name="Relancer la recherche Camille Exemple").get_attribute("href").startswith("/#relance=")
     page.route("**/api/search/stream", lambda route: pytest.fail("Relance sans clic d’analyse"))
     page.get_by_role("link", name="Relancer la recherche Camille Exemple").click()
@@ -308,3 +310,39 @@ def test_browser_accounts_labels_and_ia_link(browser, client):
         document.querySelector("#ai-investigation-status"), "enquete", [])""")
     link = page.locator("#ai-investigation-status a")
     expect(link).to_have_attribute("href", "/comptes#assistant-ia")
+
+
+def test_browser_reopens_server_results_and_switches_dossiers(browser, client, monkeypatch):
+    page, expect = browser
+
+    async def fictional(*args):
+        return [Result(module="locale", platform="Fiche fictive", category="info", exists=True)]
+
+    monkeypatch.setattr("app.main.modules_for", lambda *_: [ModuleSpec("locale", {InputType.USERNAME}, fictional)])
+    client.post("/api/search", json={"query": "alias_fictif", "type": "username"})
+    page.goto("http://testserver/historique")
+    page.get_by_role("link", name="Rouvrir la recherche alias_fictif", exact=False).click()
+    expect(page.get_by_text("Fiche fictive", exact=True)).to_be_visible()
+    page.goto("http://testserver/rapport")
+    expect(page.locator("#dossier-status")).to_have_text("Dossier actif.")
+    page.locator("#dossier-name").fill("Dossier temporaire")
+    page.locator("#dossier-create").click()
+    expect(page.locator("#dossier-status")).to_have_text("Dossier créé.")
+    created = page.locator("#dossier-select").input_value()
+    page.locator("#rm-notes").fill("Note fictive isolée")
+    page.locator("#dossier-select").select_option(label="Dossier 1")
+    expect(page.locator("#rm-notes")).to_have_value("")
+    page.locator("#dossier-select").select_option(created)
+    expect(page.locator("#rm-notes")).to_have_value("Note fictive isolée")
+    page.locator("#dossier-file").set_input_files({
+        "name": "fictif.json", "mimeType": "application/json",
+        "buffer": json.dumps({"generated_at": "2026-01-02T03:04:05Z", "meta": {}, "rows": [{
+            "result": {"module": "locale", "platform": "<img src=x onerror=alert(1)>", "exists": True},
+        }]}).encode(),
+    })
+    page.locator("#dossier-import-target").select_option("current")
+    page.locator("#dossier-import").click()
+    expect(page.locator("#dossier-status")).to_have_text("Import terminé.")
+    expect(page.locator("#report-rows strong")).to_have_text("<img src=x onerror=alert(1)>")
+    expect(page.locator("#report-rows img")).to_have_count(0)
+    expect(page.locator("#shell-report-count")).to_have_text("(1)")

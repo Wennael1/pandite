@@ -9,7 +9,7 @@
 | 3 | Fait | « Nouvelle analyse » demande toujours une confirmation, y compris si le dossier ne contient qu’une note. Elle efface les cartes, le cas, le commanditaire et les autres champs après la réponse positive du serveur. L’historique reste consultable. En cas d’échec, le dossier local est conservé. `search.js`, `evidence.js`. |
 | 4 | Fait | Le serveur garde la saisie avec le mot-clé, le type forcé ou automatique, le mode et la sélection de sources. Les anciennes lignes restent relançables avec les seuls paramètres enregistrés à l’époque. `main.py`, `store.py`, `historique.js`, `main.js`. |
 | 5 | Fait | L’API refuse les cibles ou types différents et les doublons. L’interface propose par défaut deux recherches de la même cible quand elles existent et signale les différences de périmètre. `evidence_routes.py`, `historique.js`. |
-| 6 | Fait | L’Historique annonce la limite de 20 copies locales et indique « Relancer » dans chaque ligne où la copie manque. `historique.html`, `historique.js`. |
+| 6 | Fait | L’Historique paginé rouvre les résultats conservés sur le serveur et indique quand les résultats complets sont indisponibles. `historique.html`, `historique.js`. |
 | 7 | Fait | Le lien utilise l’identifiant de la ligne. Le formulaire prérempli attend un clic sur « Analyser ». L’aperçu de détection transmet la cible par POST. Les anciens liens directs gardent leur fonctionnement. `historique.js`, `main.js`, `core.js`, `main.py`. |
 | 8 | Fait | Le filtre couvre les données détaillées et imbriquées, les motifs et les notes de relecture. `render.js`. |
 | 9 | Fait | « Annuler » et le statut apparaissent dès le lancement. Le flux distingue annulation, interruption et fin normale. `index.html`, `search.js`. |
@@ -43,7 +43,8 @@
 ## Idées de fonction
 
 - Fait pour la découverte des raccourcis clavier existants sur l’Enquête. `index.html`.
-- Différés pour rester dans le périmètre des corrections ciblées. Navigation clavier avancée entre fiches, graphe et chronologie multi-cibles, import d’archives, gestion de plusieurs dossiers et conservation serveur des résultats complets.
+- Différés pour rester dans le périmètre des corrections ciblées. Navigation clavier avancée entre fiches, graphe et chronologie multi-cibles.
+- Fait depuis cet audit pour l’import d’archives, les dossiers nommés et la conservation serveur des résultats complets.
 
 ## Maintenance des moteurs
 

@@ -66,7 +66,7 @@
   };
   // logo : accueil vierge, sans rouvrir la dernière recherche (rapport et historique gardés)
   nav.querySelector(".shell-brand").addEventListener("click", (event) => {
-    try { localStorage.removeItem("pandite-active"); } catch {}
+    try { sessionStorage.removeItem("pandite-active"); } catch {}
     if (location.pathname === "/" && typeof window.clearSearch === "function") {
       event.preventDefault();
       history.replaceState(null, "", "/");
@@ -100,16 +100,23 @@
   }
   markCurrent();
 
-  // nombre d'éléments du dossier d'enquête (gardé dans ce navigateur), à côté de « Rapport »
-  function showReportCount() {
+  let reportRequest = 0;
+  async function showReportCount() {
+    const request = ++reportRequest;
     const out = nav.querySelector("#shell-report-count");
-    let n = 0;
-    try { n = JSON.parse(localStorage.getItem("pandite-report-items") || "[]").length; } catch {}
-    out.textContent = n;
-    out.hidden = !n;
-    out.setAttribute("aria-label", `${n} élément${n > 1 ? "s" : ""} dans le dossier`);
+    try {
+      const response = await fetch("/api/dossiers");
+      if (!response.ok || request !== reportRequest) return;
+      const data = await response.json();
+      if (request !== reportRequest) return;
+      const active = data.items.find((item) => item.id === data.active_id);
+      const n = active?.count || 0;
+      out.textContent = `(${n})`;
+      out.hidden = !active;
+      out.setAttribute("aria-label", `${n} élément${n > 1 ? "s" : ""} dans le dossier actif`);
+    } catch {}
   }
   showReportCount();
-  window.addEventListener("storage", (e) => { if (e.key === "pandite-report-items") showReportCount(); });
+  window.addEventListener("focus", showReportCount);
   window.addEventListener("pandite:dossier", showReportCount);
 })();

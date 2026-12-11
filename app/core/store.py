@@ -23,14 +23,18 @@ import sqlite3
 import threading
 import time
 from datetime import datetime, timezone
+from hashlib import sha256
 from pathlib import Path
 from typing import Any
+
+from cryptography.fernet import InvalidToken
 
 from app.core.audit import record_cache_hit
 from app.core.config import DATA_DIR, HISTORY_DAYS
 from app.core.exclusions import excluded_site
 from app.core.models import Result
-from app.core.sessions import current_session
+from app.core import investigation_storage as inv
+from app.core.sessions import _cipher, current_session
 from app.core.status import INFO_MODULES, LINK_MODULES
 
 DB_PATH = Path(os.environ.get("PANDITE_DB", str(DATA_DIR / "pandite.db")))
@@ -90,7 +94,8 @@ def _connect() -> sqlite3.Connection:
             if DB_PATH not in _initialised:
                 with sqlite3.connect(DB_PATH, timeout=10) as con:
                     con.execute("PRAGMA journal_mode=WAL")
-                    con.executescript(SCHEMA)
+                    con.execute("PRAGMA secure_delete=ON")
+                    con.executescript(SCHEMA + inv.SCHEMA)
                     if not any(c[1] == "data_json" for c in con.execute("PRAGMA table_info(personas)")):
                         con.execute("ALTER TABLE personas ADD COLUMN data_json TEXT NOT NULL DEFAULT '{}'")
                     con.execute("BEGIN IMMEDIATE")
@@ -99,13 +104,48 @@ def _connect() -> sqlite3.Connection:
                         # Les anciennes réponses n'ont pas de propriétaire fiable.
                         con.execute("DROP TABLE cache")
                     con.execute(CACHE_SCHEMA)
+                    if not any(c[1] == "dossier_id" for c in con.execute("PRAGMA table_info(captures)")):
+                        con.execute("ALTER TABLE captures ADD COLUMN dossier_id TEXT REFERENCES investigations(id) ON DELETE CASCADE")
+                    if not any(c[1] == "history_id" for c in con.execute("PRAGMA table_info(captures)")):
+                        con.execute("ALTER TABLE captures ADD COLUMN history_id INTEGER REFERENCES history(id) ON DELETE CASCADE")
+                    con.execute("CREATE INDEX IF NOT EXISTS captures_dossier ON captures(dossier_id)")
+                    con.execute("CREATE INDEX IF NOT EXISTS captures_history ON captures(history_id)")
                     history = {c[1] for c in con.execute("PRAGMA table_info(history)").fetchall()}
                     for column, kind in (("audit_json", "TEXT"), ("observations_json", "TEXT"),
                                          ("cancelled", "INTEGER NOT NULL DEFAULT 0"), ("relaunch_json", "TEXT")):
                         if column not in history:
                             con.execute(f"ALTER TABLE history ADD COLUMN {column} {kind}")
+                    for column in ("audit_json", "observations_json", "relaunch_json"):
+                        for row_id, value in con.execute(
+                            f"SELECT id, {column} FROM history WHERE typeof({column})='text'"
+                        ).fetchall():
+                            con.execute(f"UPDATE history SET {column}=? WHERE id=?", (inv.seal(json.loads(value)), row_id))
+                    for sid, value in con.execute("SELECT sid, data_json FROM dossier WHERE typeof(data_json)='text'"):
+                        con.execute("UPDATE dossier SET data_json=? WHERE sid=?", (inv.seal(json.loads(value)), sid))
+                    for sid, key, verdict, reason, note in con.execute(
+                        "SELECT sid, key, verdict, reason, note FROM reviews WHERE typeof(note)='text'"
+                    ).fetchall():
+                        con.execute("UPDATE reviews SET key=?, verdict=NULL, reason='', note=? WHERE sid=? AND key=?",
+                                    (_private_key(sid, key), inv.seal((key, verdict, reason, note)), sid, key))
+                    for sid, module, key, value in con.execute(
+                        "SELECT sid, module, key, value_json FROM cache WHERE typeof(value_json)='text'"
+                    ).fetchall():
+                        con.execute("UPDATE cache SET key=?, value_json=? WHERE sid=? AND module=? AND key=?",
+                                    (_private_key(sid, key), inv.seal(json.loads(value)), sid, module, key))
+                    for cid, key, meta, png, html in con.execute(
+                        "SELECT id, result_key, meta_json, png, html FROM captures WHERE typeof(meta_json)='text'"
+                    ):
+                        cipher = _cipher()
+                        con.execute("UPDATE captures SET result_key='', meta_json=?, png=?, html=? WHERE id=?",
+                                    (inv.seal({**json.loads(meta), "result_key": key}), cipher.encrypt(png),
+                                     cipher.encrypt(html), cid))
+                    con.commit()
+                    con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
                 _initialised.add(DB_PATH)
-    return sqlite3.connect(DB_PATH, timeout=10)
+    con = sqlite3.connect(DB_PATH, timeout=10)
+    con.execute("PRAGMA foreign_keys=ON")
+    con.execute("PRAGMA secure_delete=ON")
+    return con
 
 
 def init() -> None:
@@ -119,7 +159,12 @@ def purge(now: float | None = None) -> None:
     now = time.time() if now is None else now
     with _connect() as con:
         con.execute("DELETE FROM site_health_samples WHERE collected < ?", (now - SITE_HEALTH_DAYS * 86400,))
-        con.execute("DELETE FROM history WHERE started_at < ?", (now - HISTORY_DAYS * 86400,))
+        cutoff = now - HISTORY_DAYS * 86400
+        con.execute("DELETE FROM investigations WHERE COALESCE(archived_at, updated_at) < ?", (cutoff,))
+        expired = {}
+        for sid, history_id in con.execute("SELECT sid, id FROM history WHERE started_at < ?", (cutoff,)):
+            expired.setdefault(sid, set()).add(history_id)
+        inv.remove_searches(con, expired)
         con.execute("DELETE FROM ai_audit WHERE created < ?", (now - HISTORY_DAYS * 86400,))
         # La date de fin est incluse, jusqu'à la fin de la journée UTC.
         con.execute("DELETE FROM personas WHERE unixepoch(end_date) + 86400 < ?", (now - HISTORY_DAYS * 86400,))
@@ -129,6 +174,8 @@ def purge(now: float | None = None) -> None:
         con.execute("DELETE FROM cache WHERE expires_at < ?", (now,))
         con.execute("DELETE FROM access_sessions WHERE expires_at <= ?", (now,))
         con.execute("DELETE FROM access_failures WHERE expires_at <= ?", (now,))
+        con.commit()
+        con.execute("PRAGMA wal_checkpoint(PASSIVE)")
 
 
 async def run(fn, *args):
@@ -146,19 +193,27 @@ async def _write(fn, *args):
 
 
 # --- cache ---
+def _private_key(sid: str, key: str) -> str:
+    return sha256(f"{sid}\0{key}".encode()).hexdigest()
+
+
 def _cache_get(sid: str, module: str, key: str) -> Any:
     with _connect() as con:
         row = con.execute("SELECT value_json, expires_at FROM cache WHERE sid=? AND module=? AND key=?",
-                          (sid, module, key)).fetchone()
+                          (sid, module, _private_key(sid, key))).fetchone()
     if not row or row[1] < time.time():
         return None
-    return json.loads(row[0])
+    try:
+        return inv.unseal(row[0])
+    except InvalidToken:
+        # Une entrée de cache illisible se recalcule sans interrompre la recherche.
+        return None
 
 
 def _cache_set(sid: str, module: str, key: str, value: Any, ttl: float) -> None:
     with _connect() as con:
         con.execute("INSERT OR REPLACE INTO cache VALUES (?, ?, ?, ?, ?)",
-                    (sid, module, key, json.dumps(value), time.time() + ttl))
+                    (sid, module, _private_key(sid, key), inv.seal(value), time.time() + ttl))
 
 
 async def cache_get(module: str, key: str) -> Any:
@@ -249,21 +304,30 @@ async def site_health() -> list[dict]:
 
 # --- historique ---
 def _history_add(sid: str, query: str, type_: str, started_at: float, duration: float, summary: dict,
-                 audit: list | None, observations: list | None, cancelled: bool = False, relaunch: dict | None = None) -> int:
+                 audit: list | None, observations: list | None, cancelled: bool = False, relaunch: dict | None = None,
+                 results: dict | None = None) -> int:
     with _connect() as con:
         cur = con.execute("INSERT INTO history (sid, query, type, started_at, duration, summary_json, audit_json, "
                           "observations_json, cancelled, relaunch_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                           (sid, query, type_, started_at, duration, json.dumps(summary),
-                           json.dumps(audit or []), json.dumps(observations or []), int(cancelled), json.dumps(relaunch)))
-        con.execute("DELETE FROM history WHERE started_at < ?", (time.time() - HISTORY_DAYS * 86400,))
+                           inv.seal(audit or []), inv.seal(observations or []), int(cancelled), inv.seal(relaunch)))
+        if results is not None:
+            con.execute("INSERT INTO history_results VALUES (?, ?)", (cur.lastrowid, inv.seal(results)))
+        expired = {r[0] for r in con.execute(
+            "SELECT id FROM history WHERE sid=? AND started_at < ? "
+            "UNION SELECT id FROM (SELECT id FROM history WHERE sid=? ORDER BY id DESC LIMIT -1 OFFSET ?)",
+            (sid, time.time() - HISTORY_DAYS * 86400, sid, inv.MAX_HISTORY))}
+        if expired:
+            inv.remove_searches(con, {sid: expired})
         return cur.lastrowid
 
 
 async def history_add(sid: str, query: str, type_: str, started_at: float, duration: float, summary: dict,
-                      audit: list | None = None, observations: list | None = None, cancelled: bool = False, relaunch: dict | None = None) -> int:
+                      audit: list | None = None, observations: list | None = None, cancelled: bool = False, relaunch: dict | None = None,
+                 results: dict | None = None) -> int:
     """Range une recherche ; `cancelled` : arrêtée avant la fin (résultats partiels, comptes non confirmés)."""
     return await _write(_history_add, sid, query, type_, started_at, duration, summary, audit, observations,
-                        cancelled, relaunch)
+                        cancelled, relaunch, results)
 
 
 def _history_get(sid: str, id_: int) -> dict | None:
@@ -272,11 +336,11 @@ def _history_get(sid: str, id_: int) -> dict | None:
                         "FROM history WHERE sid=? AND id=?", (sid, id_)).fetchone()
     if not r:
         return None
-    observations = [item for item in json.loads(r[7] or "[]")
+    observations = [item for item in inv.unseal(r[7] or "[]")
                     if not excluded_site(item.get("module", ""), item.get("platform", ""))]
     return {"id": r[0], "query": r[1], "type": r[2], "started_at": r[3], "duration": r[4],
-            "summary": json.loads(r[5] or "{}"), "audit": json.loads(r[6] or "[]"),
-            "observations": observations, "relaunch": json.loads(r[8] or "null")}
+            "summary": json.loads(r[5] or "{}"), "audit": inv.unseal(r[6] or "[]"),
+            "observations": observations, "relaunch": inv.unseal(r[8] or "null")}
 
 
 async def history_get(sid: str, id_: int) -> dict | None:
@@ -284,25 +348,41 @@ async def history_get(sid: str, id_: int) -> dict | None:
     return await run(_history_get, sid, id_)
 
 
-def _history_list(sid: str, limit: int) -> list[dict]:
+def _history_results(sid: str, id_: int) -> dict | None:
     with _connect() as con:
-        rows = con.execute("SELECT id, query, type, started_at, duration, summary_json, cancelled, relaunch_json FROM history "
-                           "WHERE sid=? ORDER BY id DESC LIMIT ?", (sid, limit)).fetchall()
+        row = con.execute("SELECT r.payload FROM history h JOIN history_results r ON r.history_id=h.id "
+                          "WHERE h.sid=? AND h.id=?", (sid, id_)).fetchone()
+    return inv.unseal(row[0]) if row else None
+
+
+async def history_results(sid: str, id_: int) -> dict | None:
+    return await run(_history_results, sid, id_)
+
+
+def _history_list(sid: str, limit: int, offset: int) -> list[dict]:
+    with _connect() as con:
+        rows = con.execute("SELECT h.id, query, type, started_at, duration, summary_json, cancelled, relaunch_json, "
+                           "r.history_id IS NOT NULL FROM history h LEFT JOIN history_results r ON h.id=r.history_id "
+                           "WHERE sid=? ORDER BY h.id DESC LIMIT ? OFFSET ?", (sid, limit, offset)).fetchall()
     return [
         {"id": row[0], "query": row[1], "type": row[2], "started_at": row[3], "duration": row[4],
          "summary": json.loads(row[5] or "{}"), "cancelled": bool(row[6]),
-         "keyword": (json.loads(row[7] or "null") or {}).get("keyword")}
+         "keyword": (inv.unseal(row[7] or "null") or {}).get("keyword"), "has_results": bool(row[8])}
         for row in rows
     ]
 
 
-async def history_list(sid: str, limit: int = 50) -> list[dict]:
-    return await run(_history_list, sid, limit)
+async def history_list(sid: str, limit: int = 50, offset: int = 0) -> list[dict]:
+    return await run(_history_list, sid, limit, offset)
 
 
 def _history_delete(sid: str, id_: int) -> bool:
     with _connect() as con:
-        return con.execute("DELETE FROM history WHERE sid=? AND id=?", (sid, id_)).rowcount > 0
+        con.execute("BEGIN IMMEDIATE")
+        if not con.execute("SELECT 1 FROM history WHERE sid=? AND id=?", (sid, id_)).fetchone():
+            return False
+        inv.remove_searches(con, {sid: {id_}})
+        return True
 
 
 async def history_delete(sid: str, id_: int) -> bool:
@@ -333,10 +413,24 @@ async def ai_audit_list(sid: str) -> list[dict]:
 
 
 # --- relecture et dossier (preuve) ---
+def _legacy_reviews(con, sid):
+    reviews = {}
+    for key, verdict, reason, note, updated in con.execute(
+        "SELECT key, verdict, reason, note, updated_at FROM reviews WHERE sid=?", (sid,)
+    ):
+        if isinstance(note, bytes):
+            key, verdict, reason, note = inv.unseal(note)
+        reviews[key] = {"verdict": verdict, "reason": reason, "note": note, "updated_at": updated}
+    return reviews
+
+
 def _reviews_list(sid: str) -> dict[str, dict]:
     with _connect() as con:
-        rows = con.execute("SELECT key, verdict, reason, note, updated_at FROM reviews WHERE sid=?", (sid,)).fetchall()
-    return {r[0]: {"verdict": r[1], "reason": r[2], "note": r[3], "updated_at": r[4]} for r in rows}
+        active = inv.active_id(con, sid)
+        if active:
+            row = inv.dossier_row(con, sid, active)
+            return inv.unseal(row[1]).get("reviews", {}) if row else {}
+        return _legacy_reviews(con, sid)
 
 
 async def reviews_list(sid: str) -> dict[str, dict]:
@@ -346,12 +440,25 @@ async def reviews_list(sid: str) -> dict[str, dict]:
 
 def _review_set(sid: str, key: str, verdict: str | None, reason: str, note: str) -> dict | None:
     with _connect() as con:
-        if not verdict and not reason and not note:
-            con.execute("DELETE FROM reviews WHERE sid=? AND key=?", (sid, key))
-            return None
+        con.execute("BEGIN IMMEDIATE")
+        active = inv.active_id(con, sid)
         now = time.time()
-        con.execute("INSERT OR REPLACE INTO reviews VALUES (?, ?, ?, ?, ?, ?)", (sid, key, verdict, reason, note, now))
-    return {"verdict": verdict, "reason": reason, "note": note, "updated_at": now}
+        saved = {"verdict": verdict, "reason": reason, "note": note, "updated_at": now} if verdict or reason or note else None
+        if active:
+            data = inv.unseal(inv.dossier_row(con, sid, active)[1])
+            reviews = data.setdefault("reviews", {})
+            if saved:
+                reviews[key] = saved
+            else:
+                reviews.pop(key, None)
+                data.get("review_history", {}).pop(key, None)
+            inv.write_dossier(con, sid, active, data)
+        elif saved:
+            con.execute("INSERT OR REPLACE INTO reviews VALUES (?, ?, NULL, '', ?, ?)",
+                        (sid, _private_key(sid, key), inv.seal((key, verdict, reason, note)), now))
+        else:
+            con.execute("DELETE FROM reviews WHERE sid=? AND key IN (?, ?)", (sid, key, _private_key(sid, key)))
+    return saved
 
 
 async def review_set(sid: str, key: str, verdict: str | None, reason: str = "", note: str = "") -> dict | None:
@@ -361,8 +468,12 @@ async def review_set(sid: str, key: str, verdict: str | None, reason: str = "", 
 
 def _dossier_get(sid: str) -> dict:
     with _connect() as con:
-        row = con.execute("SELECT data_json, updated_at FROM dossier WHERE sid=?", (sid,)).fetchone()
-    return _dossier_data(row)
+        active = inv.active_id(con, sid)
+        if active:
+            found = inv.dossier_value(inv.dossier_row(con, sid, active))
+            if found:
+                return found
+        return _dossier_data(con.execute("SELECT data_json, updated_at FROM dossier WHERE sid=?", (sid,)).fetchone())
 
 
 def _framing_version(framing: dict, timestamp: float) -> dict:
@@ -373,7 +484,7 @@ def _framing_version(framing: dict, timestamp: float) -> dict:
 def _dossier_data(row) -> dict:
     if not row:
         return {}
-    data = json.loads(row[0])
+    data = inv.unseal(row[0])
     # Le dernier enregistrement du dossier est le seul horodatage disponible pour l'ancienne fiche.
     if "framing_versions" not in data and any(data.get("framing", {}).values()):
         data["framing_versions"] = [_framing_version(data["framing"], row[1])]
@@ -387,7 +498,9 @@ async def dossier_get(sid: str) -> dict:
 def _dossier_save(sid: str, changes: dict, delivery: dict | None = None) -> dict:
     with _connect() as con:
         con.execute("BEGIN IMMEDIATE")
-        previous = _dossier_data(con.execute("SELECT data_json, updated_at FROM dossier WHERE sid=?", (sid,)).fetchone())
+        active = inv.active_id(con, sid)
+        previous = (inv.unseal(inv.dossier_row(con, sid, active)[1]) if active else
+                    _dossier_data(con.execute("SELECT data_json, updated_at FROM dossier WHERE sid=?", (sid,)).fetchone()))
         now = time.time()
         previous.pop("updated_at", None)
         data = {**previous, **changes}
@@ -399,7 +512,10 @@ def _dossier_save(sid: str, changes: dict, delivery: dict | None = None) -> dict
                 data["framing_versions"] = [*previous.get("framing_versions", []), _framing_version(framing, now)]
         if delivery is not None:
             data["deliveries"] = [*previous.get("deliveries", []), delivery][-50:]
-        con.execute("INSERT OR REPLACE INTO dossier VALUES (?, ?, ?)", (sid, json.dumps(data), now))
+        if active:
+            inv.write_dossier(con, sid, active, data, timestamp=now)
+        else:
+            con.execute("INSERT OR REPLACE INTO dossier VALUES (?, ?, ?)", (sid, inv.seal(data), now))
     return data
 
 
@@ -409,9 +525,15 @@ async def dossier_save(sid: str, data: dict, *, delivery: dict | None = None) ->
 
 def _dossier_delete(sid: str) -> None:
     with _connect() as con:
-        con.execute("DELETE FROM dossier WHERE sid=?", (sid,))
-        con.execute("DELETE FROM reviews WHERE sid=?", (sid,))
-        con.execute("DELETE FROM captures WHERE sid=?", (sid,))
+        con.execute("BEGIN IMMEDIATE")
+        active = inv.active_id(con, sid)
+        if active:
+            data = inv.unseal(inv.dossier_row(con, sid, active)[1])
+            inv.write_dossier(con, sid, active, {"name": data["name"]})
+        else:
+            con.execute("DELETE FROM dossier WHERE sid=?", (sid,))
+            con.execute("DELETE FROM reviews WHERE sid=?", (sid,))
+        con.execute("DELETE FROM captures WHERE sid=? AND dossier_id IS ?", (sid, active))
 
 
 async def dossier_delete(sid: str) -> None:
@@ -422,41 +544,61 @@ async def dossier_delete(sid: str) -> None:
 MAX_CAPTURES = 50  # par session : la capture reste un geste choisi, pas une collecte
 
 
-def _capture_add(sid: str, result_key: str, meta: dict, png: bytes, html: bytes) -> dict | None:
+def _capture_add(sid, result_key, meta, png, html, dossier_id, history_id):
     with _connect() as con:
+        con.execute("BEGIN IMMEDIATE")
+        if dossier_id is not None and inv.dossier_row(con, sid, dossier_id) is None:
+            raise inv.MissingDossier
+        if history_id is not None and not con.execute("SELECT 1 FROM history WHERE sid=? AND id=?",
+                                                     (sid, history_id)).fetchone():
+            raise inv.MissingHistory
         if con.execute("SELECT COUNT(*) FROM captures WHERE sid=?", (sid,)).fetchone()[0] >= MAX_CAPTURES:
             return None
-        cur = con.execute("INSERT INTO captures (sid, result_key, meta_json, png, html, created) VALUES (?, ?, ?, ?, ?, ?)",
-                          (sid, result_key, json.dumps(meta), png, html, time.time()))
-    return {"id": cur.lastrowid, "result_key": result_key, **meta}
+        return _insert_capture(con, sid, result_key, meta, png, html, dossier_id, history_id)
 
 
-async def capture_add(sid: str, result_key: str, meta: dict, png: bytes, html: bytes) -> dict | None:
+def _insert_capture(con, sid, result_key, meta, png, html, dossier_id, history_id=None):
+    cipher = _cipher()
+    meta = {**meta, "result_key": result_key}
+    cur = con.execute("INSERT INTO captures (sid, meta_json, png, html, created, dossier_id, history_id) "
+                      "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                      (sid, inv.seal(meta), cipher.encrypt(png), cipher.encrypt(html), time.time(),
+                       dossier_id, history_id))
+    return {"id": cur.lastrowid, **meta}
+
+
+async def capture_add(sid, result_key, meta, png, html, dossier_id=None, history_id=None):
     """Range une capture ; None si le visiteur a atteint MAX_CAPTURES."""
-    return await _write(_capture_add, sid, result_key, meta, png, html)
+    return await _write(_capture_add, sid, result_key, meta, png, html, dossier_id, history_id)
 
 
-def _captures_list(sid: str) -> list[dict]:
+def _captures_list(sid, dossier_id):
     with _connect() as con:
-        rows = con.execute("SELECT id, result_key, meta_json FROM captures WHERE sid=? ORDER BY id", (sid,)).fetchall()
-    return [{"id": r[0], "result_key": r[1], **json.loads(r[2])} for r in rows]
+        if dossier_id is not None and inv.dossier_row(con, sid, dossier_id) is None:
+            raise inv.MissingDossier
+        rows = con.execute("SELECT id, result_key, meta_json FROM captures WHERE sid=? AND dossier_id IS ? ORDER BY id",
+                           (sid, dossier_id)).fetchall()
+    return [{"id": r[0], "result_key": r[1], **inv.unseal(r[2])} for r in rows]
 
 
-async def captures_list(sid: str) -> list[dict]:
-    return await run(_captures_list, sid)
+async def captures_list(sid, dossier_id=None):
+    return await run(_captures_list, sid, dossier_id)
 
 
-def _capture_file(sid: str, id_: int, kind: str) -> tuple[dict, bytes] | None:
+def _capture_file(sid, id_, kind, dossier_id, scoped):
     column = {"png": "png", "html": "html"}[kind]
     with _connect() as con:
-        row = con.execute(f"SELECT id, result_key, meta_json, {column} FROM captures WHERE sid=? AND id=?",
-                          (sid, id_)).fetchone()
-    return ({"id": row[0], "result_key": row[1], **json.loads(row[2])}, bytes(row[3])) if row else None
+        row = con.execute(f"SELECT id, result_key, meta_json, {column} FROM captures WHERE sid=? AND id=? "
+                          "AND (?=0 OR dossier_id IS ?)", (sid, id_, scoped, dossier_id)).fetchone()
+    if row is None:
+        return None
+    content = _cipher().decrypt(row[3]) if isinstance(row[2], bytes) else bytes(row[3])
+    return {"id": row[0], "result_key": row[1], **inv.unseal(row[2])}, content
 
 
-async def capture_file(sid: str, id_: int, kind: str) -> tuple[dict, bytes] | None:
+async def capture_file(sid, id_, kind, dossier_id=None, *, scoped=False):
     """(métadonnées, contenu) du PNG ou du HTML d'une capture de CE visiteur."""
-    return await run(_capture_file, sid, id_, kind)
+    return await run(_capture_file, sid, id_, kind, dossier_id, scoped)
 
 
 def _capture_delete(sid: str, id_: int) -> bool:
@@ -552,6 +694,8 @@ async def persona_delete(sid: str, id_: int) -> bool:
 
 def _session_delete(sid: str) -> None:
     with _connect() as con:
+        con.execute("DELETE FROM investigation_preferences WHERE sid=?", (sid,))
+        con.execute("DELETE FROM investigations WHERE sid=?", (sid,))
         con.execute("DELETE FROM history WHERE sid=?", (sid,))
         con.execute("DELETE FROM ai_audit WHERE sid=?", (sid,))
         con.execute("DELETE FROM personas WHERE sid=?", (sid,))

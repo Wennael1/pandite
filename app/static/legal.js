@@ -21,7 +21,7 @@
 
   if (!btn) return;
   btn.addEventListener("click", async () => {
-    if (!confirm("Effacer les recherches, les copies locales, le dossier et ses preuves, les personas, les empreintes d’images, le journal IA, les clés, le contact Wikimedia, la session Google et l’accord de ce navigateur ?")) return;
+    if (!confirm("Effacer les recherches, les copies locales, les dossiers et leurs preuves, les personas, les empreintes d’images, le journal IA, les clés, le contact Wikimedia, la session Google et l’accord de ce navigateur ?")) return;
     btn.disabled = true;
     try {
       const r = await fetch("/api/me", { method: "DELETE" });
@@ -30,6 +30,7 @@
       for (const k of Object.keys(localStorage)) {
         if (k.startsWith("pandite-") || k === "google-banner") localStorage.removeItem(k);
       }
+      sessionStorage.removeItem("pandite-active");
       $("#erase-done").hidden = false;
       setTimeout(() => location.reload(), 1200);
     } catch {

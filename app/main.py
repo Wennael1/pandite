@@ -26,6 +26,7 @@ from app.auth_routes import router as auth_router
 from app.auth_routes import secure_cookie
 from app.dork_routes import router as dork_router
 from app.evidence_routes import router as evidence_router
+from app.investigation_routes import router as investigation_router
 from app.persona_routes import router as persona_router
 from app.core import access, audit, auth, config, ghunt, imint, imint_context, report_pdf, store, wikimedia
 from app.core.exclusions import EXCLUDED_SITES
@@ -173,6 +174,7 @@ def require_terms(request: Request) -> None:
 app.include_router(persona_router, dependencies=[Depends(require_terms)])
 app.include_router(dork_router, dependencies=[Depends(require_terms)])
 app.include_router(evidence_router, dependencies=[Depends(require_terms)])
+app.include_router(investigation_router)
 app.include_router(ai_router, dependencies=[Depends(require_terms)])
 
 
@@ -336,10 +338,13 @@ async def search(req: SearchRequest, request: Request):
             elif ev.kind == "pivots":
                 modules += ev.payload["modules"]
     elapsed = round(time.monotonic() - t0, 2)
-    history_id = await store.history_add(session.sid, query.value, query.type.value, started, elapsed, summary,
-                                         journal, observe(results + unshown), relaunch=_relaunch(req, query))
-    return SearchResponse(query=query, modules=modules, results=results, proposed_pivots=proposed,
-                          history_id=history_id)
+    response = SearchResponse(query=query, modules=modules, results=results, proposed_pivots=proposed)
+    payload = response.model_dump(mode="json", exclude={"history_id"})
+    payload.update(elapsed=elapsed, hypothesis=req.hypothesis, ancestor_keys=req.ancestor_keys)
+    response.history_id = await store.history_add(session.sid, query.value, query.type.value, started, elapsed,
+                                                  summary, journal, observe(results + unshown),
+                                                  relaunch=_relaunch(req, query), results=payload)
+    return response
 
 
 class SearchStream(StreamingResponse):
@@ -370,10 +375,12 @@ async def search_stream(req: SearchRequest, request: Request):
         collected: list[Result] = []
         unshown: list[Result] = []
         finished = False
+        snapshot = {"query": query.model_dump(mode="json"), "modules": [s.name for s in specs],
+                    "hypothesis": req.hypothesis, "ancestor_keys": req.ancestor_keys, "module_elapsed": {}}
         try:
             yield json.dumps({"type": "start", "query": query.model_dump(mode="json"),
                               "modules": [s.name for s in specs]}) + "\n"
-            async with aclosing(_stream_events(req, query, specs, only, loop, t0, summary, collected, unshown)) as lines:
+            async with aclosing(_stream_events(req, query, specs, only, loop, t0, summary, collected, unshown, snapshot)) as lines:
                 async for line in lines:
                     yield line
             finished = True
@@ -385,26 +392,35 @@ async def search_stream(req: SearchRequest, request: Request):
                                             round(loop.time() - t0, 2), summary, journal, observe(collected + unshown),
                                             cancelled=True, relaunch=_relaunch(req, query))
         elapsed = round(loop.time() - t0, 2)
-        history_id = await store.history_add(session.sid, query.value, query.type.value, started, elapsed, summary,
-                                             journal, observe(collected + unshown), relaunch=_relaunch(req, query))
+        snapshot.update(elapsed=elapsed, results=[r.model_dump(mode="json") for r in collected])
+        with CancelScope(shield=True):
+            history_id = await store.history_add(session.sid, query.value, query.type.value, started, elapsed, summary,
+                                                 journal, observe(collected + unshown), relaunch=_relaunch(req, query),
+                                                 results=snapshot)
         yield json.dumps({"type": "done", "elapsed": elapsed, "history_id": history_id}) + "\n"
 
     return SearchStream(gen(), media_type="application/x-ndjson")
 
 
-async def _stream_events(req, query, specs, only, loop, t0, summary, collected, unshown):
+async def _stream_events(req, query, specs, only, loop, t0, summary, collected, unshown, snapshot):
     """Lignes NDJSON `module`, `pivots` et `confirm` d'une enquête (voir search_stream)."""
     events = investigate(query, specs, app.state.client, only, hypothesis=req.hypothesis,
                          ancestor_keys=req.ancestor_keys, record_health=True, unshown_observations=unshown)
     async with aclosing(events):
         async for ev in events:
+            if ev.kind == "pivots":
+                snapshot["modules"].extend(ev.payload["modules"])
+                snapshot["pivots"] = ev.payload["pivots"]
             if ev.kind == "confirm":
+                snapshot.update({key: ev.payload[key] for key in ("pivots", "proposed_pivots", "incomplete")
+                                 if key in ev.payload})
                 _count_levels(summary, ev.payload["confirmations"])
                 collected.extend(ev.payload["late_results"])
                 _apply_confirmations(collected, ev.payload["confirmations"])
                 ev.payload["late_results"] = [r.model_dump(mode="json") for r in ev.payload["late_results"]]
             if ev.kind == "module":
                 collected.extend(ev.payload["results"])
+                snapshot["module_elapsed"][ev.payload["module"]] = ev.payload["elapsed"]
                 yield json.dumps({"type": "module", "module": ev.payload["module"],
                                   "elapsed": round(loop.time() - t0, 2),
                                   "results": [r.model_dump(mode="json") for r in ev.payload["results"]]}) + "\n"
@@ -418,9 +434,18 @@ async def health_sites():
 
 
 @app.get("/api/history")
-async def history(request: Request, limit: Annotated[int, QueryParam(ge=1, le=500)] = 50):
+async def history(request: Request, limit: Annotated[int, QueryParam(ge=1, le=500)] = 50,
+                  offset: Annotated[int, QueryParam(ge=0, le=2**63 - 1)] = 0):
     """Recherches passées de CE navigateur seulement (les plus récentes d'abord)."""
-    return await store.history_list(request.state.session.sid, limit)
+    return await store.history_list(request.state.session.sid, limit, offset)
+
+
+@app.get("/api/history/{history_id}/results")
+async def history_results(history_id: Annotated[int, PathParam(ge=1, le=2**63 - 1)], request: Request):
+    payload = await store.history_results(request.state.session.sid, history_id)
+    if payload is None:
+        raise HTTPException(404, "Résultats introuvables dans votre historique.")
+    return {**payload, "history_id": history_id}
 
 
 @app.get("/api/history/{history_id}/relaunch")

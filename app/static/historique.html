@@ -8,26 +8,25 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='14' cy='14' r='9' fill='none' stroke='%23e0890c' stroke-width='3'/%3E%3Cpath d='M21 21l7 7' stroke='%23e0890c' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/static/theme.css">
   <link rel="stylesheet" href="/static/style.css?v=23">
-  <link rel="stylesheet" href="/static/ecrans.css?v=2">
+  <link rel="stylesheet" href="/static/ecrans.css?v=3">
   <script src="/static/theme.js?v=2"></script>
 </head>
 <body class="with-shell">
-  <script src="/static/shell.js?v=2"></script>
+  <script src="/static/shell.js?v=3"></script>
 
   <main id="contenu" tabindex="-1" class="screen">
     <header class="screen-head">
       <h1>Historique</h1>
       <p class="muted">Les recherches lancées depuis ce navigateur, gardées sur le serveur <span id="history-days">30</span> jours.
-        « Rouvrir » réaffiche les résultats sans relancer les modules (s'ils sont encore gardés dans ce navigateur) ;
-        Ce navigateur conserve jusqu’à 20 recherches. « Relancer » préremplit le formulaire pour une nouvelle collecte.</p>
+        « Rouvrir » recharge les résultats conservés sur le serveur. « Relancer » préremplit le formulaire pour une nouvelle collecte.</p>
     </header>
 
     <section class="panel screen-panel" aria-labelledby="history-list-title">
       <div class="screen-toolbar">
         <h2 id="history-list-title">Recherches <span class="n" id="history-count">0</span></h2>
         <div class="screen-filters">
-          <label class="sr-only" for="history-filter">Filtrer par cible</label>
-          <input class="field" id="history-filter" type="search" placeholder="Filtrer par cible" autocomplete="off">
+          <label class="sr-only" for="history-filter">Filtrer cette page par cible</label>
+          <input class="field" id="history-filter" type="search" placeholder="Filtrer cette page par cible" autocomplete="off">
           <label class="sr-only" for="history-type">Type d'entrée</label>
           <select class="field" id="history-type">
             <option value="">Tous les types</option>
@@ -59,6 +58,11 @@
         <p id="history-empty-text">Aucune recherche pour l'instant.</p>
         <a class="btn primary small" id="history-empty-go" href="/">Lancer une recherche</a>
       </div>
+      <nav class="screen-filters history-pagination" aria-label="Pagination de l’historique">
+        <button class="btn small" id="history-prev" type="button" disabled>Page précédente</button>
+        <span id="history-page" role="status">Page 1</span>
+        <button class="btn small" id="history-next" type="button" disabled>Page suivante</button>
+      </nav>
     </section>
 
     <section class="panel screen-panel compare" id="compare" aria-labelledby="compare-title">
@@ -75,10 +79,10 @@
   </main>
 
   <script src="/static/js/terms.js?v=2"></script>
-  <script src="/static/js/core.js?v=26"></script>
-  <script src="/static/js/search.js?v=30"></script>
-  <script src="/static/js/render.js?v=29"></script>
-  <script src="/static/js/historique.js?v=4"></script>
+  <script src="/static/js/core.js?v=27"></script>
+  <script src="/static/js/search.js?v=31"></script>
+  <script src="/static/js/render.js?v=30"></script>
+  <script src="/static/js/historique.js?v=5"></script>
   <script type="module" src="/static/auth.js"></script>
 </body>
 </html>

@@ -144,3 +144,10 @@
   .data-table td.actions::before { display: none; }
   .row-actions { justify-content: flex-start; }
 }
+
+
+.history-pagination { margin-top: 1rem; align-items: center; }
+.dossier-controls { display: flex; flex-wrap: wrap; align-items: end; gap: .6rem; margin-block: .8rem; }
+.dossier-controls label { display: grid; gap: .25rem; min-width: 0; max-width: 100%; }
+.dossier-controls .field { max-width: 100%; }
+#dossier-imported-journals pre { white-space: pre-wrap; overflow-wrap: anywhere; }

@@ -23,7 +23,7 @@ function exportJson() {
   URL.revokeObjectURL(a.href);
 }
 
-// ---------- dossier d'enquête (côté navigateur) ----------
+// ---------- dossier d’enquête ----------
 const LEVELS = [
   "1 — Confirmée", "2 — Probablement vraie", "3 — Possiblement vraie",
   "4 — Douteuse", "Trace / archive", "Info",
@@ -59,7 +59,9 @@ function defaultEvidence(r) {
 function addToReport(r) {
   const q = state.query ? { value: state.query.value, type: state.query.type } : null;
   // date de collecte : celle de la recherche qui a produit le résultat (traçabilité)
-  report.items.set(reportKey(r), { result: r, query: q, at: r.collected_at || null, history_id: state.historyId });
+  const item = { result: r, query: q, at: r.collected_at || null, history_id: state.historyId };
+  report.items.set(reportKey(r), item);
+  if (!state.done) state.pendingReport?.add(item);
 }
 function reportEntries() {
   return [...report.items.values()];
@@ -68,7 +70,7 @@ function reportEntries() {
 function updateReportBtn() {
   const count = $("#report-count"), btn = $("#report-btn");
   if (count) count.textContent = report.items.size;
-  if (btn) btn.disabled = report.items.size === 0;
+  if (btn) btn.disabled = false;
 }
 // niveau et preuve d'une ligne : ceux saisis par l'analyste, sinon les valeurs par défaut
 const entryLevel = (it) => it.level || defaultLevel(it.result);
@@ -149,7 +151,7 @@ const DEFAULT_RECO = [
   "Sensibiliser la personne au risque d'ingénierie sociale lié à l'exposition croisée.",
 ].join("\n");
 function readReportMeta() {
-  try { return JSON.parse(localStorage.getItem("pandite-report-meta") || "{}"); } catch { return {}; }
+  return dossier.meta || {};
 }
 // remplit l'en-tête, les textes et la fiche de cadrage de l'écran Rapport
 function loadReportMeta() {
@@ -167,6 +169,8 @@ function loadReportMeta() {
   const auto = draftSummary(reportEntries(), reportTargets());
   $("#rm-summary").value = meta.summary && meta.summary !== meta.summaryAuto ? meta.summary : auto;
   $("#rm-summary").dataset.auto = meta.summary && meta.summary !== meta.summaryAuto ? (meta.summaryAuto || "") : auto;
+  delete $("#rm-summary").dataset.ai;
+  delete $("#rm-analysis").dataset.ai;
   if (meta.summaryAi) $("#rm-summary").dataset.ai = "true";
   if (meta.analysisAi) $("#rm-analysis").dataset.ai = "true";
   markReportAI();
@@ -187,20 +191,23 @@ function refreshSummaryDraft() {
 // modèle du rapport : en-tête et textes (champs de l'écran Rapport) + lignes du dossier, dans son ordre.
 // persist : enregistre aussi l'en-tête (ce navigateur), les notes et la fiche de cadrage (serveur).
 function reportModel({ persist = true, redacted = $("#report-redacted").checked } = {}) {
+  persist = persist && !report.archived && Boolean(report.id);
   const meta = {};
   for (const [k, id] of Object.entries(REPORT_META_FIELDS)) meta[k] = $(id).value.trim();
   meta.summary = $("#rm-summary").value.trim();
-  if (persist) {
-    try {
-      localStorage.setItem("pandite-report-meta",
-        JSON.stringify({ ...meta, summaryAuto: ($("#rm-summary").dataset?.auto || "").trim(),
-          summaryAi: Boolean($("#rm-summary").dataset.ai && meta.summary),
-          analysisAi: Boolean($("#rm-analysis").dataset.ai && meta.analysis) }));
-    } catch {}
-  }
   meta.notes = $("#rm-notes").value.trim();
-  meta.framing = readFraming(persist);
-  if (persist && meta.notes !== dossier.notes) { dossier.notes = meta.notes; saveDossier({ notes: meta.notes }); }
+  meta.framing = readFraming(false);
+  if (persist) {
+    const { notes, framing, ...fields } = meta;
+    const saved = { ...fields, summaryAuto: ($("#rm-summary").dataset?.auto || "").trim(),
+      summaryAi: Boolean($("#rm-summary").dataset?.ai && meta.summary),
+      analysisAi: Boolean($("#rm-analysis").dataset?.ai && meta.analysis) };
+    const changes = {};
+    if (JSON.stringify(saved) !== JSON.stringify(dossier.meta)) changes.meta = saved;
+    if (framingChanged(framing)) changes.framing = framing;
+    if (notes !== dossier.notes) changes.notes = notes;
+    if (Object.keys(changes).length) saveDossier(changes);
+  }
   const rows = reportEntries().map((it) => ({
     result: it.result,
     query: it.query,
@@ -690,7 +697,7 @@ function reportFileName() {
 async function downloadMarkdown() {
   const model = reportModel();
   if (!model.rows.length) return;
-  if (model.rows.some((x) => x.history_id)) await attachJournals(model);
+  if (model.rows.some((x) => x.history_id) || dossier.journals?.length) await attachJournals(model);
   saveBlob(new Blob([reportMarkdown(reportContent(model))], { type: "text/markdown;charset=utf-8" }), reportFileName() + ".md");
 }
 

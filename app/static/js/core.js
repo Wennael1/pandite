@@ -30,34 +30,21 @@ const state = {
   interrupted: false,
   abort: null,
   shown: [], // résultats dédupliqués pour l'affichage (Twitter/X fusionnés, etc.)
-  history: [], // résultats locaux des dernières recherches
   activeId: "", // id de la recherche actuellement affichée
   historyId: null, // id de la recherche dans l'historique du serveur (journal d'audit, comparaison)
 };
 
-// dossier d'enquête : éléments cochés accumulés à travers TOUTES les recherches
-// (pseudo, email, téléphone, domaine, nom, image) pour un rapport corrélé.
-// Chaque entrée : clé -> { result, query:{value,type}, at, history_id, level?, evidence? } ; level et evidence :
-// saisis par l'analyste sur l'écran Rapport (absents = valeurs par défaut). L'ordre de la Map est celui du
-// rapport. Persisté dans ce navigateur.
-const report = { items: new Map() };
+// Le dossier affiché est une copie de travail du dossier de la session.
+const report = { items: new Map(), id: null, archived: false };
 function reportKey(r) {
   if (r.data?._group) return "id:" + r.data._group;
   return r.data?._id ? "id:" + r.data._id : r.url ? "u:" + r.url : "m:" + r.module + "|" + r.platform;
 }
 function saveReport() {
-  try {
-    const arr = [...report.items.entries()].map(([k, v]) => [k, v]);
-    localStorage.setItem("pandite-report-items", JSON.stringify(arr));
-    window.dispatchEvent(new Event("pandite:dossier")); // compteur du menu (shell.js)
-  } catch {}
+  const saving = saveDossier({ items: [...report.items.entries()] });
+  saving.then((ok) => { if (ok) window.dispatchEvent(new Event("pandite:dossier")); });
+  return saving;
 }
-(function loadReport() {
-  try {
-    const arr = JSON.parse(localStorage.getItem("pandite-report-items") || "[]");
-    for (const [k, v] of arr) if (v && v.result) report.items.set(k, v);
-  } catch {}
-})();
 
 // relecture de l'analyste (serveur, par session) : clé stable du résultat -> { verdict, reason, note }
 const reviews = new Map();
@@ -66,15 +53,6 @@ const reviewOf = (r) => (resultKey(r) && reviews.get(resultKey(r))) || null;
 const isRejected = (r) => reviewOf(r)?.verdict === "false_positive";
 const fromRejected = (item) => (item.ancestor_keys || []).some((key) => reviews.get(key)?.verdict === "false_positive");
 const REJECTED_ORIGIN = "Issu d’un résultat rejeté";
-async function loadReviews() {
-  try {
-    const r = await fetch("/api/reviews");
-    if (!r.ok) return;
-    reviews.clear();
-    for (const [k, v] of Object.entries(await r.json())) reviews.set(k, v);
-  } catch {}
-}
-
 // ---------- détection du type : demandée au serveur (une seule logique, app/core/inputs.py) ----------
 let detectTimer = null;
 let detectSeq = 0;

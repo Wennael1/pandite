@@ -8,11 +8,11 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='14' cy='14' r='9' fill='none' stroke='%23e0890c' stroke-width='3'/%3E%3Cpath d='M21 21l7 7' stroke='%23e0890c' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/static/theme.css">
   <link rel="stylesheet" href="/static/style.css?v=24">
-  <link rel="stylesheet" href="/static/ecrans.css?v=2">
+  <link rel="stylesheet" href="/static/ecrans.css?v=3">
   <script src="/static/theme.js?v=2"></script>
 </head>
 <body class="with-shell">
-  <script src="/static/shell.js?v=2"></script>
+  <script src="/static/shell.js?v=3"></script>
 
   <main id="contenu" tabindex="-1" class="screen report-screen">
     <header class="screen-head">
@@ -22,7 +22,33 @@
         l'aperçu se met à jour en direct. Le PDF est fabriqué par ce serveur PANDITE.</p>
     </header>
 
-    <div class="export-bar" role="toolbar" aria-label="Exports du rapport">
+    <section class="panel screen-panel" aria-labelledby="dossier-manager-title">
+      <h2 id="dossier-manager-title">Dossiers</h2>
+      <p class="muted" id="dossier-status" role="status">Chargement des dossiers…</p>
+      <div class="dossier-controls">
+        <label>Dossier à afficher <select class="field" id="dossier-select" disabled></select></label>
+        <button class="btn small" id="dossier-reload" type="button" hidden>Réessayer</button>
+        <button class="btn small" id="dossier-archive" type="button" disabled>Archiver</button>
+        <button class="btn small danger" id="dossier-delete" type="button" disabled>Supprimer</button>
+      </div>
+      <form class="dossier-controls" id="dossier-name-form">
+        <label>Nom du dossier <input class="field" id="dossier-name" required maxlength="100" autocomplete="off"></label>
+        <button class="btn small" type="submit" id="dossier-create" disabled>Créer</button>
+        <button class="btn small" type="submit" id="dossier-rename" disabled>Renommer</button>
+      </form>
+      <form class="dossier-controls" id="dossier-import-form">
+        <label>Export PANDITE à importer <input class="field" id="dossier-file" type="file" accept=".json,.zip,application/json,application/zip" required></label>
+        <label>Destination
+          <select class="field" id="dossier-import-target">
+            <option value="">Nouveau dossier</option>
+            <option value="current" disabled>Dossier affiché</option>
+          </select>
+        </label>
+        <button class="btn small" id="dossier-import" type="submit" disabled>Importer</button>
+      </form>
+    </section>
+
+    <div class="export-bar" role="toolbar" aria-label="Exports du rapport" id="dossier-exports" inert>
       <button class="btn primary" id="report-pdf" type="button">PDF</button>
       <button class="btn" id="report-md" type="button">Markdown</button>
       <button class="btn" id="report-json" type="button" title="Dossier complet : lignes, niveaux, preuves, relectures, en-tête">JSON</button>
@@ -36,7 +62,7 @@
     <p class="report-note muted" id="report-note" role="status" hidden></p>
     <p class="error" id="error" role="alert" hidden></p>
 
-    <div class="report-layout">
+    <div class="report-layout" id="dossier-content" inert>
       <div class="report-editor">
         <section class="panel screen-panel" aria-labelledby="dossier-title">
           <div class="screen-toolbar">
@@ -98,6 +124,14 @@
             <summary>Journal des remises</summary>
             <div id="report-deliveries"></div>
           </details>
+          <details>
+            <summary>Journaux importés</summary>
+            <div id="dossier-imported-journals"></div>
+          </details>
+          <details>
+            <summary>Captures importées</summary>
+            <div id="dossier-imported-captures"></div>
+          </details>
         </section>
 
         <section class="panel screen-panel" aria-labelledby="texts-title">
@@ -128,15 +162,15 @@
   </main>
 
   <script src="/static/js/terms.js?v=2"></script>
-  <script src="/static/js/core.js?v=26"></script>
-  <script src="/static/js/search.js?v=30"></script>
-  <script src="/static/js/render.js?v=29"></script>
+  <script src="/static/js/core.js?v=27"></script>
+  <script src="/static/js/search.js?v=31"></script>
+  <script src="/static/js/render.js?v=30"></script>
   <script src="/static/js/graph.js?v=22"></script>
   <script src="/static/js/redaction.js?v=3"></script>
   <script src="/static/js/ai.js?v=2"></script>
-  <script src="/static/js/report.js?v=28"></script>
-  <script src="/static/js/evidence.js?v=5"></script>
-  <script src="/static/js/rapport.js?v=4"></script>
+  <script src="/static/js/report.js?v=29"></script>
+  <script src="/static/js/evidence.js?v=6"></script>
+  <script src="/static/js/rapport.js?v=5"></script>
   <script type="module" src="/static/auth.js"></script>
 </body>
 </html>

@@ -43,6 +43,7 @@ def resum(files):
     manifest = json.loads(files["manifest.json"])
     for item in manifest["files"]:
         item["sha256"] = sha256(files[item["path"]])
+        item["size"] = len(files[item["path"]])
     files["manifest.json"] = json.dumps(manifest).encode()
     files["SHA256SUMS"] = "".join(f"{sha256(d)}  {p}\n" for p, d in sorted(files.items()) if p != "SHA256SUMS").encode()
 

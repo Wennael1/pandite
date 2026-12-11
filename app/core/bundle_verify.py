@@ -50,8 +50,19 @@ def verify_zip(source) -> tuple[list[str], str | None]:
         if SUMS not in names:
             return [f"{SUMS} absent : paquet incomplet"], None
         sums_raw = z.read(SUMS)
-        listed = parse_sums(sums_raw.decode("utf-8"))
         files = {n: z.read(n) for n in names if n != SUMS}
+    if len(names) != len(set(names)):
+        return ["pièces en double dans le paquet"], None
+    return verify_files(files, sums_raw)
+
+
+def verify_files(files: dict[str, bytes], sums_raw: bytes) -> tuple[list[str], str]:
+    """Contrôles communs au vérificateur hors ligne et à l’import serveur."""
+    problems: list[str] = []
+    listed = parse_sums(sums_raw.decode("utf-8"))
+    lines = [line for line in sums_raw.splitlines() if line.strip()]
+    if len(lines) != len(listed) or MANIFEST not in listed:
+        problems.append(f"{SUMS} invalide : manifeste absent ou pièces en double")
     for path, digest in listed.items():
         if path not in files:
             problems.append(f"pièce manquante : {path}")
@@ -65,13 +76,31 @@ def verify_zip(source) -> tuple[list[str], str | None]:
     except (KeyError, ValueError):
         problems.append(f"{MANIFEST} absent ou illisible")
         return problems, sha256(sums_raw)
-    for item in manifest.get("files", []):
-        if listed.get(item.get("path")) != item.get("sha256"):
-            problems.append(f"le manifeste ne concorde pas avec {SUMS} : {item.get('path')}")
-    for cap in manifest.get("captures", []):
+    if not isinstance(manifest, dict) or manifest.get("tool") != "PANDITE" or manifest.get("hash") != "SHA-256":
+        return [*problems, "manifeste PANDITE invalide"], sha256(sums_raw)
+    items, captures = manifest.get("files"), manifest.get("captures")
+    if not isinstance(items, list) or not isinstance(captures, list):
+        return [*problems, "liste des pièces ou des captures invalide"], sha256(sums_raw)
+    paths = set()
+    for item in items:
+        path = item.get("path") if isinstance(item, dict) else None
+        if not isinstance(path, str) or path in paths or path not in files:
+            problems.append(f"pièce du manifeste absente, invalide ou en double : {path}")
+            continue
+        paths.add(path)
+        # Une empreinte déjà signalée suffit pour identifier la pièce modifiée.
+        if (item.get("sha256") != listed.get(path) or type(item.get("size")) is not int
+                or (item["size"] != len(files[path]) and sha256(files[path]) == listed.get(path))):
+            problems.append(f"le manifeste ne concorde pas avec {SUMS} : {path}")
+    if listed.keys() - {MANIFEST} - paths:
+        problems.append("le manifeste ne couvre pas toutes les pièces")
+    for cap in captures:
+        if not isinstance(cap, dict):
+            problems.append("métadonnées de capture invalides")
+            continue
         for kind in ("png", "html"):
             path, digest = cap.get(kind), cap.get(f"{kind}_sha256")
-            if path and (path not in files or sha256(files[path]) != digest):
+            if not isinstance(path, str) or path not in files or sha256(files[path]) != digest:
                 problems.append(f"capture altérée depuis son acquisition : {path}")
     return problems, sha256(sums_raw)
 

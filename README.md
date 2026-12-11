@@ -30,7 +30,7 @@ La carte affiche le motif du classement. Un test de disponibilité, un nom de fu
 
 ## Preuves, historique et rapport
 
-- **Historique**. Liste des recherches par navigateur, avec leur état et leur durée. Rouvrez les résultats conservés dans le même navigateur, relancez une recherche, supprimez-la ou comparez deux collectes. La comparaison distingue les changements observés des sources bloquées, en panne ou non relancées.
+- **Historique**. Liste des recherches par navigateur, avec leur état et leur durée. Rouvrez les résultats conservés sur le serveur, relancez une recherche, supprimez-la ou comparez deux collectes. La comparaison distingue les changements observés des sources bloquées, en panne ou non relancées.
 - **Journal d’audit et relecture**. Le journal conserve les exécutions des modules, la durée, les erreurs, les requêtes observées et les reprises du cache. Sur une carte, utilisez **Relire** pour valider un résultat, l’écarter comme faux positif avec un motif ou consigner une note.
 - **Captures de preuve**. Depuis une carte, **Capturer** ouvre la page publique avec Playwright côté serveur. PANDITE enregistre le PNG et le HTML, avec horodatage UTC et empreintes SHA-256.
 - **Rapport**. Le bouton **+ Rapport** rassemble les éléments de plusieurs recherches dans un dossier. Ajustez l’ordre, la fiabilité et la preuve de chaque ligne, renseignez la fiche de cadrage et la synthèse, puis vérifiez l’aperçu.
@@ -42,6 +42,17 @@ La carte affiche le motif du classement. Un test de disponibilité, un nom de fu
 - **Règles des personas**. Réservez-les aux exercices et usages autorisés. Toute inscription reste manuelle. Sont interdits la création automatique ou en masse de comptes ou de boîtes mail, le contournement de CAPTCHA ou de SMS, les numéros jetables ou officiels, l’identité ou la photo d’une personne réelle, les visages générés par IA et l’aide à l’engagement actif, comme les messages et demandes d’ami.
 - **Boîte à outils**. Catalogue filtrable de liens externes par type d’entrée. Il exclut les bases de fuites, les courtiers en données, la reconnaissance faciale, les générateurs de fausses identités et les scanners actifs.
 - **Dorks**. Construisez des requêtes à partir de modèles et de filtres comme `site:`, `intitle:` ou `filetype:`, puis copiez-les ou ouvrez le moteur choisi. Une instance SearXNG configurée permet aussi de rechercher dans PANDITE et d’activer les dorks automatiques des modules de recherche compatibles.
+
+### Dossiers et conservation
+
+L’écran **Rapport** permet de créer, renommer, archiver et supprimer des dossiers, et de choisir celui auquel
+**+ Rapport** ajoute les résultats. L’ancien dossier de ce navigateur est transféré une seule fois dans **Dossier 1**.
+Importez un JSON PANDITE ou un ZIP de remise dans un nouveau dossier ou dans un dossier existant. PANDITE vérifie le
+manifeste et les empreintes des ZIP. L’import accepte jusqu’à 16 Mio par fichier, 64 Mio après décompression et 400 pièces.
+
+Les résultats et les dossiers sont chiffrés au repos et isolés par session. L’historique paginé conserve jusqu’à 500
+recherches. Le quota est de 30 dossiers. `PANDITE_HISTORY_DAYS` (30 jours par défaut) s’applique aux recherches et aux
+dossiers, à compter de leur dernière modification ou de leur archivage pour ces derniers.
 
 ## Galerie
 
@@ -125,7 +136,7 @@ Claude Code et Claude Desktop peuvent interroger une instance PANDITE en cours d
 - Le serveur exige l’acceptation des conditions d’utilisation avant une recherche ou une analyse d’image. Cet accord avec l’outil s’ajoute à l’autorisation requise pour la recherche. Respectez le périmètre convenu et les conditions des sources.
 - PANDITE ne lance aucun scan actif de ports, de répertoires ou de vulnérabilités. Il consulte des sources publiques et des index existants. L’empreinte web, désactivée par défaut, lit directement des pages publiques du domaine lorsqu’elle est sélectionnée.
 - Aucune base de données de fuites ni aucun mot de passe divulgué. XposedOrNot signale seulement les noms des fuites connues associées à une adresse.
-- L’historique est purgé après la durée configurée et les caches expirés sont supprimés. Les images analysées sont traitées en mémoire. Le bouton **Effacer toutes mes données** supprime les données de la session sur l’instance et le dossier conservé dans ce navigateur. Les exports déjà téléchargés restent à gérer séparément.
+- L’historique est purgé après la durée configurée et les caches expirés sont supprimés. Les images analysées sont traitées en mémoire. Le bouton **Effacer toutes mes données** supprime les données de la session sur l’instance et tous ses dossiers. Les exports déjà téléchargés restent à gérer séparément.
 - Les conditions intégrées à l’instance sont disponibles sur `/mentions-legales`. Les demandes d’accès, d’opposition ou d’effacement s’adressent à l’hébergeur de l’instance.
 
 ## Développement
@@ -147,7 +158,7 @@ Le script de captures démarre un serveur local sur le port 3109, utilise un ré
 
 ### Architecture
 
-FastAPI sert l’API et l’interface HTML, CSS et JavaScript. Le moteur diffuse les résultats en NDJSON, avec une limite de temps par module. SQLite conserve l’historique, les journaux et les caches. Le [registre](app/core/registry.py) découvre automatiquement les fichiers Python de [`app/modules/`](app/modules/).
+FastAPI sert l’API et l’interface HTML, CSS et JavaScript. Le moteur diffuse les résultats en NDJSON, avec une limite de temps par module. SQLite conserve l’historique, les résultats, les dossiers, les journaux et les caches. Le [registre](app/core/registry.py) découvre automatiquement les fichiers Python de [`app/modules/`](app/modules/).
 
 Pour ajouter un module, créez un fichier dans ce dossier. Le décorateur déclare les entrées, le délai et, si nécessaire, un compte ou une clé via `account=`.
 

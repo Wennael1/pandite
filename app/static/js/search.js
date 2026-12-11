@@ -64,13 +64,13 @@ async function search(ev, pivot = null) {
     hypothesis: sameRequest ? !!previous.hypothesis : !!pivot || (state.hypothesis && state.query?.value === q),
     ancestorKeys: (sameRequest ? previous.ancestor_keys
       : pivot?.ancestor_keys || (state.query?.value === q ? state.ancestorKeys : [])) || [],
-    tabChosen: false, abort, shown: [], t0: performance.now(),
+    tabChosen: false, abort, shown: [], t0: performance.now(), pendingReport: new Set(),
   });
   updateReportBtn(); // le dossier d'enquête est conservé entre les recherches
   clearInterval(state.timer);
   state.timer = null;
   state.activeId = "";
-  try { localStorage.removeItem("pandite-active"); } catch {}
+  try { sessionStorage.removeItem("pandite-active"); } catch {}
 
   let res;
   try {
@@ -136,14 +136,11 @@ async function newAnalysis() {
   const button = $("#new-analysis");
   button.disabled = true;
   try {
-    await resetDossier();
-    report.items.clear();
-    saveReport();
-    try { localStorage.removeItem("pandite-report-meta"); } catch {}
+    if (report.id) await resetDossier();
     updateReportBtn();
     clearSearch();
   } catch (e) {
-    fail(e.message);
+    fail(`Effacement impossible. ${e.message}`);
   } finally {
     button.disabled = false;
   }
@@ -174,87 +171,35 @@ function clearSearch() {
   selectType(""); // revient sur « Auto » (réinitialise aussi l'image et le détecteur)
   // les recherches gardées restent rouvrables depuis l'écran Historique ; aucune n'est plus affichée ici
   state.activeId = "";
-  try { localStorage.removeItem("pandite-active"); } catch {}
+  try { sessionStorage.removeItem("pandite-active"); } catch {}
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
 // ---------- recherches gardées dans ce navigateur (pour « Rouvrir » sans relancer) ----------
-// La liste qui fait foi est celle du serveur (GET /api/history, écran Historique) : elle donne la date, la cible,
-// les compteurs, la durée et l'état annulé, mais pas les résultats complets. Ceux-ci restent ici, dans
-// localStorage, rattachés à la recherche du serveur par son id (historyId).
-const SNAPSHOTS_KEPT = 20;
-function searchId() {
-  return state.historyId ? `h${state.historyId}` : `${state.query.type || "auto"}:${state.query.value}:${Date.now()}`;
+// Le navigateur garde uniquement le repère de la recherche ouverte dans cet onglet.
+function activeSearchId() {
+  try { return sessionStorage.getItem("pandite-active") || ""; } catch { return ""; }
 }
 
-function snapshot() {
-  return {
-    id: searchId(), value: state.query.value, type: state.query.type, hypothesis: state.hypothesis,
-    ancestorKeys: state.ancestorKeys,
-    at: new Date().toISOString(), counts: counts(), cancelled: state.cancelled, interrupted: state.interrupted,
-    elapsed: state.elapsedFinal != null ? state.elapsedFinal : (performance.now() - state.t0) / 1000,
-    query: state.query, results: state.results, modules: state.modules, historyId: state.historyId,
-    pivots: state.pivots, proposedPivots: state.proposedPivots, incomplete: state.incomplete,
-  };
-}
-
-// enregistre la recherche terminée en tête (sans doublon) + la marque active
-function pushHistory() {
-  if (!state.query) return;
-  const snap = snapshot();
-  state.activeId = snap.id;
-  state.history = [snap, ...state.history.filter((h) => h.id !== snap.id)].slice(0, SNAPSHOTS_KEPT);
-  saveHistory();
-}
-
-// persiste les recherches ; en cas de quota dépassé, réduit jusqu'à ce que ça passe
-function saveHistory() {
-  for (let keep = state.history.length; keep >= 0; keep--) {
-    try {
-      localStorage.setItem("pandite-history", JSON.stringify(state.history.slice(0, keep)));
-      localStorage.setItem("pandite-active", state.activeId || "");
-      if (keep < state.history.length) state.history = state.history.slice(0, keep);
-      return;
-    } catch { /* quota : on réduit encore */ }
+async function fetchSnapshot(id) {
+  if (!/^\d+$/.test(id)) return null;
+  const response = await fetch(`/api/history/${id}/results`);
+  if (!response.ok) return null;
+  const data = await response.json();
+  const byModule = new Map();
+  for (const result of data.results) {
+    if (!byModule.has(result.module)) byModule.set(result.module, []);
+    byModule.get(result.module).push(result);
   }
+  return { ...data, id, historyId: data.history_id, ancestorKeys: data.ancestor_keys,
+    proposedPivots: data.proposed_pivots, modules: data.modules.map((name) => ({
+      name, status: moduleStatus(byModule.get(name) || []), elapsed: data.module_elapsed?.[name],
+    })) };
 }
 
-function readSnapshots() {
-  try {
-    const list = JSON.parse(localStorage.getItem("pandite-history") || "[]");
-    for (const snap of list) {
-      const results = snap.results || [];
-      snap.results = results.filter((r) => !(r.module || "").split(", ").some((source) =>
-        excludedSites.get(source.split(" · ")[0])?.includes(r.platform)));
-      if (snap.results.length !== results.length) snap.counts = counts(dedupResults(snap.results));
-    }
-    return { list,
-      active: localStorage.getItem("pandite-active") || "" };
-  } catch { return { list: [], active: "" }; }
-}
-
-// recherche active (celle affichée sur l'écran Enquête), ou null
-function activeSnapshot() {
-  const { list, active } = readSnapshots();
-  return (active && list.find((h) => h.id === active)) || null;
-}
-
-// recherche gardée ici qui correspond à une ligne de l'historique du serveur : même id, sinon (recherche
-// annulée, sans id) même cible terminée à deux minutes près
-function snapshotFor(row, list) {
-  const byId = list.find((h) => h.historyId === row.id);
-  if (byId) return byId;
-  const end = (row.started_at + (row.duration || 0)) * 1000;
-  return list.find((h) => !h.historyId && h.value === row.query && (h.type || "") === row.type
-    && Math.abs(new Date(h.at).getTime() - end) < 120000) || null;
-}
-
-function loadHistory(restore = true) {
-  const { list, active } = readSnapshots();
-  state.history = list;
-  state.activeId = active;
-  const snap = restore && active && list.find((h) => h.id === active);
-  if (snap) restoreSnapshot(snap);
+async function activeSnapshot() {
+  const id = activeSearchId();
+  return id ? fetchSnapshot(id).catch(() => null) : null;
 }
 
 // réaffiche une recherche enregistrée sans relancer les modules
@@ -282,7 +227,7 @@ function restoreSnapshot(snap) {
   $("#export").disabled = false;
   $("#export-csv").disabled = $("#export-obsidian").disabled = false;
   $("#cancel-btn").hidden = true;
-  try { localStorage.setItem("pandite-active", state.activeId); } catch {}
+  try { sessionStorage.setItem("pandite-active", state.activeId); } catch {}
   renderTime();
   render();
 }
@@ -329,6 +274,11 @@ function updateModuleCount() {
   link.hidden = false;
 }
 
+function moduleStatus(results) {
+  if (results.length && results.every((r) => r.status_detail === "not_applicable")) return "not_applicable";
+  return results.some((r) => bucket(r) === "unknown") ? "warn" : "ok";
+}
+
 function handle(msg) {
   if (msg.type === "start") {
     $("#search-wait").textContent = "";
@@ -341,8 +291,7 @@ function handle(msg) {
     const m = state.modules.find((x) => x.name === msg.module);
     if (m) {
       m.elapsed = msg.elapsed;
-      m.status = msg.results.every((r) => r.status_detail === "not_applicable") && msg.results.length
-        ? "not_applicable" : msg.results.some((r) => bucket(r) === "unknown") ? "warn" : "ok";
+      m.status = moduleStatus(msg.results);
     }
     state.results.push(...msg.results);
     scheduleRender();
@@ -357,7 +306,6 @@ function handle(msg) {
       const c = msg.confirmations[r.data?._id];
       if (c) { r.confirmation = c.level; r.confirmation_reason = c.reason; }
     }
-    if (report.items.size) saveReport();
     if (msg.pivots) state.pivots = msg.pivots; // état final des relances, avec compteurs
     state.incomplete = msg.incomplete || [];
     state.proposedPivots = msg.proposed_pivots || [];
@@ -366,10 +314,9 @@ function handle(msg) {
     state.elapsedFinal = msg.elapsed;
     state.historyId = msg.history_id || null; // recherche rangée côté serveur : journal d'audit, comparaison
     // éléments ajoutés au dossier pendant la recherche : rattachés à son journal
-    for (const it of report.items.values()) {
-      if (!it.history_id && it.query?.value === state.query?.value) it.history_id = state.historyId;
-    }
-    if (report.items.size) saveReport();
+    const pending = [...report.items.values()].filter((item) => state.pendingReport?.has(item));
+    for (const item of pending) item.history_id = state.historyId;
+    if (pending.length) saveReport();
   }
 }
 
@@ -397,7 +344,10 @@ function finish() {
     : state.interrupted ? "Flux de recherche interrompu. Résultats partiels."
     : `Recherche terminée : ${c.confirmed} confirmés, ${c.possible} possibles.`;
   render();
-  pushHistory(); // garde la recherche dans l'historique (restaurée au rafraîchissement)
+  if (state.historyId) {
+    state.activeId = String(state.historyId);
+    try { sessionStorage.setItem("pandite-active", state.activeId); } catch {}
+  }
 }
 function fail(msg) {
   $("#error").textContent = msg;

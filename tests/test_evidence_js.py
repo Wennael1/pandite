@@ -13,12 +13,12 @@ const vm = require("node:vm");
 const fs = require("node:fs");
 const calls = [];
 const fields = new Map();
-const field = (key) => fields.get(key) || fields.set(key, { value: "", checked: false, hidden: true, textContent: "", replaceChildren() {},
+const field = (key) => fields.get(key) || fields.set(key, { value: "", checked: false, hidden: true, textContent: "", dataset: {}, replaceChildren() {},
   focus() {}, showModal() { this.open = true; }, close() { this.open = false; } }).get(key);
 let radios = [];
 let responses = {};
 const context = vm.createContext({
-  URL, Blob, setTimeout: () => {}, console,
+  URL, Blob, Event, setTimeout: () => {}, console, window: { dispatchEvent() {} },
   fetch: async (url, opts = {}) => {
     calls.push({ url, method: opts.method || "GET", body: opts.body ? JSON.parse(opts.body) : null });
     const r = responses[`${opts.method || "GET"} ${url.split("?")[0]}`] || { status: 200, body: {} };
@@ -35,7 +35,7 @@ const context = vm.createContext({
 for (const file of ["core", "search", "render", "redaction", "report", "evidence"]) {
   vm.runInContext(fs.readFileSync("app/static/js/" + file + ".js", "utf8"), context);
 }
-vm.runInContext("render = () => { globalThis.rendered = (globalThis.rendered || 0) + 1; }", context);
+vm.runInContext("report.id = 'fictif'; render = () => { globalThis.rendered = (globalThis.rendered || 0) + 1; }", context);
 const run = (code) => vm.runInContext(code, context);
 const setVerdict = (v) => { radios = ["", "validated", "false_positive"].map((value) => ({ value, checked: value === v })); };
 """
@@ -80,13 +80,13 @@ setVerdict("false_positive");
 await run("saveReview")();
 const refused = {{ error: field("#review-error").hidden, calls: calls.length }};
 field("#review-reason").value = "homonyme : autre pays";
-responses["PUT /api/reviews"] = {{ status: 200, body: {{ review: {{ verdict: "false_positive", reason: "homonyme : autre pays", note: "" }} }} }};
+responses["PATCH /api/dossiers/fictif"] = {{ status: 200, body: {{ reviews: {{ [r.data._key]: {{ verdict: "false_positive", reason: "homonyme : autre pays", note: "" }} }} }} }};
 await run("saveReview")();
 console.log(JSON.stringify({{ refused, put: calls[0], bucket: run("bucket")(r), level: run("defaultLevel")(r),
   evidence: run("defaultEvidence")(r), forExport: run("reviewsFor")([r]), open: field("#review-dialog").open }}));
 """)
     assert out["refused"] == {"error": False, "calls": 0}
-    assert out["put"]["method"] == "PUT" and out["put"]["body"]["verdict"] == "false_positive"
+    assert out["put"]["method"] == "PATCH" and out["put"]["body"]["review"]["verdict"] == "false_positive"
     assert out["bucket"] == "rejected" and out["level"].startswith("4")
     assert out["evidence"] == "Faux positif : homonyme : autre pays"
     assert list(out["forExport"]) == ["account|exemple.test|fictif_42"] and out["open"] is False
@@ -100,10 +100,10 @@ const evidence = run("defaultEvidence")(r);
 run("openReview")(r);
 setVerdict("");
 field("#review-reason").value = "";
-responses["PUT /api/reviews"] = {{ status: 422, body: {{ detail: [{{ msg: "trop long" }}] }} }};
+responses["PATCH /api/dossiers/fictif"] = {{ status: 422, body: {{ detail: [{{ msg: "trop long" }}] }} }};
 await run("saveReview")();
 const err = field("#review-error").textContent;
-responses["PUT /api/reviews"] = {{ status: 200, body: {{ review: null }} }};
+responses["PATCH /api/dossiers/fictif"] = {{ status: 200, body: {{ reviews: {{}} }} }};
 await run("saveReview")();
 console.log(JSON.stringify({{ evidence, err, left: run("reviews").size }}));
 """)
@@ -113,14 +113,14 @@ console.log(JSON.stringify({{ evidence, err, left: run("reviews").size }}));
 
 def test_dossier_load_save_and_reset():
     out = run_node("""
-responses["GET /api/dossier"] = { status: 200, body: { notes: "n", framing: { objective: "o" }, expired: false } };
-responses["GET /api/reviews"] = { status: 200, body: { k: { verdict: "validated", reason: "r", note: "" } } };
-await run("loadDossier")();
-await run("loadReviews")();
+responses["POST /api/dossiers/migration"] = { status: 200, body: { migrated: true, active_id: "fictif" } };
+responses["GET /api/dossiers/fictif"] = { status: 200, body: { id: "fictif", notes: "n", framing: { objective: "o" },
+  reviews: { k: { verdict: "validated", reason: "r", note: "" } } } };
+await run("initializeDossier")();
 const loaded = { notes: run("dossier").notes, reviews: run("reviews").size };
-responses["PUT /api/dossier"] = { status: 422, body: { detail: [{ msg: "date invalide" }] } };
-const saved = await run("saveDossier")();
-const note = field("#report-note").textContent;
+responses["PATCH /api/dossiers/fictif"] = { status: 422, body: { detail: [{ msg: "date invalide" }] } };
+const saved = await run("saveDossier")({ notes: "modification" });
+const note = field("#dossier-status").textContent;
 await run("resetDossier")();
 console.log(JSON.stringify({ loaded, saved, note, after: { notes: run("dossier").notes, reviews: run("reviews").size },
   last: calls[calls.length - 1] }));
@@ -128,7 +128,7 @@ console.log(JSON.stringify({ loaded, saved, note, after: { notes: run("dossier")
     assert out["loaded"] == {"notes": "n", "reviews": 1}
     assert out["saved"] is False and "date invalide" in out["note"]
     assert out["after"] == {"notes": "", "reviews": 0}
-    assert out["last"]["method"] == "DELETE" and out["last"]["url"] == "/api/dossier"
+    assert out["last"]["method"] == "DELETE" and out["last"]["url"] == "/api/dossiers/fictif/content"
 
 
 def test_framing_fill_read_save_and_expiry():
@@ -141,7 +141,7 @@ const unchanged = run("readFraming")();
 const before = calls.length;
 field("#fr-consent").value = "Personne concernée = analyste";
 field("#fr-end").value = "";
-responses["PUT /api/dossier"] = { status: 200, body: { ok: true } };
+responses["PATCH /api/dossiers/fictif"] = { status: 200, body: { ok: true } };
 const changed = run("readFraming")();
 await run("dossierWrite");
 run("showFramingExpiry")();
@@ -150,7 +150,7 @@ console.log(JSON.stringify({ filled, unchanged, before, put: calls[calls.length 
 """)
     assert out["filled"] == {"objective": "Mesurer mon exposition", "expired": True}
     assert out["before"] == 0  # rien n'a changé : pas d'écriture
-    assert out["put"]["method"] == "PUT" and out["put"]["body"]["framing"]["end_date"] is None
+    assert out["put"]["method"] == "PATCH" and out["put"]["body"]["framing"]["end_date"] is None
     assert out["changed"]["consent"] == "Personne concernée = analyste" and out["expired"] is False
     assert [r[0] for r in out["rows"]] == ["Finalité", "Base légale", "Consentement", "Destinataire"]
 
@@ -254,7 +254,8 @@ console.log(JSON.stringify({{ loaded, posted, after: run("capturesOf")(r).length
   btn, md }}));
 """)
     assert out["loaded"] == 1 and out["after"] == 2
-    assert out["posted"]["body"] == {"url": "https://exemple.test/fictif_42", "result_key": "account|exemple.test|fictif_42"}
+    assert out["posted"]["body"] == {"url": "https://exemple.test/fictif_42", "result_key": "account|exemple.test|fictif_42",
+                                     "dossier_id": "fictif", "history_id": None}
     assert "Chromium absent" in out["error"] and out["available"] is False
     assert out["btnHidden"] is True and out["lines"] == 2  # Chromium absent : plus de bouton, les preuves restent
     assert out["btn"] == {"textContent": "Capturer", "disabled": False}

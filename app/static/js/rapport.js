@@ -1,6 +1,6 @@
 "use strict";
 // Écran Rapport (/rapport) : dossier réordonnable à gauche, aperçu en direct à droite, exports en haut.
-// Le dossier lui-même (localStorage), le modèle et les rendus du rapport sont dans core.js, report.js et evidence.js.
+// Les données du dossier proviennent du serveur.
 
 // ---------- liste des éléments du dossier ----------
 const reportRowsBox = $("#report-rows");
@@ -56,7 +56,7 @@ function reportRowNode(it, index, total) {
   const grip = el("span", "report-row-grip");
   grip.setAttribute("aria-hidden", "true");
   grip.textContent = "⠿";
-  grip.draggable = true; // seule la poignée se glisse : le texte des champs reste sélectionnable
+  grip.draggable = !report.archived; // seule la poignée se glisse : le texte des champs reste sélectionnable
   const title = el("div", "report-row-title");
   title.append(el("strong", null, r.platform));
   if (it.query?.value) title.append(el("span", "report-row-query", `${TYPE_LABEL[it.query.type] || "Recherche"} · ${it.query.value}`));
@@ -283,21 +283,157 @@ for (const kind of ["csv", "obsidian"]) {
   }));
 }
 
-// ---------- démarrage ----------
+// ---------- gestion des dossiers ----------
+let dossierList = { active_id: null, items: [] };
+let dossierBusy = false;
+let dossierLoaded = false;
+const dossierSelect = $("#dossier-select");
+const dossierName = $("#dossier-name");
+
+function managerControls() {
+  dossierSelect.disabled = dossierBusy || !dossierList.items.length;
+  for (const id of ["#dossier-archive", "#dossier-delete", "#dossier-rename"]) {
+    $(id).disabled = dossierBusy || !report.id;
+  }
+  for (const id of ["#dossier-create", "#dossier-import"]) $(id).disabled = dossierBusy || !dossierLoaded;
+  $("#dossier-archive").textContent = report.archived ? "Restaurer" : "Archiver";
+  $("#dossier-import-target").options[1].disabled = !report.id || report.archived;
+  if ($("#dossier-import-target").options[1].disabled) $("#dossier-import-target").value = "";
+  $("#dossier-content").inert = dossierBusy || !report.id;
+  $("#dossier-exports").inert = dossierBusy || !report.id;
+  for (const id of [...Object.values(REPORT_META_FIELDS), "#rm-summary", "#rm-notes", ...Object.values(FRAMING_FIELDS)]) {
+    $(id).readOnly = report.archived;
+  }
+  for (const node of reportRowsBox.querySelectorAll("button,input,select")) {
+    if (report.archived) node.disabled = true;
+  }
+  for (const id of ["#report-clear", "#report-pick-confirmed", "#summary-reset", "#ai-report"]) {
+    if (report.archived) $(id).disabled = true;
+  }
+  if (!report.archived) $("#summary-reset").disabled = false;
+}
+async function refreshManager({ id, activate = false } = {}) {
+  dossierList = await dossierRequest("/api/dossiers");
+  const picked = id || dossierList.active_id;
+  dossierSelect.replaceChildren(el("option", null, "Aucun dossier sélectionné"));
+  dossierSelect.options[0].value = "";
+  dossierSelect.options[0].disabled = true;
+  for (const item of dossierList.items) {
+    const label = `${item.name}${item.archived ? " (archivé)" : item.id === dossierList.active_id ? " (actif)" : ""}`;
+    const option = el("option", null, label);
+    option.value = item.id;
+    dossierSelect.append(option);
+  }
+  const pickedEntry = dossierList.items.find((item) => item.id === picked);
+  if (pickedEntry && activate && !pickedEntry.archived && picked !== dossierList.active_id) {
+    await dossierRequest(dossierPath(picked) + "/active", "PUT");
+    return refreshManager({ id: picked });
+  }
+  applyDossier(pickedEntry ? await dossierRequest(dossierPath(picked)) : undefined);
+  await loadCaptures();
+  dossierName.value = pickedEntry?.name || "";
+  dossierSelect.value = report.id || "";
+  loadReportMeta();
+  dossierChanged();
+  dossierLoaded = true;
+}
+async function managerAction(message, action, success) {
+  if (dossierBusy) return;
+  dossierBusy = true;
+  managerControls();
+  const status = $("#dossier-status");
+  status.textContent = message;
+  $("#dossier-reload").hidden = true;
+  try {
+    if (persistTimer) {
+      clearTimeout(persistTimer);
+      persistTimer = null;
+      reportModel({ persist: true });
+    }
+    await dossierWrite;
+    await action();
+    status.textContent = success || (report.id
+      ? (report.archived ? "Dossier archivé." : "Dossier actif.")
+      : "Aucun dossier actif. Créez un dossier ou restaurez un dossier archivé.");
+  } catch (e) {
+    status.textContent = `Opération impossible. ${e.message}`;
+    dossierSelect.value = report.id || "";
+    $("#dossier-reload").hidden = false;
+  } finally {
+    dossierBusy = false;
+    managerControls();
+  }
+}
+function loadManager() {
+  return managerAction("Chargement des dossiers…", async () => {
+    await initializeDossier();
+    const snap = await activeSnapshot();
+    if (snap) {
+      Object.assign(state, { query: snap.query, historyId: snap.historyId, results: snap.results });
+      state.shown = dedupResults(state.results);
+    }
+    await refreshManager();
+  });
+}
+
+dossierSelect.addEventListener("change", () => {
+  const id = dossierSelect.value;
+  managerAction("Chargement du dossier…", () => refreshManager({ id, activate: true }));
+});
+$("#dossier-reload").addEventListener("click", loadManager);
+$("#dossier-name-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const rename = event.submitter?.id === "dossier-rename";
+  const name = dossierName.value.trim();
+  if (!name) {
+    dossierMessage("Saisissez un nom de dossier.");
+    dossierName.focus();
+    return;
+  }
+  managerAction(rename ? "Renommage…" : "Création…", async () => {
+    const result = await dossierRequest(rename ? dossierPath() : "/api/dossiers", rename ? "PATCH" : "POST", { name });
+    await refreshManager({ id: result.id });
+  }, rename ? "Dossier renommé." : "Dossier créé.");
+});
+$("#dossier-archive").addEventListener("click", () => {
+  const archived = !report.archived;
+  managerAction(archived ? "Archivage…" : "Restauration…", async () => {
+    const result = await dossierRequest(dossierPath(), "PATCH", { archived });
+    await refreshManager({ id: result.id, activate: !archived });
+  }, archived ? "Dossier archivé." : "Dossier restauré.");
+});
+$("#dossier-delete").addEventListener("click", () => {
+  const name = dossierList.items.find((item) => item.id === report.id)?.name;
+  if (!confirm(`Supprimer « ${name} » et tous ses éléments, notes, journaux et preuves ?`)) return;
+  managerAction("Suppression…", async () => {
+    await dossierRequest(dossierPath(), "DELETE");
+    await refreshManager();
+    dossierName.focus();
+  }, "Dossier supprimé.");
+});
+$("#dossier-import-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const file = $("#dossier-file").files[0];
+  const current = $("#dossier-import-target").value === "current";
+  if (!file) return;
+  if (file.size > 16 * 1024 * 1024) {
+    dossierMessage("Fichier trop volumineux (16 Mio maximum).");
+    return;
+  }
+  managerAction("Vérification et import…", async () => {
+    const result = await dossierRequest(current ? dossierPath() + "/import" : "/api/dossiers/import", "POST", file);
+    $("#dossier-file").value = "";
+    await refreshManager({ id: result.id });
+  }, "Import terminé.");
+});
+
 renderReportRows();
 loadReportMeta();
+managerControls();
 schedulePreview();
-termsAccepted.then(async () => {
-  await Promise.all([loadReviews(), loadDossier(), loadCaptures()]); // relectures, notes, cadrage, captures (serveur)
-  const snap = activeSnapshot();
-  if (snap) {
-    Object.assign(state, { query: snap.query, historyId: snap.historyId || null, results: snap.results || [] });
-    state.shown = dedupResults(state.results);
-  }
-  $("#rm-notes").value = dossier.notes || "";
-  fillFraming();
-  renderReportRows();
-  refreshSummaryDraft();
-  showPickConfirmed();
-  schedulePreview();
+termsInfo.then((terms) => {
+  if ("accepted" in terms) return;
+  dossierMessage("Le serveur est injoignable. Réessayez de charger les dossiers.");
+  $("#dossier-reload").hidden = false;
 });
+termsAccepted.then(loadManager);

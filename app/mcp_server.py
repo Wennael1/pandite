@@ -6,7 +6,7 @@ import json
 import logging
 import os
 import re
-from collections import Counter, OrderedDict
+from collections import Counter
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Annotated, Literal
@@ -25,7 +25,6 @@ TERMS_REQUIRED = (
     "définissez PANDITE_MCP_ACCEPT_TERMS=1 dans la configuration du client MCP et redémarrez-le."
 )
 MAX_RESPONSE_BYTES = 12_000
-MAX_SNAPSHOTS = 20
 MAX_BREACH_NAMES = 12
 LEVELS = ("confirmé", "probable", "possible")
 Value = Annotated[str, Field(min_length=1, max_length=320)]
@@ -138,7 +137,6 @@ class Pandite:
         self.password = password
         self.accept_terms = accept_terms
         self.session_lock = asyncio.Lock()
-        self.snapshots: OrderedDict[tuple[str | None, int], str] = OrderedDict()
 
     async def request(self, method: str, path: str, **kwargs) -> httpx.Response:
         response = await self.client.request(method, path, **kwargs)
@@ -185,7 +183,7 @@ class Pandite:
 
     async def search(self, valeur: Value, type: InputType | None = None,
                      mode: Literal["simple", "avancé"] = "simple") -> str:
-        async with self.session() as sid, asyncio.timeout(600):
+        async with self.session(), asyncio.timeout(600):
             modules = None
             if mode == "avancé":
                 catalog = (await self.request("GET", "/api/modules")).json()
@@ -205,9 +203,6 @@ class Pandite:
                     **summaries, informations=information[:info_limit], résultats=rows[:account_limit],
                 )
 
-            self.snapshots[sid, fields["id"]] = render(40, 16)
-            if len(self.snapshots) > MAX_SNAPSHOTS:
-                self.snapshots.popitem(last=False)
             return render(8, 8)
 
     async def search_summary(self, body: dict) -> tuple[dict, list, list, list, list]:
@@ -243,6 +238,10 @@ class Pandite:
                         break
             else:
                 raise ToolError("Flux de recherche PANDITE interrompu avant la fin.")
+        return self.summarize(history_id, rows, launched, proposed, confirmations, quota_count)
+
+    @staticmethod
+    def summarize(history_id, rows, launched, proposed, confirmations, quota_count):
         results = [_result(row, confirmations.get(row.get("data", {}).get("_id"), {})) for row in rows
                    if row["exists"] is True and row.get("category") in (None, "account")]
         info = [item for row in rows if (item := _information(row)) is not None]
@@ -258,12 +257,20 @@ class Pandite:
         return fields, results, [item for _, item in info], [_pivot(p) for p in launched], [_pivot(p) for p in proposed]
 
     async def get_results(self, id: Annotated[int, Field(ge=1)]) -> str:
-        async with self.session() as sid:
-            snapshot = self.snapshots.get((sid, id))
-            if snapshot is None:
-                raise ToolError("L’API d’historique PANDITE ne fournit que des résumés et observations. "
-                                "Relancez search pour obtenir les résultats de cette recherche.")
-            return snapshot
+        async with self.session():
+            response = await self.client.get(f"/api/history/{id}/results")
+            if response.status_code == 404:
+                raise ToolError("Résultats introuvables dans l’historique de cette session.")
+            _check(response)
+            payload = response.json()
+            rows = payload["results"]
+            fields, accounts, info, launched, proposed = self.summarize(
+                id, rows, payload.get("pivots", []), payload.get("proposed_pivots", []), {},
+                sum(row.get("status_detail") == "quota" for row in rows))
+            return _response(
+                {**fields, "tronqué": any(item.get("tronqué") for item in info)},
+                pivots_lancés=launched, pivots_proposés=proposed, informations=info, résultats=accounts,
+            )
 
     async def list_history(self) -> str:
         async with self.session():
@@ -290,7 +297,7 @@ def create_server(pandite: Pandite) -> FastMCP:
         (pandite.detect_type, "Détecte le type d’une valeur et renvoie sa forme normalisée."),
         (pandite.search, "Attend la fin d’une recherche PANDITE et renvoie son identifiant et un résumé. "
          "Le mode avancé étend la couverture des pseudos."),
-        (pandite.get_results, "Relit les résultats disponibles par identifiant et indique quand relancer search."),
+        (pandite.get_results, "Relit par identifiant les résultats conservés dans l’historique de cette session."),
         (pandite.list_history, "Liste jusqu’à 20 recherches récentes dans l’historique de cette session."),
         (pandite.build_dorks, "Construit une requête de recherche publique sans l’exécuter. "
          "Le modèle est facultatif et son indice commence à zéro."),

@@ -16,11 +16,22 @@ import asyncio
 import logging
 
 from app.core import bundle, capture, exports, report_pdf, store
+from app.core import investigation_storage as inv
 from app.core.models import Query as SearchQuery, Result
 from app.core.observations import compare
 
 router = APIRouter(prefix="/api")
 HistoryId = Annotated[int, Path(ge=1, le=2**63 - 1)]
+DossierRef = Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")]
+
+
+def _named_dossier(sid, dossier_id):
+    with store._connect() as con:
+        row = inv.dossier_row(con, sid, dossier_id)
+    if row is None:
+        raise HTTPException(404, "Dossier introuvable.")
+    return inv.dossier_value(row)
+
 
 
 async def _history(request: Request, history_id: int) -> dict:
@@ -166,16 +177,27 @@ async def export_obsidian(body: ExportBody):
 class CaptureRequest(BaseModel):
     url: str = Field(min_length=8, max_length=2000)
     result_key: str = Field("", max_length=500)
+    dossier_id: DossierRef | None = None
+    history_id: Annotated[int, Field(ge=1, le=2**63 - 1)] | None = None
 
 
 @router.get("/captures")
-async def captures(request: Request):
-    return {"available": capture.available(), "items": await store.captures_list(request.state.session.sid)}
+async def captures(request: Request, dossier_id: Annotated[str | None, Query(pattern=r"^[a-f0-9]{32}$")] = None):
+    try:
+        items = await store.captures_list(request.state.session.sid, dossier_id)
+    except inv.MissingDossier:
+        raise HTTPException(404, "Dossier introuvable.") from None
+    return {"available": capture.available(), "items": items}
 
 
 @router.post("/captures")
 async def capture_create(body: CaptureRequest, request: Request):
     """Capture une page publique choisie par le visiteur (PNG + HTML, SHA-256, heure UTC)."""
+    sid = request.state.session.sid
+    if body.dossier_id is not None:
+        await store.run(_named_dossier, sid, body.dossier_id)
+    if body.history_id is not None:
+        await _history(request, body.history_id)
     try:
         shot = await capture.capture(body.url)
     except capture.CaptureUnavailable as e:
@@ -185,7 +207,12 @@ async def capture_create(body: CaptureRequest, request: Request):
     except Exception as e:  # page injoignable, délai dépassé…
         raise HTTPException(502, f"capture impossible ({type(e).__name__})")
     png, html = shot.pop("png"), shot.pop("html")
-    saved = await store.capture_add(request.state.session.sid, body.result_key, shot, png, html)
+    try:
+        saved = await store.capture_add(sid, body.result_key, shot, png, html, body.dossier_id, body.history_id)
+    except inv.MissingDossier:
+        raise HTTPException(404, "Dossier introuvable.") from None
+    except inv.MissingHistory:
+        raise HTTPException(404, "Recherche introuvable dans votre historique.") from None
     if saved is None:
         raise HTTPException(409, f"{store.MAX_CAPTURES} captures au plus par dossier : supprimez-en avant d'en ajouter.")
     return saved
@@ -231,7 +258,7 @@ def items_to_review(items: list[dict], rejected: set[str]) -> list[str]:
 
 
 def delivery_summary(delivery: dict, rejected: set[str]) -> dict:
-    return {**{k: v for k, v in delivery.items() if k != "items"},
+    return {**{k: v for k, v in delivery.items() if k not in {"items", "history_ids"}},
             "items_to_review": items_to_review(delivery.get("items", []), rejected)}
 
 
@@ -247,6 +274,8 @@ class BundleRequest(BaseModel):
     # version expurgée seulement : journaux et dossier déjà masqués par l'interface
     journals: list[dict] = Field(default_factory=list, max_length=200)
     dossier: dict = Field(default_factory=dict)
+    dossier_id: DossierRef | None = None
+    dossier_report: dict | None = None
 
 
 def _utc(ts: float | None) -> str | None:
@@ -273,15 +302,19 @@ async def make_bundle(body: BundleRequest, request: Request):
     sid = request.state.session.sid
     b = bundle.Bundle()
     generated_at = bundle.utc_now()
-    dossier = await store.dossier_get(sid)
+    dossier = (await store.run(_named_dossier, sid, body.dossier_id)
+               if body.dossier_id else await store.dossier_get(sid))
     items = [item.model_dump() for item in body.items]
     try:
         await _report_files(b, body)
         if body.redacted:  # partage : rien qui ne soit passé par l'expurgation de l'interface, aucune capture
             for n, j in enumerate(body.journals, 1):
                 b.add(f"journal/recherche-{n:02d}.json", bundle._json(j), "journal d'audit (expurgé)")
-            b.add("dossier.json", bundle._json(body.dossier), "dossier (expurgé)")
+            b.add("dossier.json", bundle._json({**body.dossier, **(
+                {"report": body.dossier_report} if body.dossier_report else {})}), "dossier (expurgé)")
         else:
+            for n, j in enumerate(body.journals, 1):
+                b.add(f"journal/recherche-{2**63 + n}.json", bundle._json(j), "journal d’audit importé")
             for hid in dict.fromkeys(body.history_ids):
                 h = await store.history_get(sid, hid)
                 if h is None:
@@ -290,16 +323,18 @@ async def make_bundle(body: BundleRequest, request: Request):
                     "id": h["id"], "query": h["query"], "type": h["type"], "started_at": _utc(h["started_at"]),
                     "duration": h["duration"], "journal": h["audit"]}), "journal d'audit")
             for cid in dict.fromkeys(body.capture_ids):
-                png, html = (await store.capture_file(sid, cid, "png"), await store.capture_file(sid, cid, "html"))
+                png, html = (await store.capture_file(sid, cid, "png", body.dossier_id, scoped=True),
+                             await store.capture_file(sid, cid, "html", body.dossier_id, scoped=True))
                 if png is None or html is None:
                     raise HTTPException(404, f"Capture {cid} introuvable.")
                 b.add_capture(png[0], png[1], html[1])
                 items.append({"key": png[0]["result_key"]})
-            reviews = await store.reviews_list(sid)
+            reviews = dossier.get("reviews", {}) if body.dossier_id else await store.reviews_list(sid)
             rejected = rejected_keys(reviews)
             b.add("dossier.json", bundle._json({
                 "framing": dossier.get("framing", {}), "framing_versions": dossier.get("framing_versions", []),
                 "notes": dossier.get("notes", ""), "reviews": reviews, "items_to_review": items_to_review(items, rejected),
+                **({"report": body.dossier_report} if body.dossier_report else {}),
                 "previous_deliveries": [delivery_summary(d, rejected) for d in dossier.get("deliveries", [])]}),
                 "dossier")
         data, fingerprint = b.build(generated_at=generated_at, redacted=body.redacted,
@@ -309,7 +344,27 @@ async def make_bundle(body: BundleRequest, request: Request):
     # traçabilité des remises : quand, quelle empreinte, quelle version (gardé avec le dossier)
     delivery = {"at": generated_at, "sha256": fingerprint, "redacted": body.redacted, "files": len(b.files) + 1,
                 "recipient": (dossier.get("framing") or {}).get("recipient", ""), "items": items}
-    await store.dossier_save(sid, {}, delivery=delivery)
+    if body.dossier_id:
+        delivery["history_ids"] = body.history_ids
+        try:
+            await store._write(_record_delivery, sid, body.dossier_id, delivery)
+        except inv.MissingHistory:
+            raise HTTPException(404, "Recherche introuvable dans votre historique.") from None
+        except inv.QuotaExceeded as exc:
+            raise HTTPException(409, str(exc)) from exc
+    else:
+        await store.dossier_save(sid, {}, delivery=delivery)
     headers = {**attachment("expurge" if body.redacted else "remise", "zip"), "X-Bundle-SHA256": fingerprint,
                "Access-Control-Expose-Headers": "X-Bundle-SHA256"}
     return Response(data, media_type="application/zip", headers=headers)
+
+
+def _record_delivery(sid, dossier_id, delivery):
+    with store._connect() as con:
+        con.execute("BEGIN IMMEDIATE")
+        row = inv.dossier_row(con, sid, dossier_id)
+        if row is None:
+            raise HTTPException(404, "Dossier introuvable.")
+        data = inv.unseal(row[1])
+        data["deliveries"] = [*data.get("deliveries", []), delivery][-50:]
+        inv.write_dossier(con, sid, dossier_id, data)

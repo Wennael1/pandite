@@ -1,10 +1,6 @@
 "use strict";
-// Écran Historique (/historique) : une seule liste, celle du serveur (GET /api/history), avec pour chaque
-// recherche Rouvrir (résultats gardés dans ce navigateur, voir search.js), Relancer et Supprimer ;
-// plus la comparaison de deux recherches (GET /api/history/compare).
-
-const HISTORY_LIMIT = 500;
-const history_ = { rows: [], snapshots: [] };
+const PAGE_SIZE = 25;
+const history_ = { rows: [], comparison: [], offset: 0, more: false };
 const fmtDate = (ts) => new Date(ts * 1000).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" });
 const LEVEL_COUNTS = [["confirmé", "confirmed"], ["probable", "probable"], ["possible", "possible"]];
 
@@ -14,34 +10,41 @@ for (const [value, label] of Object.entries(TYPE_LABEL)) {
   $("#history-type").append(o);
 }
 
-async function loadServerHistory() {
+async function loadServerHistory(offset = 0) {
   const status = $("#history-status");
+  status.textContent = "Chargement…";
+  status.hidden = false;
+  $("#history-prev").disabled = $("#history-next").disabled = true;
   try {
-    const [r] = await Promise.all([fetch(`/api/history?limit=${HISTORY_LIMIT}`), termsInfo]);
+    const [r] = await Promise.all([fetch(`/api/history?limit=${PAGE_SIZE + 1}&offset=${offset}`), termsInfo]);
     if (!r.ok) throw new Error(`erreur ${r.status}`);
-    history_.rows = await r.json();
+    const rows = await r.json();
+    if (!rows.length && offset) return loadServerHistory(Math.max(0, offset - PAGE_SIZE));
+    history_.rows = rows.slice(0, PAGE_SIZE);
+    history_.more = rows.length > PAGE_SIZE;
+    history_.offset = offset;
+    status.hidden = true;
+    renderHistoryTable();
+    $("#history-prev").disabled = !offset;
+    $("#history-next").disabled = !history_.more;
+    $("#history-page").textContent = `Page ${Math.floor(offset / PAGE_SIZE) + 1}`;
+    return true;
   } catch (e) {
-    status.textContent = `Historique indisponible : ${e.message === "Failed to fetch" ? "serveur injoignable" : e.message}.`;
-    status.hidden = false;
-    return;
+    status.textContent = `Historique indisponible. ${e.message === "Failed to fetch" ? "Serveur injoignable" : e.message}.`;
+    $("#history-prev").disabled = !history_.offset;
+    $("#history-next").disabled = !history_.more;
+    return false;
   }
-  status.hidden = true;
-  pruneSnapshots();
-  renderHistoryTable();
-  fillCompare();
 }
-
-// retire de ce navigateur les résultats de recherches que le serveur n'a plus (supprimées, expirées)
-function pruneSnapshots() {
-  const { list, active } = readSnapshots();
-  const ids = new Set(history_.rows.map((h) => h.id));
-  const kept = history_.rows.length < HISTORY_LIMIT ? list.filter((h) => !h.historyId || ids.has(h.historyId)) : list;
-  if (kept.length !== list.length) {
-    state.history = kept;
-    state.activeId = kept.some((h) => h.id === active) ? active : "";
-    saveHistory();
+async function loadComparison() {
+  try {
+    const response = await fetch("/api/history?limit=500");
+    if (!response.ok) throw new Error();
+    history_.comparison = await response.json();
+    fillCompare();
+  } catch {
+    $("#compare-out").textContent = "Impossible de charger les recherches à comparer.";
   }
-  history_.snapshots = kept;
 }
 
 function matchesFilter(h) {
@@ -75,17 +78,14 @@ function cell(label, content, cls) {
 
 function historyRow(h) {
   const tr = el("tr");
-  const snap = snapshotFor(h, history_.snapshots);
   const time = el("time", null, fmtDate(h.started_at));
   time.dateTime = new Date(h.started_at * 1000).toISOString();
   const target = el("span", "mono target", h.query + (h.keyword ? ` · ${h.keyword}` : ""));
   tr.append(cell("Date", time), cell("Cible", target), cell("Type", TYPE_LABEL[h.type] || h.type));
-  // compteurs : ceux de l'écran Enquête (doublons fusionnés) si la recherche est gardée ici, sinon ceux du
-  // serveur (un par résultat, avant fusion des doublons entre modules)
   for (const [key, cls] of LEVEL_COUNTS) {
-    const n = snap?.counts ? snap.counts[cls] || 0 : h.summary?.[key] || 0;
+    const n = h.summary?.[key] || 0;
     const td = cell({ confirmed: "Confirmés", probable: "Probables", possible: "Possibles" }[cls], String(n), "num");
-    td.title = snap?.counts ? "Comme sur l'écran Enquête (doublons fusionnés)" : "Comptés par le serveur, avant fusion des doublons";
+    td.title = "Comptés par le serveur, avant fusion des doublons";
     if (n) td.classList.add(`count-${cls}`);
     tr.append(td);
   }
@@ -93,32 +93,25 @@ function historyRow(h) {
   tr.append(cell("État", h.cancelled ? el("span", "badge warn", "Annulée") : el("span", "badge", "Terminée")));
 
   const actions = el("div", "row-actions");
-  const reopen = el("button", "btn small", "Rouvrir");
-  reopen.type = "button";
+  const reopen = h.has_results ? el("a", "btn small", "Rouvrir") : el("button", "btn small", "Rouvrir");
   reopen.setAttribute("aria-label", `Rouvrir la recherche ${h.query} du ${fmtDate(h.started_at)}`);
-  if (snap) {
-    reopen.addEventListener("click", () => {
-      try { localStorage.setItem("pandite-active", snap.id); } catch {}
-      location.href = "/";
-    });
-  } else {
-    reopen.disabled = true;
-  }
+  if (h.has_results) reopen.href = `/#ouvrir=${h.id}`;
+  else { reopen.type = "button"; reopen.disabled = true; }
   const rerun = el("a", "btn small", "Relancer");
   rerun.href = `/#relance=${h.id}`;
   rerun.setAttribute("aria-label", `Relancer la recherche ${h.query}`);
   const rm = el("button", "btn small danger", "Supprimer");
   rm.type = "button";
   rm.setAttribute("aria-label", `Supprimer la recherche ${h.query} du ${fmtDate(h.started_at)}`);
-  rm.addEventListener("click", () => deleteSearch(h, snap, tr));
+  rm.addEventListener("click", () => deleteSearch(h, tr));
   actions.append(reopen, rerun, rm);
   const actionCell = cell("Actions", actions, "actions");
-  if (!snap) actionCell.append(el("small", "muted", "Copie locale indisponible. Utilisez « Relancer »."));
+  if (!h.has_results) actionCell.append(el("small", "muted", "Résultats complets indisponibles."));
   tr.append(actionCell);
   return tr;
 }
 
-async function deleteSearch(h, snap, tr) {
+async function deleteSearch(h, tr) {
   if (!confirm(`Supprimer la recherche « ${h.query} » du ${fmtDate(h.started_at)} et son journal d'audit ?`)) return;
   try {
     const r = await fetch(`/api/history/${h.id}`, { method: "DELETE" });
@@ -130,16 +123,11 @@ async function deleteSearch(h, snap, tr) {
   }
   // focus : sur la ligne qui prend sa place (ou le filtre) pour ne pas perdre sa place au clavier
   const index = [...tr.parentNode.children].indexOf(tr);
-  history_.rows = history_.rows.filter((x) => x.id !== h.id);
-  if (snap) {
-    const { list, active } = readSnapshots();
-    state.history = list.filter((x) => x.id !== snap.id);
-    state.activeId = active === snap.id ? "" : active;
-    saveHistory();
-    history_.snapshots = state.history;
+  if (activeSearchId() === String(h.id)) {
+    try { sessionStorage.removeItem("pandite-active"); } catch {}
   }
-  renderHistoryTable();
-  fillCompare();
+  await Promise.all([loadServerHistory(history_.offset), loadComparison()]);
+  window.dispatchEvent(new Event("pandite:dossier"));
   $("#history-status").textContent = `Recherche « ${h.query} » supprimée.`;
   $("#history-status").hidden = false;
   const rows = $("#history-rows").children;
@@ -154,7 +142,7 @@ const COMPARE_GROUPS = [
   ["unreachable", "Pannes ou accès bloqués (rien n’est conclu)"], ["not_rerun", "Non relancés"],
 ];
 function fillCompare() {
-  const rows = history_.rows;
+  const rows = history_.comparison;
   const label = (h) => `${TYPE_LABEL[h.type] || h.type} · ${h.query} · ${fmtDate(h.started_at)}${h.cancelled ? " (annulée)" : ""}`;
   const latest = new Map();
   let pair;
@@ -218,4 +206,13 @@ $("#history-filter").addEventListener("input", renderHistoryTable);
 $("#history-type").addEventListener("change", renderHistoryTable);
 $("#compare-go").addEventListener("click", runCompare);
 termsInfo.then((t) => { if (t.history_days) $("#history-days").textContent = t.history_days; });
+$("#history-prev").addEventListener("click", async () => {
+  await loadServerHistory(Math.max(0, history_.offset - PAGE_SIZE));
+  ($("#history-prev").disabled ? $("#history-next") : $("#history-prev")).focus();
+});
+$("#history-next").addEventListener("click", async () => {
+  await loadServerHistory(history_.offset + PAGE_SIZE);
+  ($("#history-next").disabled ? $("#history-prev") : $("#history-next")).focus();
+});
 loadServerHistory();
+loadComparison();

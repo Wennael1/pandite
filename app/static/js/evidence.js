@@ -28,12 +28,10 @@ async function saveReview() {
     return;
   }
   try {
-    const res = await fetch("/api/reviews", {
-      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
-    });
-    const d = await res.json();
-    if (!res.ok) throw new Error(typeof d.detail === "string" ? d.detail : d.detail?.[0]?.msg || `erreur ${res.status}`);
-    if (d.review) reviews.set(key, d.review); else reviews.delete(key);
+    if (!report.id) throw new Error("Choisissez un dossier actif dans Rapport.");
+    await dossierWrite;
+    const d = await dossierRequest(dossierPath(), "PATCH", { review: body, review_history_id: state.historyId });
+    if (d.reviews?.[key]) reviews.set(key, d.reviews[key]); else reviews.delete(key);
   } catch (e) {
     err.textContent = `Relecture non enregistrée : ${e.message}`;
     err.hidden = false;
@@ -49,13 +47,15 @@ let captureAvailable = null; // null : inconnu, false : Chromium absent du serve
 const capturesOf = (r) => (resultKey(r) && captures.get(resultKey(r))) || [];
 async function loadCaptures() {
   try {
-    const r = await fetch("/api/captures");
+    captures.clear();
+    if (!report.id) { renderImportedCaptures(); return; }
+    const r = await fetch(`/api/captures?dossier_id=${report.id}`);
     if (!r.ok) return;
     const d = await r.json();
     captureAvailable = d.available;
-    captures.clear();
     for (const c of d.items) (captures.get(c.result_key) || captures.set(c.result_key, []).get(c.result_key)).push(c);
   } catch {}
+  renderImportedCaptures();
 }
 const fmtUtc = (iso) => String(iso || "").replace("T", " ").replace(/\.\d+Z$/, " UTC").replace(/Z$/, " UTC");
 // bloc « Preuves capturées » et bouton « Capturer » d'une carte
@@ -76,13 +76,31 @@ function fillCaptures(node, r) {
     return line;
   }));
 }
+function renderImportedCaptures() {
+  const box = $("#dossier-imported-captures");
+  if (!box || !document.getElementById?.("dossier-imported-captures")) return;
+  const imported = [...captures.values()].flat().filter((capture) => capture.imported);
+  const links = imported.map((capture) => {
+    const row = el("li", null, [capture.title || "Capture importée", fmtUtc(capture.captured_at)].filter(Boolean).join(" · "));
+    for (const kind of ["png", "html"]) {
+      const link = el("a", null, kind.toUpperCase());
+      link.href = `/api/captures/${capture.id}/${kind}`;
+      row.append(" ", link);
+    }
+    return row;
+  });
+  const list = el("ul");
+  list.append(...links);
+  box.replaceChildren(links.length ? list : el("p", "muted", "Aucune capture importée."));
+}
 async function captureResult(r, btn) {
   const label = btn.textContent;
   btn.disabled = true; btn.textContent = "Capture…";
   try {
+    if (!report.id) throw new Error("Choisissez un dossier actif dans Rapport.");
     const res = await fetch("/api/captures", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ url: r.url, result_key: resultKey(r) }),
+      body: JSON.stringify({ url: r.url, result_key: resultKey(r), dossier_id: report.id, history_id: state.historyId }),
     });
     const d = await res.json().catch(() => ({}));
     if (res.status === 503) captureAvailable = false;
@@ -97,50 +115,97 @@ async function captureResult(r, btn) {
 }
 
 // ---------- dossier : notes (et fiche de cadrage) ----------
-const dossier = { notes: "", framing: {}, expired: false };
+const dossier = { notes: "", framing: {}, meta: {}, framing_versions: [], deliveries: [], journals: [] };
 let dossierWrite = Promise.resolve(true);
-async function loadDossier() {
+
+function dossierPath(id = report.id) {
+  return `/api/dossiers/${id}`;
+}
+async function dossierRequest(url, method = "GET", data, keepalive = false) {
+  const headers = data instanceof Blob ? { "Content-Type": "application/octet-stream" }
+    : data === undefined ? undefined : { "Content-Type": "application/json" };
+  const response = await fetch(url, { method, headers, keepalive,
+    body: data instanceof Blob || data === undefined ? data : JSON.stringify(data) });
+  if (response.status === 204) return null;
+  const value = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(typeof value.detail === "string" ? value.detail : value.detail?.[0]?.msg || `erreur ${response.status}`);
+  return value;
+}
+function applyDossier(data = {}) {
+  report.id = data.id || null;
+  report.archived = Boolean(data.archived);
+  report.items = new Map(data.items || []);
+  Object.assign(dossier, { notes: "", framing: {}, meta: {}, framing_versions: [], deliveries: [], journals: [] }, data);
+  reviews.clear();
+  for (const [key, review] of Object.entries(data.reviews || {})) reviews.set(key, review);
+  renderDossierHistory();
+  updateReportBtn();
+  window.dispatchEvent(new Event("pandite:dossier"));
+}
+function dossierMessage(text) {
+  const note = $("#dossier-status") || $("#report-note");
+  if (note) {
+    note.textContent = text;
+    note.hidden = false;
+  } else fail(text);
+}
+async function initializeDossier() {
+  const legacy = {};
   try {
-    const r = await fetch("/api/dossier");
-    if (r.ok) {
-      Object.assign(dossier, await r.json());
-      renderDossierHistory();
-    }
+    legacy.items = localStorage.getItem("pandite-report-items");
+    legacy.meta = localStorage.getItem("pandite-report-meta");
   } catch {}
+  const migrated = await dossierRequest("/api/dossiers/migration", "POST", legacy);
+  if (migrated.migrated) {
+    try {
+      localStorage.removeItem("pandite-report-items");
+      localStorage.removeItem("pandite-report-meta");
+      localStorage.removeItem("pandite-history");
+      localStorage.removeItem("pandite-active");
+    } catch {}
+  }
+  applyDossier(migrated.active_id ? await dossierRequest(dossierPath(migrated.active_id)) : undefined);
+  dossier.migrated = Boolean(migrated.migrated);
+  await loadCaptures();
+}
+async function loadDossier() {
+  if (!report.id) return;
+  const data = await dossierRequest(dossierPath());
+  dossier.deliveries = data.deliveries || [];
+  dossier.framing_versions = data.framing_versions || [];
+  renderDossierHistory();
 }
 function saveDossier(changes) {
-  dossierWrite = dossierWrite.then(() => writeDossier(changes));
+  const id = report.id;
+  const data = JSON.stringify(changes);
+  dossierWrite = dossierWrite.then(async () => {
+    try {
+      if (!id || report.archived) throw new Error("Choisissez un dossier actif dans Rapport.");
+      const r = await fetch(dossierPath(id), { method: "PATCH", headers: { "Content-Type": "application/json" },
+        body: data, keepalive: new Blob([data]).size < 60000 });
+      const value = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(typeof value.detail === "string" ? value.detail : value.detail?.[0]?.msg || `erreur ${r.status}`);
+      if (id === report.id) {
+        dossier.framing_versions = value.framing_versions || [];
+        for (const key of ["notes", "meta", "framing"]) {
+          if (Object.hasOwn(value, key)) dossier[key] = value[key];
+        }
+        renderDossierHistory();
+      }
+      return true;
+    } catch (e) {
+      dossierMessage(`Dossier non enregistré. ${e.message}`);
+      return false;
+    }
+  });
   return dossierWrite;
 }
-async function writeDossier(changes) {
-  try {
-    const r = await fetch("/api/dossier", {
-      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(changes), keepalive: true,
-    });
-    if (!r.ok) {
-      const d = await r.json().catch(() => ({}));
-      throw new Error(d.detail?.[0]?.msg || `erreur ${r.status}`);
-    }
-    dossier.framing_versions = (await r.json()).framing_versions;
-    renderDossierHistory();
-    return true;
-  } catch (e) {
-    const note = $("#report-note");
-    if (note) {
-      note.textContent = `Dossier non enregistré sur le serveur : ${e.message}`;
-      note.hidden = false;
-    }
-    return false;
-  }
-}
-// « Nouvelle analyse » : notes, cadrage et relectures du dossier sont effacés sur le serveur
 async function resetDossier() {
   await dossierWrite;
-  const response = await fetch("/api/dossier", { method: "DELETE" }).catch(() => null);
-  if (!response?.ok) throw new Error("Effacement impossible. Réessayez lorsque le serveur est disponible.");
-  reviews.clear();
+  if (!report.id) throw new Error("Aucun dossier actif.");
+  await dossierRequest(dossierPath() + "/content", "DELETE");
   captures.clear();
-  Object.assign(dossier, { notes: "", framing: {}, expired: false, framing_versions: [], deliveries: [] });
+  applyDossier({ id: report.id });
 }
 
 // ---------- fiche de cadrage (écran Rapport) ----------
@@ -178,21 +243,29 @@ function renderDossierHistory() {
     journal.append(row);
   }
   deliveries.replaceChildren(journal.children.length ? journal : el("p", "muted", "Aucune remise enregistrée."));
+  const imported = $("#dossier-imported-journals");
+  if (imported) imported.replaceChildren(...(dossier.journals?.length
+    ? dossier.journals.map((entry) => {
+      const details = el("details");
+      details.append(el("summary", null, entry.target?.value || "Recherche importée"),
+        el("pre", null, JSON.stringify(entry.journal, null, 2)));
+      return details;
+    }) : [el("p", "muted", "Aucun journal importé.")]));
 }
 function showFramingExpiry() {
   const end = $("#fr-end").value;
   $("#framing-expired").hidden = !(end && end < new Date().toISOString().slice(0, 10));
 }
-// lit la fiche ; l'enregistre sur le serveur si elle a changé (et si persist)
+function framingChanged(framing) {
+  const values = (source) => Object.keys(FRAMING_FIELDS).map((key) => source?.[key] || null);
+  return JSON.stringify(values(framing)) !== JSON.stringify(values(dossier.framing));
+}
+// Lit la fiche et enregistre ses différences lorsqu’elle est éditée seule.
 function readFraming(persist = true) {
   const framing = {};
   for (const [k, id] of Object.entries(FRAMING_FIELDS)) framing[k] = $(id).value.trim();
   framing.end_date = framing.end_date || null;
-  const norm = (f) => JSON.stringify(Object.keys(FRAMING_FIELDS).map((k) => f?.[k] || null));
-  if (persist && norm(framing) !== norm(dossier.framing)) {
-    dossier.framing = framing;
-    saveDossier({ framing });
-  }
+  if (persist && framingChanged(framing)) saveDossier({ framing });
   return framing;
 }
 const LEGAL_LABELS = [["mandate", "Mandat"], ["objective", "Finalité"], ["scope", "Périmètre"],
@@ -208,7 +281,6 @@ function framingRows(framing) {
 // journaux des recherches d'où viennent les lignes du dossier (GET /api/history/{id}/journal)
 async function attachJournals(model) {
   const ids = [...new Set(model.rows.map((x) => x.history_id).filter(Boolean))];
-  if (!ids.length) return model;
   const journals = (await Promise.all(ids.map(async (id) => {
     try {
       const r = await fetch(`/api/history/${encodeURIComponent(id)}/journal`);
@@ -218,6 +290,7 @@ async function attachJournals(model) {
         journal: j.journal };
     } catch { return null; }
   }))).filter(Boolean);
+  journals.push(...(dossier.journals || []));
   model.journals = $("#report-redacted").checked
     ? redactExport({ journals, entries: reportEntries() }).journals : journals;
   return model;
@@ -284,17 +357,23 @@ async function downloadBundle() {
     const body = {
       report_html: html, report_md: reportMarkdown(reportContent(model)),
       title: model.meta.case || "Rapport OSINT", classification: model.meta.class || "", redacted,
+      dossier_id: report.id,
       history_ids: [...new Set(model.rows.map((x) => x.history_id).filter(Boolean))],
+      dossier_report: { generated_at: new Date().toISOString(), meta: model.meta, rows: model.rows },
       items: reportEntries().map(({ result }) => ({ key: resultKey(result), ancestor_keys: result.ancestor_keys || [] }))
         .filter((item) => item.key),
       // version expurgée : aucune capture (une image ne se masque pas), journaux et dossier masqués ici
-      capture_ids: redacted ? [] : [...new Set(model.rows.flatMap((x) => (x.captures || []).map((c) => c.id)))],
+      capture_ids: redacted ? [] : [...new Set([
+        ...model.rows.flatMap((x) => (x.captures || []).map((c) => c.id)),
+        ...[...captures.values()].flat().filter((capture) => capture.imported).map((capture) => capture.id),
+      ])],
     };
+    if (!redacted && dossier.journals?.length) body.journals = dossier.journals;
     if (redacted) {
       body.journals = model.journals || [];
       const results = reportEntries().map((e) => e.result);
-      const masked = redactExport({ targets: reportTargets(), results, framing: dossier.framing || {},
-        notes: dossier.notes || "", framing_versions: dossier.framing_versions || [], reviews: reviewsFor(results) });
+      const masked = redactExport({ targets: reportTargets(), results, framing: model.meta.framing || {},
+        notes: model.meta.notes || "", framing_versions: dossier.framing_versions || [], reviews: reviewsFor(results) });
       body.dossier = { framing: masked.framing, framing_versions: masked.framing_versions,
         notes: masked.notes, reviews: masked.reviews };
     }

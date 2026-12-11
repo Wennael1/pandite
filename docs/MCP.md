@@ -75,8 +75,8 @@ Dans Claude Desktop, menu Réglages > Développeur > Modifier la configuration :
 
 - `detect_type` détecte et normalise une valeur, par exemple `exemple-mcp@example.invalid`.
 - `search` attend la fin de la recherche et renvoie son identifiant et un aperçu. En mode `avancé`, PANDITE utilise le catalogue WhatsMyName étendu pour les pseudos.
-- `get_results` relit jusqu’à 40 résultats résumés par identifiant, dans la limite des 20 dernières recherches terminées du processus MCP. Les résumés en mémoire disparaissent au redémarrage.
+- `get_results` relit par identifiant les résultats que le serveur conserve pour la session HTTP du MCP via `GET /api/history/{id}/results`. La réponse résume les résultats dans la limite de taille commune.
 - `list_history` liste jusqu’à 20 recherches de la session sur l’instance PANDITE.
 - `build_dorks` construit une requête sans l’exécuter. Le paramètre facultatif `modèle` est l’indice à partir de zéro des modèles du type choisi dans l’écran Dorks.
 
-Les réponses sont bornées à 12 000 octets de texte JSON. Dans les réponses contenant des listes, `tronqué` signale que des entrées ont été omises. Le dossier du rapport (écran Rapport) n’est pas modifiable depuis MCP : il reste géré dans le navigateur.
+Les réponses sont bornées à 12 000 octets de texte JSON. Dans les réponses contenant des listes, `tronqué` signale que des entrées ont été omises. Le dossier du rapport (écran Rapport) n’est pas modifiable depuis MCP : il se gère depuis l’écran Rapport et se conserve sur le serveur.

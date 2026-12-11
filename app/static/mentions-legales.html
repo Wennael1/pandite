@@ -12,7 +12,7 @@
   <script src="/static/theme.js?v=2"></script>
 </head>
 <body class="with-shell">
-  <script src="/static/shell.js?v=2"></script>
+  <script src="/static/shell.js?v=3"></script>
 
 
   <main id="contenu" tabindex="-1" class="accounts legal">
@@ -82,15 +82,16 @@
           Wikimedia pour les recherches Wikidata, Wikipédia et Wikimedia Commons.</li>
         <li><b>Personas</b> (sur le serveur) : les fiches fictives, leur suivi et leur journal sont rattachés à ce navigateur.
           La purge les supprime lorsque la date de fin est dépassée depuis plus que la durée de conservation de l’historique.</li>
-        <li><b>Résultats complets</b> : jusqu’à 20 recherches dans ce navigateur pour « Rouvrir ». L’historique
-          serveur garde la cible, les paramètres de relance, le journal des requêtes aux sources et les relevés
-          de comparaison (identifiants, liens, état et empreinte des données) pendant la durée indiquée ci-dessus.
-          Supprimer une recherche retire aussi son journal et son relevé.</li>
-        <li><b>Dossier</b> : les cartes sélectionnées et les champs du rapport restent dans ce navigateur.
-          Le serveur garde par session les notes, les relectures et leurs motifs, le cadrage et ses versions,
-          les captures de preuve et leurs empreintes, ainsi que les traces de remise du ZIP. Ils suivent la durée
-          de conservation de l’historique. « Nouvelle analyse » demande confirmation pour effacer le dossier
-          sur les deux supports. « Effacer toutes mes données » supprime aussi l’historique, les copies locales et les personas.</li>
+        <li><b>Résultats complets</b> : après une recherche terminée, les résultats et le journal sont conservés
+          chiffrés sur le serveur avec les relevés de comparaison, et rattachés à la session. « Rouvrir » recharge les résultats depuis le serveur.
+          La purge suit la durée ci-dessus, avec un maximum de 500 recherches par session.
+          Supprimer une recherche retire ses résultats, son journal et les éléments et preuves qui lui sont rattachés.</li>
+        <li><b>Dossiers</b> : le serveur conserve chiffrés les éléments choisis, l’en-tête du rapport, le cadrage,
+          les notes, les relectures, les preuves et le journal, y compris les données importées.
+          Chaque session peut conserver jusqu’à 30 dossiers. La purge suit la durée de l’historique à compter de
+          la dernière modification ou de la date d’archivage. Supprimer un dossier efface son contenu et ses preuves.
+          À la première ouverture, PANDITE transfère l’ancien dossier local dans « Dossier 1 » et efface sa copie locale
+          après confirmation du serveur.</li>
         <li><b>Images analysées</b> : l’image est traitée en mémoire. Pour rapprocher les recadrages et
           annotations, le serveur garde les empreintes des six dernières images de la session en mémoire
           pendant une heure après la dernière analyse, jusqu’au redémarrage ou à l’effacement complet des données.</li>
@@ -115,14 +116,14 @@
     <section class="acc-card">
       <h2>Effacer mes données</h2>
       <p class="muted">Supprime l'historique, les personas et les caches de votre session sur le serveur, vos clés, votre session Google,
-        votre contact Wikimedia, votre accord à ces conditions et le dossier gardé dans le navigateur.</p>
+        votre contact Wikimedia, votre accord à ces conditions et tous les dossiers de votre session.</p>
       <a id="erase-login" href="/connexion" hidden>Se connecter pour effacer mes données</a>
       <button class="btn" id="erase-btn" type="button" disabled>Effacer toutes mes données</button>
       <p class="muted" id="erase-done" hidden>Données effacées.</p>
     </section>
   </main>
 
-  <script src="/static/legal.js?v=4"></script>
+  <script src="/static/legal.js?v=5"></script>
   <script type="module" src="/static/auth.js"></script>
 </body>
 </html>

@@ -456,6 +456,10 @@ function buildCard(r) {
   reviewBtn.addEventListener("click", () => openReview(node._result));
   const pick = node.querySelector(".pick");
   pick.addEventListener("click", () => {
+    if (!report.id) {
+      fail("Choisissez un dossier actif dans Rapport.");
+      return;
+    }
     const key = reportKey(node._result);
     if (report.items.has(key)) report.items.delete(key);
     else addToReport(node._result);

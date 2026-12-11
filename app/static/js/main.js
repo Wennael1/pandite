@@ -163,12 +163,26 @@ termsAccepted.then(() => { $("#error").hidden = true; });
 // lien direct : /?q=...&type=email
 const params = new URLSearchParams(location.search);
 termsAccepted.then(async () => {
-  await Promise.all([loadReviews(), loadDossier(), loadCaptures()]); // relectures, notes et captures (serveur)
+  try { await initializeDossier(); } catch (e) { fail(`Dossier indisponible. ${e.message}`); }
   // Restaurer la dernière recherche après l'accord et le chargement des relectures.
   const q = params.get("q");
   const type = params.get("type");
   const relaunchId = new URLSearchParams(location.hash.slice(1)).get("relance");
-  loadHistory(!q && !type && !relaunchId);
+  const reopenId = new URLSearchParams(location.hash.slice(1)).get("ouvrir");
+  if (reopenId) {
+    $("#search-wait").textContent = "Chargement des résultats…";
+    const snapshot = await fetchSnapshot(reopenId).catch(() => null);
+    $("#search-wait").textContent = "";
+    if (snapshot) {
+      restoreSnapshot(snapshot);
+      window.history.replaceState(null, "", "/");
+    } else fail("Les résultats de cette recherche ne sont plus disponibles sur le serveur.");
+    return;
+  }
+  if (!q && !type && !relaunchId) {
+    const snapshot = await activeSnapshot();
+    if (snapshot) restoreSnapshot(snapshot);
+  }
   if (relaunchId && /^\d+$/.test(relaunchId)) {
     try {
       const response = await fetch(`/api/history/${relaunchId}/relaunch`);
@@ -194,6 +208,20 @@ termsAccepted.then(async () => {
     $("#q").value = q;
     refreshDetected();
     $("#search-form").requestSubmit();
+  }
+});
+
+window.addEventListener("focus", async () => {
+  if (!report.id && !dossier.migrated) return;
+  await dossierWrite;
+  try {
+    const { active_id: active } = await dossierRequest("/api/dossiers");
+    if (active === report.id) return;
+    applyDossier(active ? await dossierRequest(dossierPath(active)) : undefined);
+    await loadCaptures();
+    render();
+  } catch (e) {
+    fail(`Dossier actif indisponible. ${e.message}`);
   }
 });
 
