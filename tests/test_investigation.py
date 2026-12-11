@@ -232,6 +232,25 @@ def test_relaunch_only_shows_found_and_counts_the_rest():
     assert pivot["counts"] == {"found": 1, "notfound": 1, "unknown": 1, "total": 3}
 
 
+def test_investigation_keeps_already_computed_exact_avatar_hash(monkeypatch):
+    from app.core.avatars import AvatarHash
+
+    domains = ("source-a.invalid", "source-b.invalid")
+    urls = [f"https://{domain}/avatar.png" for domain in domains]
+    sha256 = "1" * 64
+
+    async def fingerprint(urls_to_hash):
+        assert list(urls_to_hash) == urls
+        return {url: AvatarHash(sha256, "2" * 32) for url in urls}
+
+    monkeypatch.setattr(inv, "fingerprint_urls", fingerprint)
+    events = _run_with([R("fake_email", name, domain=domain, avatar=url, _id=name)
+                        for name, domain, url in zip(("A", "B"), domains, urls)], [])
+    results = [r for event in events if event.kind == "module" for r in event.payload["results"]]
+    assert [r.data["_avatar_sha256"] for r in results] == [sha256, sha256]
+    assert all("2" * 32 not in str(r.data) for r in results)
+
+
 def test_failed_pivot_producer_marks_investigation_incomplete():
     events = _run_with([Result(module="gravatar", platform="gravatar", exists=None, error="timeout (20s)")], [])
     assert events[-1].payload["incomplete"] == ["gravatar"]

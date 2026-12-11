@@ -5,6 +5,7 @@ Le serveur de test écoute sur 127.0.0.1:3109 et utilise un répertoire temporai
 """
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import socket
@@ -118,7 +119,7 @@ def demo_stream() -> str:
         }, "late_results": [], "incomplete": [], "proposed_pivots": [],
          "pivots": [{**pivot_data, "status": "ok",
                      "counts": {"found": 1, "notfound": 0, "unknown": 0, "total": 1}}]},
-        {"type": "done", "elapsed": ELAPSED, "history_id": 1},
+        {"type": "done", "elapsed": ELAPSED},
     ]
     return "".join(json.dumps(event, ensure_ascii=False) + "\n" for event in events)
 
@@ -141,7 +142,7 @@ def isolated_route(route: Route) -> None:
         route.fulfill(json=[{
             "id": 1, "query": EMAIL, "type": "email", "started_at": COLLECTED.timestamp(),
             "duration": ELAPSED, "summary": {"confirmé": 1, "probable": 1, "possible": 1},
-            "cancelled": False,
+            "cancelled": False, "has_results": True,
         }])
     else:
         route.continue_()
@@ -232,6 +233,7 @@ def desktop_screens(page: Page) -> None:
 
     page.get_by_role("button", name="Rapport — GitHub", exact=True).click()
     page.get_by_role("button", name="Rapport — Gravatar", exact=True).click()
+    assert page.evaluate("dossierWrite")
     page.goto(f"{ORIGIN}/rapport")
     expect(page.locator("#report-rows > li")).to_have_count(2)
     page.locator("#rm-case").fill("Exercice de démonstration")
@@ -240,7 +242,7 @@ def desktop_screens(page: Page) -> None:
     save(page, "rapport")
 
     page.goto(f"{ORIGIN}/historique")
-    expect(page.get_by_role("button", name=f"Rouvrir la recherche {EMAIL}", exact=False)).to_be_enabled()
+    expect(page.get_by_role("link", name=f"Rouvrir la recherche {EMAIL}", exact=False)).to_be_visible()
     save(page, "historique")
 
     page.goto(f"{ORIGIN}/dorks")
@@ -264,8 +266,11 @@ def desktop_screens(page: Page) -> None:
     save(page, "personas")
 
     page.goto(f"{ORIGIN}/comptes")
-    page.locator("#tab-firefox").click()
-    expect(page.locator("#steps-firefox")).to_be_visible()
+    expect(page.locator("#g-status")).not_to_have_text("…")
+    if page.locator("#g-form").is_visible():
+        expect(page.locator("#steps-firefox")).to_be_visible()
+    else:
+        expect(page.locator("#g-unavailable")).to_be_visible()
     save(page, "mes-comptes")
 
     for path, name, ready in [
@@ -278,7 +283,42 @@ def desktop_screens(page: Page) -> None:
         save(page, name)
 
 
+def dossier_screen(page: Page) -> None:
+    page.goto(f"{ORIGIN}/rapport")
+    rows = [
+        {"query": {"type": "email", "value": EMAIL},
+         "level": "1 — Confirmée",
+         "result": {"module": "github_email", "platform": "GitHub", "category": "account", "exists": True,
+                    "url": f"https://github.com/{HANDLE}", "created_at": "2021-06-17",
+                    "collected_at": COLLECTED.isoformat(), "data": {"username": HANDLE}}},
+        {"query": {"type": "username", "value": HANDLE},
+         "level": "2 — Probablement vraie",
+         "result": {"module": "bluesky", "platform": "Bluesky", "category": "account", "exists": True,
+                    "url": f"https://bsky.app/profile/{HANDLE}.example.invalid", "created_at": "2024-02-08",
+                    "collected_at": COLLECTED.isoformat(), "data": {"username": HANDLE}}},
+        {"query": {"type": "email", "value": EMAIL},
+         "result": {"module": "xposedornot", "platform": "XposedOrNot", "category": "info", "exists": True,
+                    "data": {"breaches": ["Forum fictif (2023)"]}}},
+    ]
+    page.locator("#dossier-file").set_input_files({
+        "name": "dossier-fictif.json", "mimeType": "application/json",
+        "buffer": json.dumps({"generated_at": COLLECTED.isoformat(), "meta": {}, "rows": rows}).encode(),
+    })
+    page.locator("#dossier-import").click()
+    expect(page.locator("#timeline-events li")).to_have_count(5)
+    expect(page.locator("#dossier-graph svg a")).to_have_count(2)
+    viewport = page.viewport_size
+    page.set_viewport_size({**viewport, "height": 1050})
+    page.locator(".dossier-analysis").first.evaluate(
+        "el => window.scrollBy(0, el.getBoundingClientRect().top - 106)")
+    save(page, "chronologie")
+    page.set_viewport_size(viewport)
+
+
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--rapport-seul", action="store_true", help="Régénère uniquement la capture Chronologie.")
+    args = parser.parse_args()
     OUTPUT.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix="pandite-captures-", dir=ROOT) as temp:
         # Confiner aussi les fichiers temporaires de Playwright et Chromium.
@@ -286,7 +326,15 @@ def main() -> None:
         with test_server(Path(temp) / "serveur"), sync_playwright() as playwright:
             browser = playwright.chromium.launch()
             desktop = new_page(browser, DESKTOP)
+            if args.rapport_seul:
+                desktop.goto(f"{ORIGIN}/connexion")
+                desktop.locator("#password").fill(PASSWORD)
+                desktop.locator("#login-submit").click()
+                accept_terms(desktop)
+                dossier_screen(desktop)
+                return
             desktop_screens(desktop)
+            dossier_screen(desktop)
 
             mobile = new_page(browser, MOBILE)
             mobile.context.add_cookies(desktop.context.cookies())

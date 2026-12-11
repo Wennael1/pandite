@@ -449,6 +449,9 @@ async def investigate(query: Query, specs: list[ModuleSpec], client: httpx.Async
         hashes = await fingerprint_urls(url for url, domain in avatar_candidates if domain)
     confirmations = confirm(everything, hashes, email_hashes)
     for r in everything:
+        if hashes and is_account(r) and (fingerprint := hashes.get(avatar_url(r.data))):
+            # La comparaison entre recherches n'a besoin que de l'empreinte exacte déjà calculée.
+            r.data["_avatar_sha256"] = fingerprint.sha256
         c = confirmations.get(r.data["_id"])
         if c:
             r.confirmation, r.confirmation_reason = c["level"], c["reason"]

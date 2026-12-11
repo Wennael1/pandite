@@ -57,7 +57,8 @@ def not_found():
 
 def _describe(value):
     reviews = value.get("reviews", {})
-    return {**{k: v for k, v in value.items() if k != "review_history"}, "deliveries": [delivery_summary(d, rejected_keys(reviews)) for d in value.get("deliveries", [])]}
+    return {**{k: v for k, v in value.items() if k != "review_history"}, "history_ids": sorted(inv.linked_history_ids(value)),
+            "deliveries": [delivery_summary(d, rejected_keys(reviews)) for d in value.get("deliveries", [])]}
 
 
 def _list(sid):
@@ -172,6 +173,8 @@ def _update(sid, dossier_id, changes):
             raise not_found()
         for key in ("id", "updated_at", "archived"):
             previous.pop(key)
+        if "notes" in changes and changes["notes"] != previous.get("notes", ""):
+            changes["notes_updated_at"] = time.time() if changes["notes"] else None
         archived = changes.pop("archived", None)
         review = changes.pop("review", None)
         review_history_id = changes.pop("review_history_id", None)
@@ -252,6 +255,7 @@ def _merge_import(previous, content):
             previous[key] = [*previous.get(key, []), *content[key]]
     if content.get("notes"):
         previous["notes"] = "\n\n".join(filter(None, (previous.get("notes"), content["notes"])))
+        previous.pop("notes_updated_at", None)
     for key in ("framing", "meta"):
         if key in content:
             previous[key] = {**content[key], **{k: v for k, v in previous.get(key, {}).items() if v}}

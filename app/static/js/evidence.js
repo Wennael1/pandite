@@ -135,7 +135,8 @@ function applyDossier(data = {}) {
   report.id = data.id || null;
   report.archived = Boolean(data.archived);
   report.items = new Map(data.items || []);
-  Object.assign(dossier, { notes: "", framing: {}, meta: {}, framing_versions: [], deliveries: [], journals: [] }, data);
+  Object.assign(dossier, { notes: "", notes_updated_at: null, history_ids: [], framing: {}, meta: {},
+    framing_versions: [], deliveries: [], journals: [] }, data);
   reviews.clear();
   for (const [key, review] of Object.entries(data.reviews || {})) reviews.set(key, review);
   renderDossierHistory();
@@ -186,11 +187,14 @@ function saveDossier(changes) {
       const value = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(typeof value.detail === "string" ? value.detail : value.detail?.[0]?.msg || `erreur ${r.status}`);
       if (id === report.id) {
+        const historyChanged = JSON.stringify(dossier.history_ids) !== JSON.stringify(value.history_ids);
         dossier.framing_versions = value.framing_versions || [];
-        for (const key of ["notes", "meta", "framing"]) {
+        for (const key of ["notes", "notes_updated_at", "meta", "framing", "history_ids"]) {
           if (Object.hasOwn(value, key)) dossier[key] = value[key];
         }
         renderDossierHistory();
+        if (historyChanged) window.dispatchEvent(new Event("pandite:dossier-history"));
+        if (Object.hasOwn(changes, "notes")) window.dispatchEvent(new Event("pandite:notes"));
       }
       return true;
     } catch (e) {

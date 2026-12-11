@@ -1,4 +1,4 @@
-"""Empreintes des avatars publics, calculées en mémoire le temps d'une enquête."""
+"""Calcul en mémoire des empreintes des avatars publics."""
 import asyncio
 import hashlib
 import io

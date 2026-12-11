@@ -1,7 +1,7 @@
 "use strict";
 
 const EXPORT_IMAGE_FIELD = /^(?:(?:profile|cover|source|maps|static)_)?(?:avatars?|photos?|images?|pictures?|thumbnails?)(?:_?(?:url|uri|src|static))?$/i;
-const EXPORT_IMAGE_DATA = /^(?:preview|reverse_search)$/;
+const EXPORT_IMAGE_DATA = /^(?:preview|reverse_search|_avatar_sha256)$/;
 const EXPORT_URL = /(?:https?:\/\/|\/\/)[^\s<>"']+|data:image\/[^\s<>"']+/gi;
 const EXPORT_EMAIL_AT = "(?:@|\\s*\\[\\s*at\\s*\\]\\s*)";
 const EXPORT_EMAIL_DOT = "(?:\\.|\\s*\\[\\s*(?:dot|point)\\s*\\]\\s*)";

@@ -193,3 +193,29 @@ def test_import_json_and_zip_regenerates_ids_and_refuses_bad_files(clients, monk
     monkeypatch.setattr("app.investigation_routes.MAX_UPLOAD", 128)
     assert one.post(path + "/import", content=raw).status_code == 413
     assert one.get(path).json() == state
+
+
+def test_dossier_timeline_exposes_linked_search_and_own_note_dates(clients):
+    one, two = clients
+    path = dossier(one)
+    initial = one.get(path).json()
+    assert "notes_updated_at" not in initial
+    assert initial["history_ids"] == []
+
+    sid = one.cookies.get("pandite_sid")
+    started = time.time() - 10
+    history_id = asyncio.run(store.history_add(
+        sid, TARGET["value"], TARGET["type"], started, 0.1, {}, results={"query": TARGET, "results": [RESULT]},
+    ))
+    linked = one.patch(path, json={"review": {"key": "cle-fictive", "note": "Note de relecture fictive"},
+                                   "review_history_id": history_id, "notes": "Note du dossier fictive"})
+    assert linked.is_success, linked.text
+    data = linked.json()
+    assert data["history_ids"] == [history_id]
+    assert data["reviews"]["cle-fictive"]["updated_at"] >= started
+    assert data["notes_updated_at"] >= started
+    renamed = one.patch(path, json={"name": "Dossier fictif renommé", "notes": data["notes"]}).json()
+    assert renamed["notes_updated_at"] == data["notes_updated_at"]
+    assert one.get(f"/api/history/{history_id}/results").json()["started_at"] == started
+    assert two.get(f"/api/history/{history_id}/results").status_code == 404
+    assert one.patch(path, json={"notes": ""}).json()["notes_updated_at"] is None

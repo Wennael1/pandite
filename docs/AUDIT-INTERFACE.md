@@ -43,7 +43,8 @@
 ## Idées de fonction
 
 - Fait pour la découverte des raccourcis clavier existants sur l’Enquête. `index.html`.
-- Différés pour rester dans le périmètre des corrections ciblées. Navigation clavier avancée entre fiches, graphe et chronologie multi-cibles.
+- Fait pour la navigation clavier entre fiches dans Enquête et Rapport. Avec le focus sur une fiche, J/K ou les flèches déplacent le focus et Entrée ouvre ses détails. L’aide affiche les raccourcis.
+- Fait pour la chronologie et le graphe multi-cibles du dossier. La chronologie indique la précision des dates conservées et permet de filtrer, trier et exporter la sélection en CSV, PDF et Markdown. Le graphe associe les cibles par indice partagé et propose une liste de fiches accessible au clavier.
 - Fait depuis cet audit pour l’import d’archives, les dossiers nommés et la conservation serveur des résultats complets.
 
 ## Maintenance des moteurs
@@ -59,3 +60,9 @@ Régressions hors ligne dans `tests/test_ui_audit_regressions.py`, `tests/test_e
 - Recherche à froid de l’adresse réservée `192.0.2.10`. 12 sources non applicables, 0,01 s mesurée par le serveur et environ 85 ms pour la réponse HTTP complète.
 - `node --check` sur tous les scripts de l’interface et `git diff --check` réussis. Les références aux 18 scripts modifiés sont versionnées.
 - Serveur d’audit arrêté. Base de test temporaire en dehors du dossier `data/`.
+
+### Analyse du dossier
+
+- Les tests hors ligne vérifient les dates et leur précision, les filtres et le tri, les exports, les indices du graphe et l’ouverture des fiches de l’historique.
+- `pytest -q` a réussi avec 813 tests réussis, 1 ignoré, 78 désélectionnés et un avertissement Starlette. `node --check` a réussi.
+- Axe-core donne 0 violation sur les 10 écrans, au bureau et sur mobile. Le rapport rempli et les fiches ouvertes ont aussi été audités avec des données fictives.

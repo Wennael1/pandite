@@ -151,3 +151,24 @@
 .dossier-controls label { display: grid; gap: .25rem; min-width: 0; max-width: 100%; }
 .dossier-controls .field { max-width: 100%; }
 #dossier-imported-journals pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Analyse transversale du dossier */
+.dossier-analysis { margin-top: var(--space-4); min-width: 0; }
+.timeline-events { margin-block: var(--space-2); padding-inline-start: var(--space-5); overflow-wrap: anywhere; }
+.timeline-events li { padding: var(--space-2) 0; border-top: 1px solid var(--line); }
+.timeline-events time { font-family: var(--mono); }
+.dossier-graph-svg { display: block; width: min(100%, 720px); margin-block: var(--space-3); }
+.dossier-graph-svg rect { fill: var(--surface-2); }
+.dossier-graph-svg rect, .dossier-graph-svg line { stroke: var(--text-2); stroke-width: 2; }
+.dossier-graph-svg .lv1 { stroke: var(--confirmed); }
+.dossier-graph-svg .lv2 { stroke: var(--probable); }
+.dossier-graph-svg .lv3 { stroke: var(--possible); }
+.dossier-graph-svg .lv4 { stroke: var(--failure-text); }
+.dossier-graph-svg .lvx { stroke-dasharray: 4 3; }
+.dossier-graph-svg text { fill: var(--text); font-size: 15px; }
+.dossier-graph-svg .dossier-graph-caption { fill: var(--text-2); font-size: 13px; }
+.dossier-graph-svg a:hover rect, .dossier-graph-svg a:focus-visible rect { stroke-width: 4; }
+#dossier-graph-text { overflow-wrap: anywhere; }
+#dossier-graph-text summary { cursor: pointer; }
+.dossier-analysis-nav { display: flex; flex-wrap: wrap; gap: var(--space-3); }
+.dossier-analysis h2 { scroll-margin-top: 9rem; }

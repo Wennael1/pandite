@@ -78,10 +78,15 @@ def active_id(con, sid):
     return row[0] if row else None
 
 
-def write_dossier(con, sid, dossier_id, data, *, importing_legacy=False, timestamp=None):
+def linked_history_ids(data):
     ids = {item["history_id"] for _, item in data.get("items", []) if item.get("history_id")}
     ids.update(data.get("review_history", {}).values())
     ids.update(hid for delivery in data.get("deliveries", []) for hid in delivery.get("history_ids", []))
+    return ids
+
+
+def write_dossier(con, sid, dossier_id, data, *, importing_legacy=False, timestamp=None):
+    ids = linked_history_ids(data)
     if ids:
         owned = {row[0] for row in con.execute("SELECT id FROM history WHERE sid=?", (sid,))}
         if ids - owned and not importing_legacy:

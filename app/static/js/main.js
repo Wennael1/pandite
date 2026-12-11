@@ -147,6 +147,7 @@ fetch("/api/modules").then((r) => r.json()).then((mods) => {
 // thème clair / sombre : voir theme.js (commun à toutes les pages)
 
 // ---------- raccourcis clavier ----------
+enableCardNavigation($("#cards"), ".card");
 document.addEventListener("keydown", (e) => {
   const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName);
   if ((e.key === "/" && !typing) || (e.key === "k" && (e.ctrlKey || e.metaKey))) {
@@ -170,12 +171,19 @@ termsAccepted.then(async () => {
   const type = params.get("type");
   const relaunchId = new URLSearchParams(location.hash.slice(1)).get("relance");
   const reopenId = new URLSearchParams(location.hash.slice(1)).get("ouvrir");
+  const reopenCard = new URLSearchParams(location.hash.slice(1)).get("fiche");
   if (reopenId) {
     $("#search-wait").textContent = "Chargement des résultats…";
     const snapshot = await fetchSnapshot(reopenId).catch(() => null);
     $("#search-wait").textContent = "";
     if (snapshot) {
       restoreSnapshot(snapshot);
+      if (reopenCard) {
+        const shown = state.shown.find((result) => cardId(result) === reopenCard);
+        const result = shown || state.results.find((item) => cardId(item) === reopenCard);
+        if (shown) focusCard(shown);
+        if (result) openCardDetails(result);
+      }
       window.history.replaceState(null, "", "/");
     } else fail("Les résultats de cette recherche ne sont plus disponibles sur le serveur.");
     return;

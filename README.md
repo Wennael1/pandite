@@ -47,6 +47,11 @@ La carte affiche le motif du classement. Un test de disponibilité, un nom de fu
 
 L’écran **Rapport** permet de créer, renommer, archiver et supprimer des dossiers, et de choisir celui auquel
 **+ Rapport** ajoute les résultats. L’ancien dossier de ce navigateur est transféré une seule fois dans **Dossier 1**.
+
+La **Chronologie** réunit les dates des fiches et des recherches liées au dossier, avec leur précision.
+Filtrez par cible, source ou type, puis exportez la sélection en CSV ou ajoutez-la au PDF et au Markdown.
+Le **Graphe multi-cibles** relie les cibles par indice partagé et donne accès aux fiches par le graphe ou sa liste clavier.
+Quand une fiche a le focus, **J/K** ou les flèches changent de fiche et **Entrée** l’ouvre.
 Importez un JSON PANDITE ou un ZIP de remise dans un nouveau dossier ou dans un dossier existant. PANDITE vérifie le
 manifeste et les empreintes des ZIP. L’import accepte jusqu’à 16 Mio par fichier, 64 Mio après décompression et 400 pièces.
 
@@ -66,6 +71,7 @@ La recherche, l’historique et le rapport ci-dessous utilisent des données fic
 | ![Fiche d’un persona généré avec le catalogue Créer les comptes](docs/captures/personas.png)<br>**Personas** · Fiche fictive et inscriptions manuelles. | ![Modules classés par type d’entrée avec leurs prérequis](docs/captures/modules.png)<br>**Modules** · Sources, état et prérequis. |
 | ![Formulaire de connexion par mot de passe](docs/captures/connexion.png)<br>**Connexion** · Accès à une instance protégée. | ![Page Mes comptes avec les intégrations Google et Wikimedia](docs/captures/mes-comptes.png)<br>**Mes comptes** · Intégrations facultatives. |
 | ![Conditions d’utilisation et règles de traitement des données](docs/captures/mentions-legales.png)<br>**Conditions** · Usages et données personnelles. | ![Résultats affichés en thème clair](docs/captures/resultats-clair.png)<br>**Thème clair** · Résultats de la même enquête fictive. |
+| ![Chronologie de deux cibles fictives et graphe de leur pseudo commun](docs/captures/chronologie.png)<br>**Chronologie** · Dates sourcées et indices partagés. | |
 
 | Accueil mobile | Résultats mobiles |
 | --- | --- |
@@ -149,6 +155,7 @@ Avec un environnement virtuel et les dépendances de [`requirements-dev.txt`](re
 ```
 
 Le script de captures démarre un serveur local sur le port 3109, utilise un répertoire temporaire, intercepte la recherche et arrête le serveur en fin de parcours. Il requiert Chromium pour Playwright. Les captures sont enregistrées dans `docs/captures/`.
+L’option `--rapport-seul` régénère uniquement la capture de la chronologie et du graphe à partir d’un dossier fictif.
 
 | Commande | Usage |
 | --- | --- |

@@ -154,3 +154,26 @@ function focusCard(r) {
   card.focus({ preventScroll: true });
   card.scrollIntoView({ block: "center" });
 }
+
+// Un indice au centre, une fiche consultable par cible. La liste donne toutes les fiches liées.
+function drawDossierSignal(diagram, label, nodes, open, compact) {
+  const centerY = compact ? 28 : nodes.length * 30 + 6;
+  const x = compact ? 42 : 340;
+  const firstY = compact ? 90 : 36;
+  diagram.setAttribute("viewBox", `0 0 ${compact ? 342 : 640} ${firstY + (nodes.length - 1) * 60 + 36}`);
+  if (compact) svg("line", { x1: 22, y1: centerY, x2: 22, y2: firstY + (nodes.length - 1) * 60 }, diagram);
+  nodes.forEach(({ label, entryLabel, href, level }, i) => {
+    const y = firstY + i * 60;
+    const cls = LEVEL_CLASS(level);
+    const visibleLabel = trunc(label, 34);
+    const caption = trunc(`${entryLabel} · ${CONFIDENCE[cls]}`, 38);
+    svg("line", { x1: compact ? 22 : 288, y1: compact ? y : centerY, x2: x, y2: y, class: cls }, diagram);
+    const link = svg("a", { href, tabindex: "0", "aria-description": `${label} · ${entryLabel} · ${level}` }, diagram);
+    link.addEventListener("click", open);
+    svg("rect", { x, y: y - 25, width: 290, height: 50, rx: 6, class: cls }, link);
+    svg("text", { x: x + 12, y: y - 4 }, link).textContent = visibleLabel;
+    svg("text", { x: x + 12, y: y + 15, class: "dossier-graph-caption" }, link).textContent = caption;
+  });
+  svg("rect", { x: 10, y: centerY - 23, width: 278, height: 46, rx: 6 }, diagram);
+  svg("text", { x: 22, y: centerY + 5 }, diagram).textContent = trunc(label, 34);
+}

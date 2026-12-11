@@ -13,14 +13,26 @@ function dossierChanged() {
   renderReportRows();
   refreshSummaryDraft();
   showPickConfirmed();
+  rebuildDossierAnalysis();
   schedulePreview();
+}
+
+function updateReportExports() {
+  const hasRows = Boolean(report.items.size);
+  for (const id of ["#report-bundle", "#report-json", "#report-json-redacted", "#report-csv", "#report-obsidian"]) {
+    $(id).disabled = !hasRows;
+  }
+  const includeTimeline = $("#report-include-timeline").checked;
+  const hasTimeline = includeTimeline && visibleDossierTimeline().length;
+  for (const id of ["#report-md", "#report-pdf"]) {
+    $(id).disabled = (includeTimeline && dossierAnalysisLoading) || (!hasRows && !hasTimeline);
+  }
 }
 
 function renderReportRows(focus = null) {
   const entries = reportEntries();
   $("#report-rows-count").textContent = entries.length;
-  for (const id of ["#report-md", "#report-pdf", "#report-bundle", "#report-json", "#report-json-redacted",
-    "#report-csv", "#report-obsidian"]) $(id).disabled = !entries.length;
+  updateReportExports();
   $("#report-clear").disabled = !entries.length;
   $("#ai-report").disabled = !entries.length;
   if (!entries.length) {
@@ -52,6 +64,9 @@ function reportRowNode(it, index, total) {
   const key = reportKey(r);
   const li = el("li", "report-row");
   li.dataset.key = key;
+  li.id = `dossier-element-${index + 1}`;
+  li.tabIndex = index === 0 ? 0 : -1;
+  li._result = r;
   const head = el("div", "report-row-head");
   const grip = el("span", "report-row-grip");
   grip.setAttribute("aria-hidden", "true");
@@ -99,7 +114,7 @@ function reportRowNode(it, index, total) {
     sel.className = `field report-row-level ${LEVEL_CLASS(sel.value)}`;
     saveReport();
     refreshSummaryDraft();
-    schedulePreview();
+    rebuildDossierAnalysis();
   });
   const evLabel = el("label", "sr-only", `Preuve du lien pour ${r.platform}`);
   evLabel.htmlFor = evId;
@@ -143,7 +158,7 @@ function reportRowNode(it, index, total) {
     if (placeReportItem(dragKey, before)) {
       const moved = report.items.get(dragKey);
       renderReportRows();
-      schedulePreview();
+      rebuildDossierAnalysis();
       announce(`${moved.result.platform} déplacé en position ${[...report.items.keys()].indexOf(dragKey) + 1}.`);
     }
   });
@@ -157,7 +172,7 @@ function move(key, delta, sel) {
   // le bouton peut devenir inactif en bout de liste : le focus passe alors à son voisin
   const focusSel = (delta < 0 && pos === 1) ? ".down" : (delta > 0 && pos === total) ? ".up" : sel;
   renderReportRows({ key, sel: focusSel });
-  schedulePreview();
+  rebuildDossierAnalysis();
   announce(`${report.items.get(key).result.platform} : position ${pos} sur ${total}.`);
 }
 
@@ -172,7 +187,7 @@ async function updatePreview() {
   const seq = ++previewSeq;
   const model = reportModel({ persist: false });
   const frame = $("#report-frame");
-  if (!model.rows.length) {
+  if (!model.rows.length && !model.timeline?.length) {
     frame.srcdoc = `<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Aperçu du rapport</title>
       <style>body{font:14px system-ui;color:#52525b;background:white;padding:24px}h1{font-size:16px}</style></head>
       <body><main><h1>Aperçu du rapport</h1><p>Ajoutez un élément au dossier pour afficher son aperçu.</p></main></body></html>`;
@@ -209,6 +224,8 @@ for (const id of [...Object.values(REPORT_META_FIELDS), "#rm-summary", "#rm-note
 }
 $("#fr-end").addEventListener("change", showFramingExpiry);
 $("#report-redacted").addEventListener("change", schedulePreview);
+$("#report-include-timeline").addEventListener("change", () => { updateReportExports(); schedulePreview(); });
+enableCardNavigation(reportRowsBox, ".report-row");
 // saisie pas encore enregistrée : enregistrée en quittant la page (les valeurs par défaut, jamais)
 window.addEventListener("pagehide", () => {
   if (!persistTimer) return;
@@ -300,6 +317,7 @@ function managerControls() {
   $("#dossier-import-target").options[1].disabled = !report.id || report.archived;
   if ($("#dossier-import-target").options[1].disabled) $("#dossier-import-target").value = "";
   $("#dossier-content").inert = dossierBusy || !report.id;
+  $("#dossier-analysis-content").inert = dossierBusy || !report.id;
   $("#dossier-exports").inert = dossierBusy || !report.id;
   for (const id of [...Object.values(REPORT_META_FIELDS), "#rm-summary", "#rm-notes", ...Object.values(FRAMING_FIELDS)]) {
     $(id).readOnly = report.archived;
@@ -334,7 +352,10 @@ async function refreshManager({ id, activate = false } = {}) {
   dossierName.value = pickedEntry?.name || "";
   dossierSelect.value = report.id || "";
   loadReportMeta();
-  dossierChanged();
+  renderReportRows();
+  refreshSummaryDraft();
+  showPickConfirmed();
+  void loadDossierAnalysis();
   dossierLoaded = true;
 }
 async function managerAction(message, action, success) {

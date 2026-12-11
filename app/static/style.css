@@ -252,3 +252,7 @@ dialog p { line-height: 1.6; margin: 0 0 12px; }
   .report-meta { grid-template-columns: 1fr; }
   .report-row-ctrls { flex-direction: column; }
 }
+
+.card-detail { overflow-wrap: anywhere; }
+.card-detail dt { font-weight: 600; }
+.card-detail dd { margin: 0 0 var(--space-2); }

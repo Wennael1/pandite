@@ -190,7 +190,7 @@ function refreshSummaryDraft() {
 
 // modèle du rapport : en-tête et textes (champs de l'écran Rapport) + lignes du dossier, dans son ordre.
 // persist : enregistre aussi l'en-tête (ce navigateur), les notes et la fiche de cadrage (serveur).
-function reportModel({ persist = true, redacted = $("#report-redacted").checked } = {}) {
+function reportModel({ persist = true, redacted = $("#report-redacted").checked, includeTimeline = true } = {}) {
   persist = persist && !report.archived && Boolean(report.id);
   const meta = {};
   for (const [k, id] of Object.entries(REPORT_META_FIELDS)) meta[k] = $(id).value.trim();
@@ -221,12 +221,17 @@ function reportModel({ persist = true, redacted = $("#report-redacted").checked 
       ({ id, url, final_url, status, captured_at, png_sha256, html_sha256 })),
   }));
   const model = { meta, rows };
-  return redacted ? redactExport(model) : model;
+  const exported = redacted ? redactExport(model) : model;
+  if (includeTimeline && $("#report-include-timeline")?.checked) {
+    const timeline = dossierTimelineForReport();
+    exported.timeline = redacted ? redactDossierTimeline(timeline, meta) : timeline;
+  }
+  return exported;
 }
 
 // export JSON du dossier (lignes, niveaux, preuves, relectures, en-tête) ; expurgé ou non
 function exportDossierJson(redacted) {
-  const model = reportModel({ redacted });
+  const model = reportModel({ redacted, includeTimeline: false });
   const payload = { generated_at: new Date().toISOString(), ...model };
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
   const t = redacted ? "expurge" : reportTargets()[0]?.value || "dossier";
@@ -239,8 +244,6 @@ function exportDossierJson(redacted) {
 
 const fmtWhen = (iso) => iso ? new Date(iso).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" }) : "date non notée";
 const fmtDay = (iso) => iso ? new Date(iso).toLocaleDateString("fr-FR", { dateStyle: "long" }) : "";
-const DATE_RE = /^(\d{4})-(\d{2})(?:-(\d{2}))?/;
-const CHRONO_SKIP = new Set(["naissance"]); // minimisation : pas de date personnelle dans la chronologie
 
 function blobToDataUrl(blob) {
   return new Promise((res, rej) => {
@@ -308,7 +311,7 @@ function parseVia(via) {
   return m ? { kind: m[1], value: m[2], source: m[3] || "" } : { kind: "", value: via, source: "" };
 }
 
-function reportContent({ meta, rows, journals }, { icons = new Map(), photo = null } = {}) {
+function reportContent({ meta, rows, journals, timeline }, { icons = new Map(), photo = null } = {}) {
   const items = rows.map((x, i) => ({ ...x, cls: LEVEL_CLASS(x.level), sid: `S${i + 1}` }));
   const targets = [], seenT = new Set();
   for (const { query } of items) {
@@ -395,23 +398,18 @@ function reportContent({ meta, rows, journals }, { icons = new Map(), photo = nu
         conf(x), ref(x)]),
     } });
   }
-  const events = [];
-  for (const x of [...facts, ...others]) {
-    for (const [k, v] of Object.entries(x.result.data || {})) {
-      if (k.startsWith("_") || CHRONO_SKIP.has(k) || typeof v !== "string" || !DATE_RE.test(v)) continue;
-      events.push({ date: v.slice(0, 10), what: `${FIELD_LABEL[k] || k} · ${x.result.platform}`, sid: x.sid });
-    }
-  }
-  for (const d of new Set(dates.map((x) => x.slice(0, 10)))) events.push({ date: d, what: "Collecte des sources pour ce rapport" });
-  if (events.length > 1) {
-    events.sort((a, b) => a.date.localeCompare(b.date));
-    factBlocks.push({ h3: "Chronologie" }, { table: {
-      head: ["Date", "Événement", "Source"],
-      rows: events.slice(0, 40).map((e) => [{ t: e.date, mono: true }, e.what, e.sid ? { ref: e.sid } : "—"]),
-    } });
-  }
   if (!factBlocks.length) factBlocks.push({ p: "Aucun élément n'atteint une confiance moyenne : voir les hypothèses." });
   sections.push({ title: "Faits établis", blocks: factBlocks });
+  if (timeline?.length) {
+    sections.push({ title: "Chronologie", blocks: [{ table: {
+      head: ["Date et précision", "Événement", "Cible", "Source", "Confiance", "Élément"],
+      rows: timeline.map((event) => [
+        [{ t: event.date, mono: true }, { br: true }, event.precision], event.label,
+        event.query?.value || "—", event.source, event.confidence,
+        items[event.row] ? ref(items[event.row]) : safeUrl(event.url) ? { t: "Source", href: event.url } : "—",
+      ]),
+    } }] });
+  }
 
   // 4. analyse et hypothèses
   const graph = reportGraphSvg(items, subject, icons);
@@ -696,14 +694,14 @@ function reportFileName() {
 
 async function downloadMarkdown() {
   const model = reportModel();
-  if (!model.rows.length) return;
+  if (!model.rows.length && !model.timeline?.length) return;
   if (model.rows.some((x) => x.history_id) || dossier.journals?.length) await attachJournals(model);
   saveBlob(new Blob([reportMarkdown(reportContent(model))], { type: "text/markdown;charset=utf-8" }), reportFileName() + ".md");
 }
 
 async function downloadReport() {
   const model = reportModel();
-  if (!model.rows.length) return;
+  if (!model.rows.length && !model.timeline?.length) return;
   const name = reportFileName();
   const btn = $("#report-pdf"), note = $("#report-note");
   const label = btn.textContent;

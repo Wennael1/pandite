@@ -103,6 +103,17 @@ def test_automatic_name_expressions():
     ]
 
 
+def test_dork_keeps_explicit_publication_date(monkeypatch):
+    monkeypatch.setenv("PANDITE_SEARXNG_URL", "http://searxng:8080")
+    query = parse_input("alias-fictif", InputType.USERNAME)
+    shared = {"url": "https://example.invalid/billet", "title": "Alias-fictif (2022)"}
+    rows = [shared, {**shared, "publishedDate": "2023-02"},
+            {"url": "https://example.invalid/autre", "title": "Alias-fictif en 2025"}]
+    results = run_search(query, lambda _: httpx.Response(200, json={"results": rows}))
+    assert results[0].data["date_publication"] == "2023-02"
+    assert "date_publication" not in results[1].data
+
+
 @pytest.mark.parametrize(("kind", "target", "first"), [
     (InputType.NAME, "Camille Exemple", ['"Camille Exemple"', '"Exemple Camille"']),
     (InputType.EMAIL, "camille@example.invalid", ['"camille@example.invalid"', '"camille"']),

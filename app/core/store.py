@@ -350,9 +350,9 @@ async def history_get(sid: str, id_: int) -> dict | None:
 
 def _history_results(sid: str, id_: int) -> dict | None:
     with _connect() as con:
-        row = con.execute("SELECT r.payload FROM history h JOIN history_results r ON r.history_id=h.id "
+        row = con.execute("SELECT r.payload, h.started_at FROM history h JOIN history_results r ON r.history_id=h.id "
                           "WHERE h.sid=? AND h.id=?", (sid, id_)).fetchone()
-    return inv.unseal(row[0]) if row else None
+    return {**inv.unseal(row[0]), "started_at": row[1]} if row else None
 
 
 async def history_results(sid: str, id_: int) -> dict | None:

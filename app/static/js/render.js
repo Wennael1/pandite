@@ -324,6 +324,7 @@ const FIELD_LABEL = {
   premiere_capture: "Première capture", derniere_capture: "Dernière capture", annees_archivees: "Années archivées",
   periodes: "Ce qu'était le site", captures: "Captures archivées", note: "À noter", count: "Nombre",
   subdomains: "Sous-domaines", subdomain_count: "Sous-domaines", total_certs: "Certificats", recent_certs: "Derniers certificats",
+  date_publication: "Date de publication",
   mx: "MX (courrier)", a: "A (IPv4)", aaaa: "AAAA (IPv6)", ns: "Serveurs DNS", soa: "SOA", txt: "TXT", spf: "SPF", dmarc: "DMARC",
   caa: "CAA", cname: "CNAME", ptr: "Reverse DNS", country: "Pays", region: "Région", city: "Ville", isp: "FAI",
   org: "Organisation", asn: "ASN", timezone: "Fuseau",
@@ -501,6 +502,8 @@ function renderCards() {
     updateCardPick(node);
     return node;
   });
+  if (nodes.length && !nodes.some((node) => node.tabIndex === 0)) nodes[0].tabIndex = 0;
+  for (const node of cardCache.values()) if (!used.has(node)) node.tabIndex = -1;
   // ne déplace que ce qui a changé de place
   nodes.forEach((n, i) => { if (box.children[i] !== n) box.insertBefore(n, box.children[i] || null); });
   while (box.children.length > nodes.length) box.lastElementChild.remove();
@@ -513,6 +516,53 @@ function renderCards() {
     empty.textContent = !state.done ? `Recherche en cours… ${left} module${left > 1 ? "s" : ""} encore en attente.`
       : state.text ? "Aucun résultat pour ce filtre." : "Aucun résultat dans cette catégorie.";
   }
+}
+
+function openCardDetails(result) {
+  const dialog = el("dialog", "card-detail");
+  dialog.setAttribute("aria-label", `Fiche · ${result.platform}`);
+  const close = el("button", "btn small", "Fermer");
+  close.type = "button";
+  close.addEventListener("click", () => dialog.close());
+  const head = el("div", "dialog-head");
+  head.append(el("h2", null, result.platform), close);
+  const data = el("dl", "data");
+  renderData(data, result.data);
+  dialog.append(head, el("p", "muted", result.module));
+  for (const url of new Set([safeUrl(result.url), safeUrl(result.evidence_url)].filter(Boolean))) {
+    const source = el("p");
+    source.append(valueNode(url));
+    dialog.append(source);
+  }
+  if (result.created_at) dialog.append(el("p", "muted", `Date de création · ${result.created_at}`));
+  if (result.collected_at) dialog.append(el("p", "muted", `Date de collecte · ${result.collected_at}`));
+  const review = reviewOf(result);
+  if (review?.note) dialog.append(el("p", null, `Note de relecture · ${review.note}`));
+  if (result.error) dialog.append(el("p", null, result.error));
+  if (data.childElementCount) dialog.append(data);
+  dialog.addEventListener("close", () => dialog.remove(), { once: true });
+  document.body.append(dialog);
+  dialog.showModal();
+  close.focus();
+}
+
+function enableCardNavigation(container, selector) {
+  container.addEventListener("focusin", (event) => {
+    if (!event.target.matches(selector)) return;
+    for (const card of container.querySelectorAll(selector)) card.tabIndex = card === event.target ? 0 : -1;
+  });
+  container.addEventListener("keydown", (event) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !event.target.matches(selector)) return;
+    const direction = { j: 1, ArrowDown: 1, ArrowRight: 1, k: -1, ArrowUp: -1, ArrowLeft: -1 }[event.key];
+    if (event.key === "Enter") {
+      event.preventDefault();
+      openCardDetails(event.target._result);
+    } else if (direction) {
+      event.preventDefault();
+      const neighbor = direction > 0 ? event.target.nextElementSibling : event.target.previousElementSibling;
+      if (neighbor?.matches(selector)) neighbor.focus();
+    }
+  });
 }
 
 // Sans réponse regroupés par module et par cause dans « Échecs » et « Tous ».

@@ -277,7 +277,11 @@ def _add_mentions(rows: list, results: dict[str, Result], matches_target: Callab
         if not isinstance(row, dict) or (link := _result_url(row, url)) is None:
             continue
         key = str(link.copy_with(fragment=None))
+        published = row.get("publishedDate")
+        published = published.strip() if isinstance(published, str) else ""
         if key in results:
+            if published:
+                results[key].data.setdefault("date_publication", published)
             continue
         title, snippet = _plain_text(row.get("title")), _plain_text(row.get("content"))
         if not matches_target(title, snippet, unquote(key)):
@@ -285,6 +289,8 @@ def _add_mentions(rows: list, results: dict[str, Result], matches_target: Callab
         data = {"requête": dork}
         if snippet:
             data["extrait"] = snippet
+        if published:
+            data["date_publication"] = published
         results[key] = Result(
             module=MODULE, platform=title or link.host, exists=True, url=key, domain=link.host,
             category="info", confirmation="possible",
